@@ -14,4 +14,5 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
 docker build -q -t wave-e2e-iptables "$here/iptables" >/dev/null
-docker run --rm --privileged -v "$repo":/repo:ro wave-e2e-iptables bun test/e2e/iptables/run.ts
+docker run --rm --privileged -e XTABLES_LOCKFILE=/run/e2e-xtables.lock \
+  -v "$repo":/repo:ro wave-e2e-iptables bun test/e2e/iptables/run.ts

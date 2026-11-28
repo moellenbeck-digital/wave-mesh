@@ -4,3 +4,8 @@
 ARG IMAGE
 FROM ${IMAGE}
 RUN rm /usr/sbin/xtables-nft-multi && ! command -v nft
+# `wg`, for the one thing the test does that no wave client would: route a
+# foreign address into the tunnel.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends wireguard-tools \
+  && rm -rf /var/lib/apt/lists/*

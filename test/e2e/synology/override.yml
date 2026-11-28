@@ -32,6 +32,14 @@ services:
     command: ["caddy", "respond", "--listen", ":8777", "stub-paperless"]
     networks: [wave]
 
+  # Behind the NAS stack's network: nothing a wave peer should ever reach.
+  foreign:
+    <<: *wave
+    command: ["sleep", "infinity"]
+    init: true
+    cap_add: [NET_ADMIN]
+    networks: [wave]
+
   peer:
     <<: *wave
     command: ["sleep", "infinity"]

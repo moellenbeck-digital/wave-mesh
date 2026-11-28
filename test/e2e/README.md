@@ -203,9 +203,11 @@ das schon einmal schiefging:
 Die iptables-Fassungen der Connector-Regeln und des Portfilters, in einem Container, der
 **nur** iptables-legacy hat (kein `nft`), mit echtem Verkehr zwischen drei Netzräumen. Der
 veth namens `wave0` steht für den Tunnel. Geprüft wird: `auto` wählt iptables-legacy,
-zweimal anwenden ändert in `iptables-save` nichts, Dienstports kommen maskiert beim
+die Sperre steht vor dem ersten Anwenden, nach einem abgelehnten Commit und nach dem
+Anhalten (ein fremdes Ziel bekommt kein SYN), jeder Aufruf wartet auf eine gehaltene
+xtables-Sperre, zweimal anwenden ändert in `iptables-save` nichts, Dienstports kommen maskiert beim
 Backend an, alles andere nicht, die Policy in `mangle` wie in `filter`, ein IPv6-Backend
-hin und zurück, und nach dem Anhalten stehen nur noch die fremden Regeln da.
+hin und zurück, und nach dem Anhalten stehen nur noch die fremden Regeln und die Sperre da.
 
 ```bash
 ./test/e2e/iptables.sh          # braucht Docker und `bun install`
@@ -215,8 +217,10 @@ hin und zurück, und nach dem Anhalten stehen nur noch die fremden Regeln da.
 
 Das Image und das Compose-File des NAS, dazu ein Control-Server, Platzhalter für die
 Dienste und ein zweites Gerät. Anmeldung mit Pre-Auth-Key, Dienste aus `WAVE_SERVICES`,
-Abruf durch Tunnel, Connector und Caddy, eine Policy, die der Connector mit iptables-legacy
-durchsetzt, Neustarts und Abräumen. Der Kernel ist der des Docker-Hosts: ein Lauf hier
+Abruf durch Tunnel, Connector und Caddy, ein fremdes Ziel hinter dem Netzraum (das zweite
+Gerät routet es selbst in seinen Tunnel: kein SYN, auch ohne laufenden Connector; ohne die
+Sperre kommt eines an), eine gehaltene xtables-Sperre, eine Policy, die der Connector mit
+iptables-legacy durchsetzt, Neustarts und Abräumen. Der Kernel ist der des Docker-Hosts: ein Lauf hier
 ersetzt keinen auf dem NAS.
 
 ```bash

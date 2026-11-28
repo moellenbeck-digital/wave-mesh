@@ -3,6 +3,7 @@
  * the only packet filter. Three network namespaces:
  *
  *   peer (10.77.0.2) --- wave0 [ here: the connector ] back0 --- backend (10.43.0.80)
+ *                                                          and a foreign target (10.43.0.81)
  *
  * The veth named wave0 stands in for the tunnel: the rules only know it by
  * name. `10.77.0.9` is the node's own address on it, `10.77.0.12` a service.
@@ -100,11 +101,56 @@ async function listen(netns: string, hosts: string, ports: string) {
   if (!new TextDecoder().decode(first.value).includes("listening")) process.exit(1);
   return child;
 }
+/** The foreign target: an address behind the connector that no service leads to. */
+const FOREIGN = "10.43.0.81";
+const FOREIGN_V6 = "fd00::81";
+/** SYNs the foreign target has received, both families, as its own kernel counts them. */
+const foreignSyns = () =>
+  [
+    ["iptables-legacy", FOREIGN],
+    ["ip6tables-legacy", FOREIGN_V6],
+  ]
+    .flatMap(([binary, host]) =>
+      sh(`ip netns exec backend ${binary} -nvxL INPUT`)
+        .split("\n")
+        .filter((line) => line.includes(host as string)),
+    )
+    .reduce((sum, line) => sum + Number(line.trim().split(/\s+/)[0]), 0);
+
+/** Nothing gets from the tunnel to anywhere but through the DNAT -- and while it is gone, nowhere. */
+async function shutTo(when: string, targets: [string, number][]) {
+  const before = foreignSyns();
+  for (const [host, port] of targets) {
+    const answer = await connect("peer", host, port);
+    check(`${when}: ${host}:${port} is dropped (${answer})`, answer === "timeout");
+  }
+  check(`${when}: the foreign target saw no SYN`, foreignSyns() === before, `${before} -> ${foreignSyns()}`);
+}
+
+/** Holds the xtables lock for a while, the way another writer would. */
+async function whileLocked(what: string, work: () => Promise<void>) {
+  const lockfile = process.env.XTABLES_LOCKFILE as string;
+  const holder = Bun.spawn(["flock", lockfile, "sh", "-c", "echo held; exec sleep 3"], { stdout: "pipe" });
+  await holder.stdout.getReader().read();
+  const bare = Bun.spawnSync(["iptables-legacy", "-S"], { stderr: "pipe" });
+  check(
+    `${what}: the lock is held (without -w: exit ${bare.exitCode})`,
+    bare.exitCode === 4,
+    bare.stderr.toString(),
+  );
+  const started = Date.now();
+  await work();
+  const waited = Date.now() - started;
+  check(`${what}: waited for it and succeeded (${waited} ms)`, waited >= 1500);
+  await holder.exited;
+}
+
 const ping = (host: string) =>
   Bun.spawnSync(["ip", "netns", "exec", "peer", "ping", "-c1", "-W1", host]).exitCode === 0;
 
 step("the container: iptables-legacy and no nft");
 check("no nft binary", sh("command -v nft || true").trim() === "");
+check("a lock file of this run", Boolean(process.env.XTABLES_LOCKFILE));
 const found = await detectNetfilter("auto");
 check(
   `auto picks ${JSON.stringify(found.kind === "iptables" ? [found.v4.name, found.v6?.name] : found)}`,
@@ -132,8 +178,17 @@ sh("ip -n peer route add 10.43.0.0/24 via 10.77.0.9");
 // Only for the control run: a real cluster has no route back into the wave,
 // which is what the masquerade is for -- the source the backend sees proves it.
 sh("ip -n backend route add 10.77.0.0/24 via 10.43.0.1");
+sh(
+  `ip -n backend addr add ${FOREIGN}/32 dev eth0 && ip -n backend -6 addr add ${FOREIGN_V6}/128 dev eth0 nodad`,
+);
+sh("ip -n peer -6 route add fd00::/64 via fd7a:1:2::9");
+sh("ip -n backend -6 route add fd7a:1:2::/64 via fd00::1");
+sh(`ip netns exec backend iptables-legacy -I INPUT -d ${FOREIGN} -p tcp --syn`);
+sh(`ip netns exec backend ip6tables-legacy -I INPUT -d ${FOREIGN_V6} -p tcp --syn`);
 await listen("backend", "10.43.0.80", "80,443,22");
 await listen("backend", "fd00::80", "80,443");
+await listen("backend", FOREIGN, "80,22");
+await listen("backend", FOREIGN_V6, "80");
 await listen("", "10.77.0.9", "8000");
 await listen("", "fd7a:1:2::9", "8001");
 await listen("peer", "10.77.0.2", "9000");
@@ -149,6 +204,12 @@ const untouched = save();
 step("control: without our rules the way to the cluster is open and the service leads nowhere");
 check("peer -> backend:22 directly", (await connect("peer", "10.43.0.80", 22)).startsWith("reply 22"));
 check("service:80 answers nobody", (await connect("peer", "10.77.0.12", 80)) === "refused");
+check("peer -> foreign target directly", (await connect("peer", FOREIGN, 80)).startsWith("reply 80"));
+sh("sysctl -qw net.ipv6.conf.all.forwarding=1");
+// The first packet waits a second for neighbour discovery; the checks do not.
+sh(`ip netns exec peer ping -c2 -W3 ${FOREIGN_V6}`);
+check("and over IPv6, once forwarded", (await connect("peer", FOREIGN_V6, 80)).startsWith("reply 80"));
+check("the counter counts them", foreignSyns() >= 2, String(foreignSyns()));
 
 const rules: ConnectorRules = {
   interfaceName: "wave0",
@@ -159,6 +220,47 @@ const rules: ConnectorRules = {
 };
 const said: string[] = [];
 const forwarder = iptablesForwarder(netfilter, { log: (line) => said.push(line) });
+
+step("the guard, before the first ruleset");
+await forwarder.guard();
+const guarded = save();
+await forwarder.guard();
+check("guarding twice is guarding once", save() === guarded, save());
+check("one drop per family", count(guarded, "-A WAVE-CONN-FWD -i wave+ -j DROP\n") === 2, guarded);
+check("no DNAT yet", !guarded.includes("WAVE-CONN-PRE"), guarded);
+await shutTo("guard only", [
+  [FOREIGN, 80],
+  [FOREIGN, 22],
+  [FOREIGN_V6, 80],
+  ["10.43.0.80", 80],
+]);
+check("our own address stays ours", (await connect("peer", "10.77.0.9", 8000)).startsWith("reply 8000"));
+sh("sysctl -qw net.ipv6.conf.all.forwarding=0");
+
+step("an apply the kernel refuses leaves the drop");
+/** The real tools, except that one table of IPv4 refuses what is written to it. */
+const refusing = (table: "filter" | "nat"): IptablesNetfilter => ({
+  ...netfilter,
+  v4: {
+    ...netfilter.v4,
+    restore: async (args, input) =>
+      input.startsWith(`*${table}`)
+        ? { code: 2, stdout: "", stderr: "refused for the test" }
+        : netfilter.v4.restore(args, input),
+  },
+});
+for (const table of ["filter", "nat"] as const) {
+  const broken = iptablesForwarder(refusing(table), { log: () => {} });
+  const failed = await broken.apply("", rules).then(
+    () => false,
+    () => true,
+  );
+  check(`the refused ${table} table is an error`, failed);
+  await shutTo(`${table} refused`, [
+    [FOREIGN, 80],
+    [FOREIGN, 22],
+  ]);
+}
 
 step("connector: apply, and apply again");
 await forwarder.apply("", rules);
@@ -183,6 +285,11 @@ for (const port of [80, 443]) {
 }
 check("service:22 is not a service", (await connect("peer", "10.77.0.12", 22)) === "refused");
 check("backend:22 directly is dropped", (await connect("peer", "10.43.0.80", 22)) === "timeout");
+check(
+  "a service port to the foreign target ends at the backend",
+  (await connect("peer", FOREIGN, 80)) === "reply 80 10.43.0.1",
+);
+await shutTo("applied", [[FOREIGN, 22]]);
 check("udp to the backend is dropped", (await connect("peer", "10.43.0.80", 5353, "udp")) === "timeout");
 check("our own address stays ours", (await connect("peer", "10.77.0.9", 8000)).startsWith("reply 8000"));
 check("v6 service port is refused at once", (await connect("peer", "fd7a:1:2::c", 80)) === "refused");
@@ -288,12 +395,59 @@ sh("sysctl -qw net.ipv6.conf.all.forwarding=0");
 await forwarder.apply("", rules);
 check("back to exactly the first rules", save() === once, `${once}\n=====\n${save()}`);
 
-step("stopping");
-await forwarder.clear?.();
-check("no wave chain and no jump left", !save().includes("WAVE-"), save());
-check("everybody else's rules are as they were", save() === untouched, `${untouched}\n=====\n${save()}`);
+step("a held xtables lock is waited for");
+await whileLocked("detection", async () => {
+  const again = await detectNetfilter("auto");
+  check("both families found", again.kind === "iptables" && again.v6 !== null);
+});
+await whileLocked("connector apply", () => forwarder.apply("", { ...rules, ports: [80] }));
+check("applied", !save().includes("--dport 443"), save());
 await forwarder.apply("", rules);
-check("nothing comes back after the stop", !save().includes("WAVE-"), save());
+await whileLocked("policy", async () => {
+  const result = await mangled.syncFilter("wave0", [peerRule]);
+  check(`enforced ${result.reason ?? ""}`, result.enforced);
+});
+check("in mangle, not moved to filter", !/-A (INPUT|FORWARD) -i wave0 -j WAVE-ACL/.test(save()), save());
+await mangled.syncFilter("wave0", null);
+await whileLocked("guard", () => iptablesForwarder(netfilter, { log: () => {} }).guard());
+
+step("a restart: the new connector shuts the way before it knows anything");
+await shutTo("restarted", [
+  [FOREIGN, 80],
+  [FOREIGN, 22],
+  ["10.43.0.80", 80],
+]);
+await forwarder.apply("", { ...rules, ports: [80] });
+await forwarder.apply("", rules);
+check("open again", (await connect("peer", "10.77.0.12", 80)).startsWith("reply 80"));
+
+step("stopping");
+await forwarder.clear();
+const stopped = save();
+check("no DNAT, no masquerade, no refusal chain", !/WAVE-CONN-(PRE|POST|REJ)/.test(stopped), stopped);
+check("the drop stays, one per family", count(stopped, "-A WAVE-CONN-FWD -i wave+ -j DROP\n") === 2, stopped);
+check("and nothing else in its chain", count(stopped, "-A WAVE-CONN-FWD ") === 2, stopped);
+sh("sysctl -qw net.ipv6.conf.all.forwarding=1");
+await shutTo("stopped", [
+  [FOREIGN, 80],
+  [FOREIGN, 22],
+  [FOREIGN_V6, 80],
+  ["10.43.0.80", 80],
+]);
+sh("sysctl -qw net.ipv6.conf.all.forwarding=0");
+check("service:80 answers nobody", (await connect("peer", "10.77.0.12", 80)) === "refused");
+const withoutGuard = (text: string) =>
+  text
+    .split("\n")
+    .filter((line) => !line.includes("WAVE-CONN-FWD"))
+    .join("\n");
+check(
+  "everybody else's rules are as they were",
+  withoutGuard(stopped) === untouched,
+  `${untouched}\n=====\n${stopped}`,
+);
+await forwarder.apply("", rules);
+check("nothing comes back after the stop", save() === stopped, save());
 
 console.log(`\nPASS: ${passed} checks against ${sh("iptables-legacy -V").trim()}`);
 process.exit(0);
