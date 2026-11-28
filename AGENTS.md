@@ -2079,12 +2079,13 @@ Was daran festliegt:
   `allowedIps`, und dass darin jetzt Adressen stehen, die keinem Gerät gehören,
   ist ihnen gleich. Geändert hat sich eine Zeile in `syncDns()`. Wer hier etwas
   umbaut, sollte wissen, dass genau diese Eigenschaft die Entscheidung trägt.
-- **Der Connector braucht keine Liste seiner Dienste.** WireGuard hat schon
-  entschieden, welche Adressen bei ihm ankommen dürfen — Cryptokey-Routing
-  lässt auf `wave0` nur durch, was in seinen eigenen `allowedIps` steht. „Kam
-  auf wave0 an und ist nicht für mich" *ist* also „für einen meiner Dienste",
-  und die eine nftables-Regel gilt weiter, während Dienste kommen und gehen.
-  Kein Reload, kein Watcher, kein `kubectl apply`, das eine Regel anfasst.
+- **Der Connector braucht keine Liste seiner Dienste.** Was auf `wave0`
+  ankommt, nicht für ihn ist und einen Dienstport will, geht an das Backend, und
+  die eine Regel gilt weiter, während Dienste kommen und gehen. Kein Reload,
+  kein Watcher, kein `kubectl apply`, das eine Regel anfasst. **Über das Ziel
+  sagt Cryptokey-Routing dabei nichts**: geprüft wird beim Empfang die
+  *Absender*adresse. Ein Peer kann jedes Ziel in seinen Tunnel schicken;
+  deshalb ist die Weiterleitung außer zum Backend gesperrt.
 - **Der Wave-Name *ist* der Ingress-Host.** Der Connector ist ein reiner
   L4-Weiterleiter: Host-Header und SNI bleiben unangetastet, damit der interne
   Controller die richtige Regel und das richtige Zertifikat wählt. Ein Proxy,
@@ -2273,11 +2274,23 @@ im Ordner). Was daran festliegt:
   „keine Dienste“ — sonst nähme ein Connector im Cluster dem Operator die Menge
   weg. Nie beides zugleich einschalten.
 - **Die Weiterleitung gibt es auch mit iptables** (`forward.ts`,
-  `iptablesTables()`): `filter` vor `nat`, beim Abräumen umgekehrt. Beim
-  Anhalten nimmt der Connector seine Ketten heraus; die nft-Tabelle bleibt wie
-  bisher. Ein Kernel ohne `TCPMSS` läuft ohne Begrenzung weiter, mit Hinweis.
-  Geht IPv6 nicht zu filtern, wird nur angewendet, solange der Kernel es nicht
-  weiterleitet und kein IPv6-Backend verlangt ist.
+  `iptablesTables()`): `filter` vor `nat`. Ein Kernel ohne `TCPMSS` läuft ohne
+  Begrenzung weiter, mit Hinweis. Geht IPv6 nicht zu filtern, wird nur
+  angewendet, solange der Kernel es nicht weiterleitet und kein IPv6-Backend
+  verlangt ist.
+- **Die Sperre schließt, bevor irgendetwas anderes passiert** (`guard()`, mit
+  beiden Backends). Beim Start, noch vor dem Lesen der Konfiguration, wird
+  alles aus `wave+` (`WAVE_INTERFACE`) in `FORWARD` verworfen und das so lange
+  versucht, bis es steht. Die Freigaben davor nennen die **Adresse des
+  Backends**, nicht nur den Port, gelten also nur für den Weg des DNAT. Ein
+  abgelehnter Commit lässt die Sperre stehen; beim Anhalten wird erst
+  geschlossen, dann das DNAT entfernt, und die Sperre bleibt. Bevor der
+  Connector in einem Netzraum zum ersten Mal lief, gibt es sie nicht.
+- **Jeder iptables-Aufruf wartet auf die Sperrdatei** (`-w 10`, in
+  `iptablesTool()`, `-restore` eingeschlossen): Daemon und Connector schreiben
+  beide. Nur „Table does not exist“ weicht von `mangle` auf `filter` aus; ein
+  fehlendes ip6tables wird nicht gemerkt, wenn die Frage bloß an der Sperre
+  scheiterte (Exit-Code 4).
 - **Das NAS-Image ist übersetzt, nicht `bun run`.** Auf 4.4 folgt Bun den
   Symlinks der `node_modules` eines Workspaces nicht (`statx`; fremder Bericht,
   hier nicht nachgestellt), das übersetzte Binary läuft laut SPK-Probe auf der
