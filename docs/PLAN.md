@@ -1157,9 +1157,10 @@ einen Pod, und maskieren auf dessen Interface, nicht auf `wave0`.
 
 Was daran festliegt:
 
-- **Hier braucht der Connector eine Liste, anders als in D11.** Dort hat
-  Cryptokey-Routing schon entschieden, was auf `wave0` ankommen darf. Auf
-  `eth0` entscheidet das niemand, und kube-proxy hat die ClusterIP schon
+- **Hier braucht der Connector eine Liste, anders als in D11.** Dort genügt
+  „kam auf `wave0` an“, weil alles andere gesperrt ist und nur Peers der
+  Netzkarte dorthin senden (Cryptokey-Routing prüft den Absender, nicht das
+  Ziel). Auf `eth0` entscheidet das niemand, und kube-proxy hat die ClusterIP schon
   umgeschrieben, bevor das Paket den Pod erreicht — der Connector sieht nur
   seine eigene Pod-IP und einen Port. **Der Port ist also das einzige
   Merkmal**, und jedes Ziel bekommt einen eigenen aus einem festen Bereich

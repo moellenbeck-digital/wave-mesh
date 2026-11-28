@@ -1,16 +1,21 @@
 #!/usr/bin/env bun
+import { detectNetfilter, netfilterMode } from "@wave/client/netfilter";
 import { type DnsServer, startDnsServer } from "@wave/dns";
 import { DaemonClient, DEFAULT_SOCKET_PATH, type ProfileStatus } from "@wave/ipc";
 import { type EgressTable, egressResolver, egressTable, egressZone, startEgress } from "./egress.ts";
-import { type ConnectorRules, DEFAULT_PORTS, nftRuleset } from "./rules.ts";
+import { type Forwarder, forwarderFor } from "./forward.ts";
+import { type ConnectorRules, DEFAULT_PORTS, GUARD_ALL, guardedInterfaces, nftRuleset } from "./rules.ts";
+import { clusterWarning, runStaticServices, staticServicesFromEnv } from "./static-services.ts";
 
 /**
  * The wave connector: a cluster's one membership in a wave (D11).
  *
- * It runs beside `wave daemon` in the same pod, waits until the tunnel carries
- * addresses, and installs the forwarding rules. That is all it does -- the
+ * It runs beside `wave daemon` in the same pod, shuts forwarding from the tunnel
+ * at once, waits until the tunnel carries addresses, and installs the forwarding
+ * rules. That is all it does -- the
  * addresses come from the netmap, and which of them exist is the operator's
- * business, not this program's.
+ * business, not this program's -- except where there is no operator and the
+ * names are configuration (static-services.ts).
  *
  * Deliberately not a second tunnel: a connector is one node with one identity,
  * and the services are addresses routed to it. Twenty ingresses as twenty nodes
@@ -24,7 +29,11 @@ export interface ConnectorOptions {
   ports: number[];
   /** Which wave, when the pod is in more than one. */
   controlUrl?: string;
-  apply: (ruleset: string) => Promise<void>;
+  /** What the guard covers besides the tunnel in use (`WAVE_INTERFACE`). */
+  guard?: string;
+  /** The rules as text; nft's own document unless another backend renders them. */
+  render?: (rules: ConnectorRules) => string;
+  apply: (ruleset: string, rules: ConnectorRules) => Promise<void>;
   log?: (message: string) => void;
   sleep?: (ms: number) => Promise<void>;
   /**
@@ -132,13 +141,14 @@ export async function runConnector(options: ConnectorOptions): Promise<void> {
         backend: options.backend,
         ports: options.ports.length > 0 ? options.ports : DEFAULT_PORTS,
         mtu: MTU_FALLBACK,
+        guard: options.guard,
       };
-      const ruleset = nftRuleset(rules);
+      const ruleset = (options.render ?? nftRuleset)(rules);
 
       // Only on a change: nft is cheap, but a log line every two seconds is
       // how a pod's output stops being worth reading.
       if (ruleset !== applied) {
-        await options.apply(ruleset);
+        await options.apply(ruleset, rules);
         applied = ruleset;
         log(
           `forwarding ${rules.interfaceName} to ${rules.backend.ipv4}, own addresses ${addresses.join(", ")}`,
@@ -182,20 +192,119 @@ export function egressFromEnv(env: Record<string, string | undefined>): EgressCo
   };
 }
 
-/** Hands the ruleset to nft. One document, one call, all or nothing. */
-export async function applyWithNft(ruleset: string): Promise<void> {
-  const child = Bun.spawn(["nft", "-f", "-"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  child.stdin.write(ruleset);
-  await child.stdin.end();
-  const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-  if (code !== 0) throw new Error(`nft exited ${code}: ${error.trim().slice(0, 300)}`);
+/**
+ * What the guard covers: `WAVE_INTERFACE`, or every wave interface. A value that
+ * is no interface name is a problem to report -- after shutting the wider set.
+ */
+export function guardFromEnv(env: Record<string, string | undefined>): { guard: string; problem?: string } {
+  const value = env.WAVE_INTERFACE?.trim();
+  if (!value) return { guard: GUARD_ALL };
+  try {
+    guardedInterfaces(value);
+    return { guard: value };
+  } catch (error) {
+    return {
+      guard: GUARD_ALL,
+      problem: `WAVE_INTERFACE: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+/**
+ * The guard, before anything else: until it holds, the kernel passes on whatever
+ * a peer routes into the tunnel. Tried again for as long as it takes -- going on
+ * without it is not an option, and neither is ending.
+ */
+export async function guardFirst(
+  forwarder: Forwarder,
+  log: (message: string) => void = console.log,
+  sleep: (ms: number) => Promise<void> = (ms) => Bun.sleep(ms),
+): Promise<void> {
+  for (;;) {
+    try {
+      await forwarder.guard();
+      return;
+    } catch (error) {
+      log(
+        `connector: the drop for the tunnel is not in place, trying again: ${error instanceof Error ? error.message : error}`,
+      );
+      await sleep(2000);
+    }
+  }
+}
+
+/**
+ * Takes the way through out again on the way down. The drop for the tunnel
+ * stays: without a connector nothing is forwarded.
+ */
+export function clearOnStop(
+  forwarder: Forwarder,
+  on: (signal: "SIGINT" | "SIGTERM", handler: () => void) => void = (signal, handler) => {
+    process.once(signal, handler);
+  },
+  exit: (code: number) => void = (code) => process.exit(code),
+  log: (message: string) => void = console.log,
+): void {
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    on(signal, () => {
+      forwarder.clear().then(
+        () => {
+          log("forwarding rules removed, the drop for the tunnel stays");
+          exit(0);
+        },
+        (error) => {
+          log(`could not remove the forwarding rules: ${error instanceof Error ? error.message : error}`);
+          exit(1);
+        },
+      );
+    });
+  }
 }
 
 if (import.meta.main) {
-  const backendV4 = process.env.WAVE_BACKEND_IPV4;
-  if (!backendV4) {
-    console.error("WAVE_BACKEND_IPV4 is required: the ClusterIP of the internal ingress controller");
+  const { guard, problem } = guardFromEnv(process.env);
+  let forwarder: Forwarder;
+  try {
+    const mode = netfilterMode();
+    forwarder = forwarderFor(await detectNetfilter(mode), {
+      guard,
+      redetect: () => detectNetfilter(mode),
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
+  }
+  clearOnStop(forwarder);
+  // Before the configuration is even read: a connector that refuses to start
+  // must not leave the way open either.
+  await guardFirst(forwarder);
+  console.log(`forwarding with ${forwarder.name}, everything else from ${guard} is dropped`);
+
+  const backendV4 = process.env.WAVE_BACKEND_IPV4;
+  if (problem || !backendV4) {
+    console.error(
+      problem ??
+        "WAVE_BACKEND_IPV4 is required: where to forward to -- in a cluster, the ClusterIP of the internal ingress controller",
+    );
+    process.exit(1);
+  }
+  let services: ReturnType<typeof staticServicesFromEnv>;
+  try {
+    services = staticServicesFromEnv(process.env);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+  const warning = clusterWarning(process.env, services);
+  if (warning) console.warn(warning);
+  // Beside the loop below, not part of it: the rules do not wait for the
+  // control server, and the names do not wait for the tunnel.
+  if (services) {
+    void runStaticServices({
+      services,
+      statePath: process.env.WAVE_STATE,
+      controlUrl: process.env.WAVE_CONTROL_URL,
+    });
   }
   await runConnector({
     socketPath: process.env.WAVE_SOCKET ?? DEFAULT_SOCKET_PATH,
@@ -205,7 +314,9 @@ if (import.meta.main) {
       .map((port) => Number(port.trim()))
       .filter((port) => Number.isInteger(port) && port > 0),
     controlUrl: process.env.WAVE_CONTROL_URL,
-    apply: applyWithNft,
+    guard,
+    render: forwarder.render,
+    apply: forwarder.apply,
     egress: egressFromEnv(process.env),
   });
 }

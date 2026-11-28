@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+#
+# deploy/synology end to end, as it would run on the NAS but on this Docker
+# host's kernel: the image, the compose file, login with a pre-auth key, the
+# static service list, forwarding through Caddy to stand-in services, the drop
+# for everything else (before the first sync and after the connector stops), a
+# policy enforced with iptables-legacy on the connector, a held xtables lock, and
+# a clean stop. A second device in the wave does the asking.
+#
+#   ./test/e2e/synology.sh
+#
+# Needs Docker with compose. Builds the image for the host's architecture.
+# WAVE_SUBNET_PREFIX (default 172.31.250) where that range is taken.
+# WAVE_E2E_KEEP=1 leaves the stack running.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+work="$(mktemp -d)"
+
+step() { printf '\n== %s\n' "$*"; }
+ok()   { printf '  ok %s\n' "$*"; }
+
+export WAVE_E2E_REPO="$repo"
+compose() {
+  docker compose -p wave-e2e-synology --env-file "$work/env" \
+    -f "$repo/deploy/synology/docker-compose.yml" -f "$here/synology/override.yml" "$@"
+}
+fail() {
+  printf 'FAIL: %s\n' "$*"
+  compose logs --tail 40 daemon connector login peer-daemon 2>&1 || true
+  exit 1
+}
+cleanup() {
+  [[ "${WAVE_E2E_KEEP:-0}" == "1" ]] || compose down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+write_env() { # <auth key>
+  cat >"$work/env" <<ENV
+WAVE_IMAGE=wave-e2e-synology:latest
+WAVE_CONTROL_URL=http://control:8080
+WAVE_AUTH_KEY=$1
+WAVE_DOMAIN=robin.wave.internal
+WAVE_SERVICES=ha,paperless,openclaw
+WAVE_SERVICES_NO_TLS=ha,paperless,openclaw
+WAVE_SYNC_INTERVAL_MS=5000
+WAVE_BACKEND_PORTS=80,443,8443
+HA_UPSTREAM=stub-ha:8123
+PAPERLESS_UPSTREAM=stub-paperless:8777
+OPENCLAW_UPSTREAM=192.0.2.10:18789
+WAVE_SUBNET_PREFIX=${WAVE_SUBNET_PREFIX:-172.31.250}
+ENV
+}
+
+# Retries a check for up to a minute.
+until_ok() { # <what> <command...>
+  local what="$1"
+  shift
+  for _ in $(seq 1 60); do
+    "$@" >/dev/null 2>&1 && { ok "$what"; return 0; }
+    sleep 1
+  done
+  fail "$what"
+}
+
+step "image"
+docker build -q -f "$repo/deploy/synology/Dockerfile" -t wave-synology:e2e "$repo" >/dev/null
+docker build -q --build-arg IMAGE=wave-synology:e2e -t wave-e2e-synology:latest "$here/synology" >/dev/null
+ok "built"
+
+step "control server and a wave"
+write_env unset
+compose up -d control tool >/dev/null 2>&1 || fail "control did not start"
+web() { compose exec -T tool curl -s -b /tmp/jar -c /tmp/jar "$@"; }
+until_ok "control server is up" web -f http://control:8080/healthz
+redirect=$(web -o /dev/null -w '%{redirect_url}' http://control:8080/auth/dev/start)
+state=$(sed -n 's/.*state=\([^&]*\).*/\1/p' <<<"$redirect")
+web -o /dev/null "http://control:8080/auth/dev/callback?code=robin%40example.com&state=$state"
+web -o /dev/null -X POST http://control:8080/waves \
+  --data-urlencode name=robin --data-urlencode suffix=robin.wave.internal
+wave_id=$(web http://control:8080/api/me | sed -n 's/.*"waves":\[{"id":"\([^"]*\)".*/\1/p')
+[[ -n "$wave_id" ]] || fail "no wave: $(web http://control:8080/api/me)"
+auth_key() { web -X POST "http://control:8080/__e2e/auth-key?wave=$wave_id" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p'; }
+ok "wave $wave_id"
+
+connector_says() { compose logs connector 2>&1 | grep -qE "$1"; }
+# Asked of the daemon's container: same network, and there when the connector is not.
+saved() { compose exec -T daemon sh -c 'iptables-legacy-save; ip6tables-legacy-save'; }
+only_the_drop() {
+  local all
+  all=$(saved)
+  [[ $(grep -c '^-A WAVE-CONN-FWD -i wave+ -j DROP$' <<<"$all") == 2 ]] &&
+    [[ $(grep -c '^-A WAVE-CONN-FWD ' <<<"$all") == 2 ]] &&
+    [[ $(grep -c '^-A FORWARD -j WAVE-CONN-FWD$' <<<"$all") == 2 ]] &&
+    ! grep -qE 'WAVE-CONN-(PRE|POST)' <<<"$all"
+}
+
+step "the NAS stack, not yet in the wave"
+write_env "$(auth_key)"
+compose up -d --no-deps net daemon connector >"$work/up.log" 2>&1 || { tail -30 "$work/up.log"; fail "the stack did not start"; }
+until_ok "connector forwards with iptables-legacy" connector_says 'forwarding with iptables \(iptables-legacy\)'
+until_ok "before the first sync: the drop is in, nothing else" only_the_drop
+
+step "joining"
+compose up -d net daemon login connector caddy stub-ha stub-paperless foreign >"$work/up.log" 2>&1 || { tail -30 "$work/up.log"; fail "the stack did not start"; }
+until_ok "services declared from WAVE_SERVICES" connector_says 'services: ha '
+until_ok "rules applied" connector_says "forwarding wave0 to ${WAVE_SUBNET_PREFIX:-172.31.250}.10"
+# Held in a variable: `grep -q` ending a pipe early counts as a failure here.
+all=$(saved)
+grep -q -- '--dport 8443 -j DNAT' <<<"$all" || fail "WAVE_BACKEND_PORTS did not reach the connector: $all"
+ok "WAVE_BACKEND_PORTS reaches the connector"
+for service in net daemon connector caddy; do
+  docker inspect -f '{{.HostConfig.SecurityOpt}}' "$(compose ps -q "$service")" | grep -q 'no-new-privileges' ||
+    fail "$service runs without no-new-privileges"
+done
+ok "no-new-privileges on the running stack"
+address_of() { compose logs connector 2>&1 | grep -oE "services: .*" | tail -1 | grep -oE "$1 [0-9.]+" | cut -d' ' -f2; }
+ha=$(address_of ha)
+paperless=$(address_of paperless)
+ok "ha $ha, paperless $paperless"
+
+step "a second device"
+compose up -d peer peer-daemon peer-curl >"$work/up.log" 2>&1 || { tail -30 "$work/up.log"; fail "the second device did not start"; }
+key=$(auth_key)
+peer_login() { compose exec -T peer-daemon sh -c "test -S /run/wave/waved.sock && wave login http://control:8080 --auth-key $key"; }
+until_ok "joined" peer_login
+
+fetch() { # <name> <address>
+  compose exec -T peer-curl curl -s -m 3 --resolve "$1.robin.wave.internal:80:$2" "http://$1.robin.wave.internal/"
+}
+answers() { [[ "$(fetch "$1" "$2")" == "$3" ]]; }
+
+step "through the tunnel, the connector and Caddy"
+until_ok "ha answers" answers ha "$ha" stub-ha
+until_ok "paperless answers" answers paperless "$paperless" stub-paperless
+
+step "a foreign target behind the NAS network"
+foreign=$(compose exec -T foreign sh -c "ip -4 -o addr show eth0 | awk '{print \$4}' | cut -d/ -f1")
+[[ -n "$foreign" ]] || fail "no address for the foreign target"
+compose exec -T foreign iptables-legacy -I INPUT -i eth0 -p tcp --syn || fail "no counter on the foreign target"
+syns() { compose exec -T foreign iptables-legacy -nvxL INPUT | awk 'NR==3 {print $1}'; }
+# What no wave client does by itself: the second device routes the foreign
+# address into its tunnel, towards the connector.
+probe() { # <port>...
+  compose exec -T peer-daemon sh -ec "
+    key=\$(wg show wave0 allowed-ips | grep -F '$ha/32' | cut -f1)
+    list=\$(wg show wave0 allowed-ips | grep -F \"\$key\" | cut -f2 | tr ' ' ',')
+    wg set wave0 peer \"\$key\" allowed-ips \"\$list,$foreign/32\"
+    ip route replace $foreign/32 dev wave0
+    ip route get $foreign | grep -q 'dev wave0'
+  " || fail "could not route the foreign address into the tunnel"
+  for port in "$@"; do
+    compose exec -T peer-curl curl -s -m 3 -o /dev/null "http://$foreign:$port/" || true
+  done
+}
+probe 9999 80
+[[ $(syns) == 0 ]] || fail "the foreign target got $(syns) SYNs with the connector running"
+ok "connector running: no SYN arrives"
+compose stop connector >/dev/null 2>&1
+log=$(compose logs connector 2>&1)
+grep -q 'forwarding rules removed, the drop for the tunnel stays' <<<"$log" ||
+  fail "the connector did not say it removed its rules"
+only_the_drop || fail "after the stop: $(saved)"
+ok "connector stopped: the drop stays, the DNAT is gone"
+probe 9999 80
+[[ $(syns) == 0 ]] || fail "the foreign target got $(syns) SYNs with the connector stopped"
+answers ha "$ha" stub-ha && fail "ha answered without a connector"
+ok "connector stopped: no SYN arrives"
+# Control: without the drop the same probe gets through, so the zero above means something.
+compose exec -T daemon iptables-legacy -D FORWARD -j WAVE-CONN-FWD || fail "removing the jump"
+probe 9999
+compose exec -T daemon iptables-legacy -I FORWARD 1 -j WAVE-CONN-FWD || fail "restoring the jump"
+[[ $(syns) -gt 0 ]] || fail "the probe does not reach the foreign target even without the drop"
+ok "control: without the drop $(syns) SYN(s) arrive"
+compose start connector >/dev/null 2>&1
+until_ok "ha answers once the connector is back" answers ha "$ha" stub-ha
+
+step "a held xtables lock"
+compose stop connector >/dev/null 2>&1
+compose exec -d daemon flock /run/wave/xtables.lock sleep 8
+sleep 1
+# 1.8.9 blocks for good without -w, so the control asks with the shortest wait.
+code=0
+compose exec -T daemon iptables-legacy -w 1 -S >/dev/null 2>&1 || code=$?
+[[ $code == 4 ]] || fail "the lock is not held (exit $code)"
+ok "held: another writer gets exit code 4"
+compose start connector >/dev/null 2>&1
+until_ok "the connector waits for it and applies" answers ha "$ha" stub-ha
+log=$(compose logs connector 2>&1)
+grep -qi 'xtables lock' <<<"$log" && fail "the connector ran into the lock"
+ok "no lock complaint"
+
+step "a policy, enforced on the connector with iptables"
+policy() { # <json>
+  [[ $(web -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/json' \
+    --data "$1" "http://control:8080/api/waves/$wave_id/acl") == 200 ]] || fail "setting the policy"
+}
+rules() { compose exec -T connector iptables-legacy-save; }
+has_rule() { rules | grep -qE "$1"; }
+policy '{"acls":[{"src":["*"],"dst":["svc:ha"],"ports":["tcp:443"]}]}'
+until_ok "policy chain is in" has_rule '^-A PREROUTING -i wave0 -j WAVE-ACL-wave0'
+until_ok "the granted port is in the chain" has_rule '^-A WAVE-ACL-wave0 .*--dport 443 -j RETURN'
+sleep 3
+answers ha "$ha" stub-ha && fail "ha:80 answered although only 443 is granted"
+ok "ha:80 is dropped"
+compose logs daemon 2>&1 | grep -q 'NOT enforced' && fail "the daemon says the policy is not enforced"
+compose logs daemon 2>&1 | grep -q 'policy enforced' || fail "the daemon does not say the policy is enforced"
+ok "the daemon reports it enforced"
+policy '{"acls":[{"src":["*"],"dst":["svc:ha"],"ports":["tcp:80"]}]}'
+until_ok "ha answers once 80 is granted" answers ha "$ha" stub-ha
+answers paperless "$paperless" stub-paperless && fail "paperless answered although no rule names it"
+ok "paperless stays closed"
+
+step "restarts leave one set of rules"
+compose restart connector >/dev/null 2>&1
+until_ok "ha answers after a connector restart" answers ha "$ha" stub-ha
+[[ $(rules | grep -c '^-A PREROUTING -j WAVE-CONN-PRE') == 1 ]] || fail "not exactly one jump: $(rules)"
+compose restart daemon >/dev/null 2>&1
+until_ok "ha answers after a daemon restart" answers ha "$ha" stub-ha
+[[ $(rules | grep -c 'j WAVE-ACL-wave0') == 1 ]] || fail "not exactly one policy jump: $(rules)"
+ok "one jump each"
+
+step "stopping takes the way out and leaves the drop"
+compose stop connector >/dev/null 2>&1
+only_the_drop || fail "after the stop: $(saved)"
+ok "only the drop is left of the connector"
+compose exec -T daemon wave down >"$work/down.log" 2>&1 || fail "wave down: $(cat "$work/down.log")"
+policy_gone() {
+  local all
+  all=$(saved) && ! grep -q 'WAVE-ACL' <<<"$all"
+}
+until_ok "wave down takes the policy chain out too" policy_gone
+compose exec -T daemon sh -c 'ip link show wave0' >/dev/null 2>&1 && fail "wave0 is still there"
+ok "wave0 is gone"
+
+printf '\nPASS: deploy/synology end to end with iptables-legacy\n'
