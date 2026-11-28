@@ -1,7 +1,13 @@
 import { existsSync } from "node:fs";
 import type { FilterPorts, FilterRule } from "@wave/proto";
-import type { FilterResult } from "./link.ts";
-import { type ChainSpec, type IptablesNetfilter, type IptablesTool, syncChains } from "./netfilter.ts";
+import { type FilterResult, firstLine } from "./link.ts";
+import {
+  type ChainSpec,
+  type IptablesNetfilter,
+  type IptablesTool,
+  NO_TABLE,
+  syncChains,
+} from "./netfilter.ts";
 
 /**
  * The port half of a wave's policy (M7, stage two): for Linux as one nftables
@@ -154,6 +160,17 @@ export function iptablesFilterChain(
 /** Whether this machine speaks IPv6 at all; without a stack there is nothing to leave open. */
 export const ipv6Present = (): boolean => existsSync("/proc/net/if_inet6");
 
+/**
+ * `mangle` where the kernel has it. Only a missing table moves the chain to
+ * `filter`: a held lock or any other failure says nothing about the table.
+ */
+async function filterTableOf(tool: IptablesTool): Promise<FilterTable> {
+  const probe = await tool.run(["-t", "mangle", "-S", "PREROUTING"]);
+  if (probe.code === 0) return "mangle";
+  if (NO_TABLE.test(probe.stderr)) return "filter";
+  throw new Error(`${tool.name} cannot read the mangle table: ${firstLine(probe.stderr)}`);
+}
+
 async function syncFamily(
   tool: IptablesTool,
   iface: string,
@@ -162,7 +179,7 @@ async function syncFamily(
 ): Promise<void> {
   let wanted: FilterTable | null = null;
   if (rules !== null) {
-    wanted = (await tool.run(["-t", "mangle", "-S", "PREROUTING"])).code === 0 ? "mangle" : "filter";
+    wanted = await filterTableOf(tool);
     await syncChains(tool, wanted, [iptablesFilterChain(iface, rules, fam, wanted)]);
   }
   // Whatever an earlier run left in the other table -- or in both, without a policy.

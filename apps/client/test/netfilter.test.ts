@@ -3,6 +3,7 @@ import type { CommandResult } from "../src/link.ts";
 import {
   detectNetfilter,
   type IptablesTool,
+  iptablesTool,
   netfilterMode,
   netfilterSelector,
   restoreDocument,
@@ -106,6 +107,78 @@ describe("which backend", () => {
   });
 });
 
+const LOCKED = "Another app is currently holding the xtables lock. Stopped waiting after 10s.";
+
+describe("the xtables lock", () => {
+  test("every call waits for it, -S and restore alike", async () => {
+    const calls: string[][] = [];
+    const real = iptablesTool(
+      "iptables-legacy",
+      async (args) => {
+        calls.push(args);
+        return answer(0);
+      },
+      async (args) => {
+        calls.push(args);
+        return answer(0);
+      },
+    );
+    await syncChains(real, "mangle", [{ chain: "WAVE-X", hooks: [], rules: ["-j DROP"] }]);
+    expect(calls).toEqual([
+      ["-w", "10", "-t", "mangle", "-S"],
+      ["--noflush", "--wait", "10"],
+    ]);
+  });
+
+  test("a busy iptables is not passed over for the next flavour", async () => {
+    let asked = 0;
+    const found = await detectNetfilter("iptables", {
+      nft: async () => answer(127),
+      iptables: [
+        tool("iptables", 4, LOCKED),
+        {
+          ...tool("iptables-legacy"),
+          run: async () => {
+            asked++;
+            return answer(0);
+          },
+        },
+      ],
+      ip6tables: [],
+    });
+    expect(found.kind).toBe("none");
+    expect(asked).toBe(0);
+  });
+
+  test("IPv6 missing because of the lock is marked, and not remembered", async () => {
+    let busy = true;
+    const select = netfilterSelector({ WAVE_NETFILTER: "iptables" }, () => ({
+      nft: async () => answer(127),
+      iptables: [tool("iptables-legacy")],
+      ip6tables: [busy ? tool("ip6tables-legacy", 4, LOCKED) : tool("ip6tables-legacy")],
+    }));
+    const first = await select();
+    expect(first).toMatchObject({ kind: "iptables", v6: null, v6Transient: true });
+    busy = false;
+    const second = await select();
+    expect(second.kind === "iptables" && second.v6?.name).toBe("ip6tables-legacy");
+    busy = true;
+    // Found is found: no more asking.
+    expect(await select()).toBe(second);
+  });
+
+  test("IPv6 that is simply not there is remembered", async () => {
+    let calls = 0;
+    const select = netfilterSelector({ WAVE_NETFILTER: "iptables" }, () => {
+      calls++;
+      return { nft: async () => answer(127), iptables: [tool("iptables-legacy")], ip6tables: [] };
+    });
+    expect(await select()).not.toHaveProperty("v6Transient");
+    await select();
+    expect(calls).toBe(1);
+  });
+});
+
 describe("the iptables-restore document", () => {
   const spec = {
     chain: "WAVE-X",
@@ -186,7 +259,7 @@ describe("the iptables-restore document", () => {
       "mangle",
       [spec],
     );
-    expect(seen[0]?.args).toEqual(["--noflush", "--wait"]);
+    expect(seen[0]?.args).toEqual(["--noflush"]);
     expect(seen[0]?.input).toContain(":WAVE-X - [0:0]");
   });
 });

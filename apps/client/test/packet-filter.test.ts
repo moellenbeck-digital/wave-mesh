@@ -178,7 +178,7 @@ describe("the iptables chain, where there is no nft", () => {
 
   test("nothing but addresses and interface names reaches the document", () => {
     expect(() =>
-      iptablesFilterRules([{ ...nas, src: ["10.0.0.1/32\n-A INPUT -j ACCEPT"] }], "ip", "mangle"),
+      iptablesFilterRules([{ ...nas, src: ["192.0.2.1/32\n-A INPUT -j ACCEPT"] }], "ip", "mangle"),
     ).toThrow("not an address");
     expect(() => iptablesFilterChain("wave0 -j ACCEPT", [], "ip", "mangle")).toThrow("interface name");
   });
@@ -241,6 +241,25 @@ describe("installing it with iptables", () => {
     expect(await linkWith(both(v4.tool, v6.tool)).syncFilter("wave0", [nas])).toEqual({ enforced: true });
     expect(v4.written[0]).toStartWith("*filter\n");
     expect(v4.written[0]).toContain("-I FORWARD 1 -i wave0 -j WAVE-ACL-wave0");
+  });
+
+  // Moving to `filter` over a held lock would leave the chain in the wrong table.
+  test("a held lock is not a missing mangle table", async () => {
+    const v4 = fake("iptables-legacy");
+    const locked: IptablesTool = {
+      ...v4.tool,
+      run: async (args) =>
+        args.includes("PREROUTING")
+          ? { code: 4, stdout: "", stderr: "Another app is currently holding the xtables lock." }
+          : { code: 0, stdout: "", stderr: "" },
+    };
+    const result = await linkWith(both(locked, null), false).syncFilter("wave0", [nas]);
+    expect(result).toEqual({
+      enforced: false,
+      reason:
+        "IPv4 is not filtered: iptables-legacy cannot read the mangle table: Another app is currently holding the xtables lock.",
+    });
+    expect(v4.written).toEqual([]);
   });
 
   test("IPv6 that cannot be filtered is not an enforced policy", async () => {

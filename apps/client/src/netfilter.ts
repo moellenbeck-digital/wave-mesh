@@ -9,7 +9,14 @@
  * without nf_tables has no nftables.
  */
 
-import { type CommandRunner, firstLine, type InputRunner, spawnRunner, spawnWithInput } from "./link.ts";
+import {
+  type CommandResult,
+  type CommandRunner,
+  firstLine,
+  type InputRunner,
+  spawnRunner,
+  spawnWithInput,
+} from "./link.ts";
 
 export type NetfilterMode = "auto" | "nft" | "iptables";
 
@@ -40,6 +47,8 @@ export interface IptablesNetfilter {
   /** Null when no ip6tables works here; `v6Problem` says why. */
   v6: IptablesTool | null;
   v6Problem?: string;
+  /** `v6` is null only because the question could not be answered just now: ask again. */
+  v6Transient?: boolean;
 }
 
 export type Netfilter = { kind: "nft" } | IptablesNetfilter | { kind: "none"; reason: string };
@@ -56,11 +65,34 @@ const quietRunner = (binary: string): CommandRunner => {
   };
 };
 
-export const iptablesTool = (name: string): IptablesTool => ({
-  name,
-  run: quietRunner(name),
-  restore: spawnWithInput(`${name}-restore`),
-});
+/**
+ * How long one call waits for the xtables lock. Two writers share it here (the
+ * daemon and the connector), and without `-w` the loser fails at once with
+ * exit code 4 -- listing included, in the legacy flavour.
+ */
+export const XTABLES_WAIT_SECONDS = 10;
+
+/** Every call of this tool, `-restore` included, waits for the lock. */
+export const iptablesTool = (
+  name: string,
+  run: CommandRunner = quietRunner(name),
+  restore: InputRunner = spawnWithInput(`${name}-restore`),
+): IptablesTool => {
+  // The two-word form: iptables 1.8 reads it in both programs.
+  const wait = String(XTABLES_WAIT_SECONDS);
+  return {
+    name,
+    run: (args) => run(["-w", wait, ...args]),
+    restore: (args, input) => restore([...args, "--wait", wait], input),
+  };
+};
+
+/** Exit code 4 is iptables' "resource problem": the lock, or memory. */
+const TRANSIENT = /xtables lock|resource temporarily unavailable|cannot allocate memory|EAGAIN|ENOMEM/i;
+
+/** A failure that says nothing about what this machine can do: the next try may well work. */
+export const isTransient = (result: CommandResult): boolean =>
+  result.code === 4 || TRANSIENT.test(result.stderr);
 
 /**
  * The distribution's own `iptables` first: where it works, it is the one the
@@ -73,19 +105,29 @@ export const systemProbes = (): NetfilterProbes => ({
   ip6tables: [iptablesTool("ip6tables"), iptablesTool("ip6tables-legacy")],
 });
 
-/** The first candidate that can list a table, or what each of them said. */
-async function usable(candidates: IptablesTool[]): Promise<{ tool: IptablesTool } | { problem: string }> {
+/**
+ * The first candidate that can list a table, or what each of them said. A
+ * candidate that was only held up ends the search: taking the next flavour for
+ * that would put the rules where nothing else here writes.
+ */
+async function usable(
+  candidates: IptablesTool[],
+): Promise<{ tool: IptablesTool } | { problem: string; transient: boolean }> {
   const problems: string[] = [];
   for (const tool of candidates) {
     let said = "";
     for (const table of ["filter", "nat"]) {
       const result = await tool.run(["-t", table, "-S"]);
       if (result.code === 0) return { tool };
+      if (isTransient(result)) {
+        const now = `${tool.name}: ${firstLine(result.stderr) || `exit code ${result.code}`}`;
+        return { problem: [...problems, now].join("; "), transient: true };
+      }
       said ||= result.code === 127 ? "not installed" : firstLine(result.stderr);
     }
     problems.push(`${tool.name}: ${said}`);
   }
-  return { problem: problems.join("; ") };
+  return { problem: problems.join("; "), transient: false };
 }
 
 export async function detectNetfilter(
@@ -115,12 +157,19 @@ export async function detectNetfilter(
   const v6 = await usable(probes.ip6tables);
   return "tool" in v6
     ? { kind: "iptables", v4: v4.tool, v6: v6.tool }
-    : { kind: "iptables", v4: v4.tool, v6: null, v6Problem: `ip6tables is not usable (${v6.problem})` };
+    : {
+        kind: "iptables",
+        v4: v4.tool,
+        v6: null,
+        v6Problem: `ip6tables is not usable (${v6.problem})`,
+        ...(v6.transient ? { v6Transient: true } : {}),
+      };
 }
 
 /**
  * Detection for a long-running process: remembered once it found something,
- * asked again while it found nothing -- a module loaded later counts.
+ * asked again while it found nothing -- a module loaded later counts -- or
+ * while IPv6 is only missing because the question failed in passing.
  */
 export function netfilterSelector(
   env: Record<string, string | undefined> = process.env,
@@ -130,7 +179,8 @@ export function netfilterSelector(
   return async () => {
     if (found) return found;
     const result = await detectNetfilter(netfilterMode(env), probes());
-    if (result.kind !== "none") found = result;
+    const passing = result.kind === "iptables" && result.v6Transient;
+    if (result.kind !== "none" && !passing) found = result;
     return result;
   };
 }
@@ -144,7 +194,7 @@ export interface ChainSpec {
 }
 
 /** A table the kernel does not have holds nothing of ours. */
-const NO_TABLE = /table does not exist/i;
+export const NO_TABLE = /table does not exist/i;
 
 /**
  * The `iptables-restore --noflush` document that makes one table hold exactly
@@ -199,7 +249,7 @@ export async function syncChains(tool: IptablesTool, table: string, chains: Chai
   }
   const document = restoreDocument(table, listing.stdout, chains);
   if (!document) return;
-  const result = await tool.restore(["--noflush", "--wait"], document);
+  const result = await tool.restore(["--noflush"], document);
   if (result.code !== 0) {
     throw new Error(`${tool.name}-restore refused the ${table} rules: ${firstLine(result.stderr)}`);
   }
