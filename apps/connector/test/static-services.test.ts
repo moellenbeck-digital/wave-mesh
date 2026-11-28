@@ -4,9 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureProfile, updateProfile } from "@wave/client/state";
 import { ServiceSyncRequest } from "@wave/proto";
-import { runStaticServices, staticServicesFromEnv } from "../src/static-services.ts";
+import { clusterWarning, runStaticServices, staticServicesFromEnv } from "../src/static-services.ts";
 
 /** A connector without an operator: the names come from the environment. */
+
+describe("inside Kubernetes", () => {
+  test("a static list is warned about, since it replaces the operator's", () => {
+    const list = staticServicesFromEnv({ WAVE_SERVICES: "ha" });
+    expect(clusterWarning({ KUBERNETES_SERVICE_HOST: "10.96.0.1" }, list)).toContain("wave-operator");
+    expect(clusterWarning({}, list)).toBeUndefined();
+    expect(clusterWarning({ KUBERNETES_SERVICE_HOST: "10.96.0.1" }, undefined)).toBeUndefined();
+  });
+});
 
 describe("reading the list", () => {
   test("off unless names are given -- an empty set is never declared", () => {

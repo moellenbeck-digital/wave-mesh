@@ -55,6 +55,18 @@ export function staticServicesFromEnv(env: Record<string, string | undefined>): 
   return { names, secure: names.filter((name) => !plain.includes(name)), intervalMs };
 }
 
+/**
+ * In Kubernetes the operator declares the set, and each call replaces it. Said
+ * at the start, not refused: a cluster without an operator is possible.
+ */
+export function clusterWarning(
+  env: Record<string, string | undefined>,
+  services: StaticServices | undefined,
+): string | undefined {
+  if (!services || !env.KUBERNETES_SERVICE_HOST) return undefined;
+  return "warning: WAVE_SERVICES is set inside Kubernetes. It replaces the whole set of services; with wave-operator running, unset it";
+}
+
 export interface StaticSyncOptions {
   services: StaticServices;
   statePath?: string;
