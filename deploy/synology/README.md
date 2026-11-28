@@ -14,6 +14,22 @@ Gerät im Wave ──Tunnel──▶ wave0 ┌ Netzraum „net“ ────�
 Alle Regeln liegen im Netzraum der Container. Netz und Firewall des NAS bleiben
 unverändert.
 
+## Die Sperre
+
+Was ein Gerät in seinen Tunnel schickt, kommt hier an, auch mit fremdem Ziel:
+WireGuard prüft beim Empfang nur die Absenderadresse. Der Connector sperrt
+deshalb die Weiterleitung aus dem Tunnel (`-i wave+ -j DROP` in `FORWARD`).
+
+| Zustand | Aus dem Tunnel weitergeleitet wird |
+|---|---|
+| Connector startet, noch nicht im Wave | nichts |
+| Connector läuft | nur die Dienstports zur Adresse von Caddy |
+| Regeln lassen sich nicht anwenden | nichts Neues; die Sperre bleibt |
+| Connector angehalten oder abgestürzt | angehalten: nichts. Abgestürzt: höchstens der Weg zu Caddy |
+| Netzraum neu (Neustart von `net` oder NAS) und Connector noch nie gestartet | **keine Sperre** |
+
+`WAVE_INTERFACE` ändert, welche Schnittstellen die Sperre deckt (`+` = Präfix).
+
 **Stand:** Die Regeln sind in einem Linux-Container mit ausschließlich
 iptables-legacy gefahren (`test/e2e/iptables.sh`). Auf einem echten NAS ist
 dieser Aufbau **noch nicht geprüft**.
@@ -32,7 +48,7 @@ lsmod | grep -E 'tun|ip_tables|iptable_|ip6table_|nf_nat|nf_conntrack|xt_|ipt_'
 |---|---|---|
 | `tun` | Tunnel | kein Tunnel |
 | `iptable_nat`, `nf_nat`, `xt_nat`, `ipt_MASQUERADE` | Weiterleitung | Connector meldet den Fehler und leitet nichts weiter |
-| `iptable_filter` | nur Dienstports durchlassen | wie oben |
+| `iptable_filter` | Sperre, nur Dienstports durchlassen | **keine Sperre möglich**: der Connector meldet es und leitet nichts auf Caddy um; das Projekt so nicht betreiben |
 | `xt_conntrack` | Policy: Antworten erlauben | „policy NOT enforced“ |
 | `iptable_mangle` | Policy vor dem DNAT | die Policy liegt dann in der `filter`-Tabelle |
 | `xt_TCPMSS` | MSS begrenzen | Hinweis im Log, sonst läuft es |
@@ -68,7 +84,11 @@ Mit einer Policy braucht der Zugriff auf die Dienste eine Regel, etwa
 1. Mit der File Station einen Ordner anlegen, z. B. `docker/wave`.
 2. `docker-compose.yml`, `Caddyfile` und `.env.example` hineinlegen,
    `.env.example` als `.env` kopieren und ausfüllen.
-3. Container Manager → **Projekt → Erstellen**, den Ordner wählen, die
+3. In `.env` die Adressen der eigenen Dienste im LAN eintragen: `HA_UPSTREAM`,
+   `PAPERLESS_UPSTREAM` und `OPENCLAW_UPSTREAM`. Die Vorlage enthält nur
+   Beispieladressen (`192.0.2.x`), die nirgendwohin führen. Die echten Werte
+   stehen nur in `.env`.
+4. Container Manager → **Projekt → Erstellen**, den Ordner wählen, die
    vorhandene `docker-compose.yml` verwenden und starten.
 
 `login` tritt dem Wave bei und beendet sich danach; ein beendeter Container mit
@@ -79,7 +99,7 @@ Code 0 ist dort richtig. Der Schlüssel steht nur in `.env`.
 Im Protokoll des Containers `connector` stehen nacheinander:
 
 ```
-forwarding with iptables (iptables-legacy)
+forwarding with iptables (iptables-legacy), everything else from wave+ is dropped
 services: ha 100.x.y.z, paperless …, openclaw …
 forwarding wave0 to 172.31.250.10, own addresses …
 ```
@@ -113,10 +133,12 @@ wird nie gemeldet; den letzten Dienst entfernt `admin.ts remove-service`.
 
 - Meldet das Projekt „Pool overlaps“, ist `172.31.250.0/24` schon vergeben:
   `WAVE_SUBNET_PREFIX` in `.env` setzen.
-- Nur TCP auf den Ports 80 und 443 (`WAVE_BACKEND_PORTS` ändert die Liste).
+- Nur TCP auf den Ports 80 und 443. `WAVE_BACKEND_PORTS` in `.env` ändert die
+  Liste; das `Caddyfile` muss jeden Port auch bedienen.
 - Die Dienste sehen die Adresse von Caddy beziehungsweise des NAS, nicht die des
   Geräts im Wave.
 - Hinter dem Docker-NAT kommt ein direkter Pfad nicht immer zustande; dann läuft
   der Verkehr über das Relay.
 - Das Image aktualisiert sich nicht selbst: neu bauen und importieren.
-- Beim Anhalten nimmt der Connector seine Regeln wieder heraus.
+- Beim Anhalten nimmt der Connector die Umleitung auf Caddy und die Freigaben
+  heraus. Die Sperre bleibt (siehe „Die Sperre“), bis der Netzraum endet.

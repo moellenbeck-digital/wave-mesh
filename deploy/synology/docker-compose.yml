@@ -10,6 +10,8 @@ name: wave-synology
 
 x-wave: &wave
   image: ${WAVE_IMAGE:-wave-synology:local}
+  security_opt:
+    - no-new-privileges:true
 
 services:
   net:
@@ -70,7 +72,9 @@ services:
       - |
         for i in $$(seq 1 60); do
           if [ -S /run/wave/waved.sock ] &&
-            wave login "$$WAVE_CONTROL_URL" --auth-key "$$WAVE_AUTH_KEY"; then
+            # Den Schlüssel liest `wave` aus WAVE_AUTH_KEY: so steht er in
+            # keiner Prozessliste.
+            wave login "$$WAVE_CONTROL_URL"; then
             exit 0
           fi
           sleep 5
@@ -84,12 +88,18 @@ services:
     network_mode: "service:net"
     depends_on: [daemon]
     cap_add: [NET_ADMIN, NET_RAW]
+    # Zeit, beim Anhalten auf die iptables-Sperre zu warten.
+    stop_grace_period: 30s
     environment:
       WAVE_CONTROL_URL: ${WAVE_CONTROL_URL:?set WAVE_CONTROL_URL in .env}
       WAVE_NETFILTER: ${WAVE_NETFILTER:-auto}
       XTABLES_LOCKFILE: /run/wave/xtables.lock
       # Alles, was für einen Dienst ankommt, geht an Caddy weiter unten.
       WAVE_BACKEND_IPV4: ${WAVE_SUBNET_PREFIX:-172.31.250}.10
+      # Leer: 80,443.
+      WAVE_BACKEND_PORTS: ${WAVE_BACKEND_PORTS:-}
+      # Schnittstelle(n), von denen sonst nichts weitergeleitet wird. Leer: wave+.
+      WAVE_INTERFACE: ${WAVE_INTERFACE:-}
       WAVE_SERVICES: ${WAVE_SERVICES:?set WAVE_SERVICES in .env}
       WAVE_SERVICES_NO_TLS: ${WAVE_SERVICES_NO_TLS:-}
       WAVE_SYNC_INTERVAL_MS: ${WAVE_SYNC_INTERVAL_MS:-60000}
@@ -101,6 +111,8 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     # Kein `ports:` -- erreichbar nur aus dem Wave und aus diesem Compose-Netz.
     environment:
       WAVE_DOMAIN: ${WAVE_DOMAIN:?set WAVE_DOMAIN in .env}
