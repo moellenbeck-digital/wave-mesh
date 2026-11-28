@@ -1,6 +1,11 @@
 /**
  * Puts the connector's forwarding rules into the kernel, with nft or -- where
  * there is none -- with iptables (netfilter.ts says which).
+ *
+ * Both fail closed. `guard()` shuts forwarding from the tunnel before anything
+ * else happens, `apply()` puts the service paths in front of that drop in one
+ * commit (a commit that is refused leaves the drop as it was), and `clear()`
+ * takes the paths out again and leaves the drop where it is.
  */
 import { existsSync, readFileSync } from "node:fs";
 import {
@@ -9,15 +14,27 @@ import {
   type Netfilter,
   syncChains,
 } from "@wave/client/netfilter";
-import { type ConnectorRules, type IptablesFeatures, iptablesTables, nftRuleset } from "./rules.ts";
+import {
+  type ConnectorRules,
+  forwardChain,
+  GUARD_ALL,
+  guardedInterfaces,
+  IPTABLES_CHAINS,
+  type IptablesFeatures,
+  iptablesTables,
+  nftGuardRuleset,
+  nftRuleset,
+} from "./rules.ts";
 
 export interface Forwarder {
   name: string;
+  /** Drops what would be forwarded from the tunnel. First, before any apply. */
+  guard(): Promise<void>;
   /** The rules as text: what is compared to see whether anything changed. */
   render(rules: ConnectorRules): string;
   apply(ruleset: string, rules: ConnectorRules): Promise<void>;
-  /** Takes the rules out again when the connector stops. Absent where they stay. */
-  clear?(): Promise<void>;
+  /** Takes the way through out again when the connector stops. The drop stays. */
+  clear(): Promise<void>;
 }
 
 /** Hands the ruleset to nft. One document, one call, all or nothing. */
@@ -29,7 +46,46 @@ export async function applyWithNft(ruleset: string): Promise<void> {
   if (code !== 0) throw new Error(`nft exited ${code}: ${error.trim().slice(0, 300)}`);
 }
 
-export const nftForwarder = (): Forwarder => ({ name: "nft", render: nftRuleset, apply: applyWithNft });
+/**
+ * One after the other, and nothing after the end: an apply that was still
+ * running when the signal came must not put back what clear() just removed.
+ */
+function inTurn() {
+  let queue: Promise<unknown> = Promise.resolve();
+  let stopped = false;
+  const queued = (work: () => Promise<void>): Promise<void> => {
+    const next = queue.then(work);
+    queue = next.catch(() => {});
+    return next;
+  };
+  return {
+    run: (work: () => Promise<void>) => queued(async () => (stopped ? undefined : work())),
+    last: (work: () => Promise<void>) => {
+      stopped = true;
+      return queued(work);
+    },
+  };
+}
+
+export function nftForwarder(
+  options: { guard?: string; load?: (ruleset: string) => Promise<void> } = {},
+): Forwarder {
+  const load = options.load ?? applyWithNft;
+  const guard = options.guard ?? GUARD_ALL;
+  let covered = guardedInterfaces(guard);
+  const turn = inTurn();
+  return {
+    name: "nft",
+    guard: () => turn.run(() => load(nftGuardRuleset(covered))),
+    render: nftRuleset,
+    apply: (ruleset, rules) =>
+      turn.run(async () => {
+        await load(ruleset);
+        covered = guardedInterfaces(guard, rules.interfaceName);
+      }),
+    clear: () => turn.last(() => load(nftGuardRuleset(covered))),
+  };
+}
 
 export interface Ipv6State {
   /** Whether there is an IPv6 stack at all. */
@@ -52,26 +108,64 @@ export const systemIpv6: Ipv6State = {
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+export interface IptablesForwarderOptions {
+  log?: (message: string) => void;
+  ipv6?: Ipv6State;
+  /** The interface name or `+` prefix the guard covers (`WAVE_INTERFACE`). */
+  guard?: string;
+  /** Asks the machine again, for an ip6tables that could not be probed at the start. */
+  redetect?: () => Promise<Netfilter>;
+}
+
 /**
  * The iptables half. Each table is one atomic commit, and the order between
  * them is the safety: the filter chains (what may *not* pass) go in before the
- * nat chains open the way, and come out after them.
+ * nat chains open the way, and are shut again before those come out.
  *
  * IPv6 is never left open quietly. Where it cannot be filtered, that is fine
  * only if the kernel does not forward it and nothing asked for it; otherwise
- * nothing at all is applied and the reason is thrown.
+ * no way is opened and the reason is thrown.
  */
 export function iptablesForwarder(
   netfilter: IptablesNetfilter,
-  options: { log?: (message: string) => void; ipv6?: Ipv6State } = {},
+  options: IptablesForwarderOptions = {},
 ): Forwarder {
   const log = options.log ?? console.log;
   const ipv6 = options.ipv6 ?? systemIpv6;
+  const guard = options.guard ?? GUARD_ALL;
+  let covered = guardedInterfaces(guard);
+  let found = netfilter;
   const warned = new Set<string>();
   const warnOnce = (message: string) => {
     if (warned.has(message)) return;
     warned.add(message);
     log(message);
+  };
+
+  /** Whether doing without IPv6 rules is safe; throws where it is not. */
+  const withoutV6 = (why: string, wantsV6 = false) => {
+    if (wantsV6) throw new Error(`an IPv6 backend is set, but ${why}`);
+    if (ipv6.present() && ipv6.forwarding()) {
+      throw new Error(
+        `IPv6 forwarding is on and cannot be filtered: ${why}. Set net.ipv6.conf.all.forwarding=0`,
+      );
+    }
+    if (ipv6.present()) {
+      warnOnce(`no IPv6 rules: ${why}. IPv6 is not forwarded here, and its service ports go unanswered`);
+    }
+  };
+
+  /** ip6tables, asked for again while the last answer was only "not now". */
+  const toolForV6 = async (): Promise<IptablesTool | null> => {
+    if (found.v6Transient && options.redetect) {
+      const again = await options.redetect();
+      if (again.kind === "iptables") {
+        const { v6, v6Problem, v6Transient } = again;
+        found = { kind: "iptables", v4: found.v4, v6, v6Problem, v6Transient };
+      }
+    }
+    if (found.v6Transient) throw new Error(`${found.v6Problem}; trying again`);
+    return found.v6;
   };
 
   /** The filter chains, giving up the extras a kernel may lack, one at a time. */
@@ -107,83 +201,85 @@ export function iptablesForwarder(
     throw first;
   };
 
+  /** Nothing passes: the forward chain holds its drop alone, and no refusal chain. */
+  const shut = (tool: IptablesTool) =>
+    syncChains(tool, "filter", [
+      forwardChain(covered),
+      { chain: IPTABLES_CHAINS.reject, hooks: [], rules: null },
+    ]);
+
+  const shutBoth = async () => {
+    // IPv4 first and on its own: whatever IPv6 says, this half is shut.
+    await shut(found.v4);
+    const v6 = await toolForV6();
+    if (!v6) return withoutV6(found.v6Problem ?? "ip6tables is not usable");
+    try {
+      await shut(v6);
+    } catch (error) {
+      withoutV6(said(error));
+    }
+  };
+
   const apply = async (rules: ConnectorRules) => {
-    const { v4, v6 } = netfilter;
+    const v6 = await toolForV6();
+    const { v4 } = found;
+    const guarded: ConnectorRules = { ...rules, guard };
     const wantsV6 = Boolean(rules.backend.ipv6);
-    /** Whether doing without IPv6 rules is safe; throws where it is not. */
-    const withoutV6 = (why: string) => {
-      if (wantsV6) throw new Error(`an IPv6 backend is set, but ${why}`);
-      if (ipv6.present() && ipv6.forwarding()) {
-        throw new Error(
-          `IPv6 forwarding is on and cannot be filtered: ${why}. Set net.ipv6.conf.all.forwarding=0`,
-        );
-      }
-      if (ipv6.present()) {
-        warnOnce(`no IPv6 rules: ${why}. IPv6 is not forwarded here, and its service ports go unanswered`);
-      }
-    };
 
     // Everything that can refuse does so before the way is opened.
-    await filter(v4, rules, "ip");
+    await filter(v4, guarded, "ip");
+    covered = guardedInterfaces(guard, rules.interfaceName);
     let useV6 = v6;
-    if (!v6) withoutV6(netfilter.v6Problem ?? "ip6tables is not usable");
+    if (!v6) withoutV6(found.v6Problem ?? "ip6tables is not usable", wantsV6);
     else {
       try {
-        await filter(v6, rules, "ip6");
+        await filter(v6, guarded, "ip6");
       } catch (error) {
-        withoutV6(said(error));
+        withoutV6(said(error), wantsV6);
         useV6 = null;
       }
     }
-    if (useV6) await syncChains(useV6, "nat", iptablesTables(rules, "ip6").nat);
-    await syncChains(v4, "nat", iptablesTables(rules, "ip").nat);
+    if (useV6) await syncChains(useV6, "nat", iptablesTables(guarded, "ip6").nat);
+    await syncChains(v4, "nat", iptablesTables(guarded, "ip").nat);
   };
 
   const clear = async () => {
-    // Any rules will do: only the chain names matter for taking them away.
-    const empty: ConnectorRules = {
-      interfaceName: "wave0",
-      ownAddresses: [],
-      backend: { ipv4: "" },
-      ports: [],
-      mtu: 1280,
-    };
     const problems: string[] = [];
-    for (const table of ["nat", "filter"] as const) {
-      for (const [fam, tool] of [
-        ["ip", netfilter.v4],
-        ["ip6", netfilter.v6],
-      ] as const) {
-        if (!tool) continue;
-        const gone = iptablesTables(empty, fam)[table].map((spec) => ({ ...spec, rules: null }));
-        await syncChains(tool, table, gone).catch((error) => problems.push(said(error)));
-      }
+    const attempt = (work: Promise<void>) => work.catch((error) => void problems.push(said(error)));
+    // Shut first, then take the DNAT away: at no moment is more open than before.
+    await attempt(shutBoth());
+    for (const [fam, tool] of [
+      ["ip", found.v4],
+      ["ip6", found.v6],
+    ] as const) {
+      if (!tool) continue;
+      // Any rules will do: only the chain names matter for taking them away.
+      const empty: ConnectorRules = {
+        interfaceName: "wave0",
+        ownAddresses: [],
+        backend: { ipv4: "" },
+        ports: [],
+        mtu: 1280,
+      };
+      const gone = iptablesTables(empty, fam).nat.map((spec) => ({ ...spec, rules: null }));
+      await attempt(syncChains(tool, "nat", gone));
     }
     if (problems.length > 0) throw new Error(problems.join("; "));
   };
 
-  // One after the other, and nothing after the end: an apply that was still
-  // running when the signal came must not put back what clear() just removed.
-  let queue: Promise<unknown> = Promise.resolve();
-  let stopped = false;
-  const queued = (work: () => Promise<void>): Promise<void> => {
-    const next = queue.then(work);
-    queue = next.catch(() => {});
-    return next;
-  };
-
+  const turn = inTurn();
   return {
     name: `iptables (${netfilter.v4.name})`,
+    guard: () => turn.run(shutBoth),
     render: (rules) => JSON.stringify({ v4: iptablesTables(rules, "ip"), v6: iptablesTables(rules, "ip6") }),
-    apply: (_ruleset, rules) => queued(async () => (stopped ? undefined : apply(rules))),
-    clear: () => {
-      stopped = true;
-      return queued(clear);
-    },
+    apply: (_ruleset, rules) => turn.run(() => apply(rules)),
+    clear: () => turn.last(clear),
   };
 }
 
-export function forwarderFor(netfilter: Netfilter, log?: (message: string) => void): Forwarder {
+export function forwarderFor(netfilter: Netfilter, options: IptablesForwarderOptions = {}): Forwarder {
   if (netfilter.kind === "none") throw new Error(netfilter.reason);
-  return netfilter.kind === "nft" ? nftForwarder() : iptablesForwarder(netfilter, { log });
+  return netfilter.kind === "nft"
+    ? nftForwarder({ guard: options.guard })
+    : iptablesForwarder(netfilter, options);
 }

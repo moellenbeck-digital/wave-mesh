@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { ownAddressesOf } from "../src/main.ts";
-import { type ConnectorRules, iptablesTables, nftRuleset } from "../src/rules.ts";
+import {
+  type ConnectorRules,
+  guardedInterfaces,
+  iptablesTables,
+  nftGuardRuleset,
+  nftRuleset,
+} from "../src/rules.ts";
 
 /**
  * The connector's one rule, and the reason it needs no list of services:
@@ -62,6 +68,36 @@ describe("the ruleset", () => {
   });
 });
 
+describe("the guard", () => {
+  test("covers the configured pattern, and a tunnel that misses it", () => {
+    expect(guardedInterfaces("wave+", "wave1")).toEqual(["wave+"]);
+    expect(guardedInterfaces("wave0", "wave0")).toEqual(["wave0"]);
+    expect(guardedInterfaces("wave0", "wave1")).toEqual(["wave0", "wave1"]);
+    expect(guardedInterfaces("wave+", "mesh0")).toEqual(["wave+", "mesh0"]);
+    expect(() => guardedInterfaces("wave0; flush ruleset")).toThrow("interface name");
+  });
+
+  test("with nft it is a drop and nothing else", () => {
+    const ruleset = nftGuardRuleset(["wave+", "mesh0"]);
+    expect(ruleset).toContain("delete table inet wave-connector");
+    expect(ruleset).toContain("type filter hook forward priority filter; policy accept;");
+    expect(ruleset).toContain('iifname "wave*" drop');
+    expect(ruleset).toContain('iifname "mesh0" drop');
+    expect(ruleset).not.toContain("accept\n    iifname");
+    expect(ruleset).not.toContain("nat");
+  });
+
+  test("the nft ruleset forwards to the backend only, and keeps the drop for other tunnels", () => {
+    const ruleset = nftRuleset({ ...rules, guard: "wave+" });
+    expect(ruleset).toContain('iifname "wave0" ip daddr != 10.43.0.80 drop');
+    expect(ruleset).toContain('iifname "wave0" meta nfproto ipv6 drop');
+    expect(ruleset).toContain('iifname != "wave0" iifname "wave*" drop');
+    expect(nftRuleset({ ...rules, backend: { ipv4: "10.43.0.80", ipv6: "fd00::80" } })).toContain(
+      'iifname "wave0" ip6 daddr != fd00::80 drop',
+    );
+  });
+});
+
 describe("the iptables chains", () => {
   const chain = (fam: "ip" | "ip6", name: string, overrides: Partial<ConnectorRules> = {}) => {
     const tables = iptablesTables({ ...rules, ...overrides }, fam);
@@ -85,8 +121,8 @@ describe("the iptables chains", () => {
     expect(chain("ip", "WAVE-CONN-FWD")?.rules).toEqual([
       "-i wave0 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1240",
       "-o wave0 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1240",
-      "-i wave0 -p tcp -m tcp --dport 80 -j RETURN",
-      "-i wave0 -p tcp -m tcp --dport 443 -j RETURN",
+      "-i wave0 -p tcp -m tcp --dport 80 -d 10.43.0.80/32 -j RETURN",
+      "-i wave0 -p tcp -m tcp --dport 443 -d 10.43.0.80/32 -j RETURN",
       "-i wave0 -j DROP",
     ]);
     // IPv6 is as much a way in as IPv4.
@@ -127,7 +163,7 @@ describe("the iptables chains", () => {
   test("other ports are carried through everywhere they matter", () => {
     const text = JSON.stringify(iptablesTables({ ...rules, ports: [8443] }, "ip"));
     expect(text).toContain("--dport 8443 -j DNAT");
-    expect(text).toContain("--dport 8443 -j RETURN");
+    expect(text).toContain("--dport 8443 -d 10.43.0.80/32 -j RETURN");
     expect(text).not.toContain("--dport 80 ");
   });
 

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { IptablesNetfilter, IptablesTool } from "@wave/client/netfilter";
-import { forwarderFor, type Ipv6State, iptablesForwarder } from "../src/forward.ts";
-import { clearOnStop } from "../src/main.ts";
-import { nftRuleset } from "../src/rules.ts";
+import { forwarderFor, type Ipv6State, iptablesForwarder, nftForwarder } from "../src/forward.ts";
+import { clearOnStop, guardFirst, guardFromEnv } from "../src/main.ts";
+import { nftGuardRuleset, nftRuleset } from "../src/rules.ts";
 
 /** The order and the refusals; the rules themselves are in rules.test.ts. */
 
@@ -109,6 +109,168 @@ describe("applying with iptables", () => {
   });
 });
 
+/** The rules a document leaves in the forward chain. */
+const forwardRules = (document: string) =>
+  document.split("\n").filter((line) => line.startsWith("-A WAVE-CONN-FWD "));
+const ONLY_THE_DROP = ["-A WAVE-CONN-FWD -i wave+ -j DROP"];
+
+describe("the guard", () => {
+  test("shuts both families with the drop alone, and touches no nat table", async () => {
+    const { netfilter, commits, documents } = setup();
+    await iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) }).guard();
+    expect(commits).toEqual(["iptables-legacy *filter", "ip6tables-legacy *filter"]);
+    for (const document of documents) {
+      expect(forwardRules(document)).toEqual(ONLY_THE_DROP);
+      expect(document).toContain("-I FORWARD 1 -j WAVE-CONN-FWD");
+    }
+  });
+
+  test("covers the configured interface", async () => {
+    const { netfilter, documents } = setup();
+    await iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false), guard: "wg7" }).guard();
+    expect(forwardRules(documents[0] ?? "")).toEqual(["-A WAVE-CONN-FWD -i wg7 -j DROP"]);
+  });
+
+  test("an apply puts the way to the backend in front of the drop", async () => {
+    const { netfilter, documents } = setup();
+    await iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) }).apply("", rules);
+    const [v4 = "", v6 = ""] = documents;
+    const lines = forwardRules(v4);
+    expect(lines.slice(-3)).toEqual([
+      "-A WAVE-CONN-FWD -i wave0 -p tcp -m tcp --dport 80 -d 10.43.0.80/32 -j RETURN",
+      "-A WAVE-CONN-FWD -i wave0 -p tcp -m tcp --dport 443 -d 10.43.0.80/32 -j RETURN",
+      "-A WAVE-CONN-FWD -i wave+ -j DROP",
+    ]);
+    // No IPv6 backend, so IPv6 has no way through at all.
+    expect(forwardRules(v6).filter((line) => line.endsWith("RETURN"))).toEqual([]);
+  });
+
+  test("a tunnel outside the guard gets a drop of its own, which the stop keeps", async () => {
+    const { netfilter, documents } = setup();
+    const forwarder = iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) });
+    await forwarder.apply("", { ...rules, interfaceName: "mesh0" });
+    expect(forwardRules(documents[0] ?? "").slice(-2)).toEqual([
+      "-A WAVE-CONN-FWD -i wave+ -j DROP",
+      "-A WAVE-CONN-FWD -i mesh0 -j DROP",
+    ]);
+    documents.length = 0;
+    await forwarder.clear();
+    expect(forwardRules(documents[0] ?? "")).toEqual([
+      "-A WAVE-CONN-FWD -i wave+ -j DROP",
+      "-A WAVE-CONN-FWD -i mesh0 -j DROP",
+    ]);
+  });
+
+  test("a refused apply leaves the drop where it was", async () => {
+    const { netfilter, documents } = setup({ refuse: (_tool, doc) => doc.includes("-j RETURN") });
+    const forwarder = iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) });
+    await forwarder.guard();
+    expect(forwarder.apply("", rules)).rejects.toThrow("refused the filter rules");
+    await Bun.sleep(5);
+    // Only the two guard commits went through, and nothing took the drop away.
+    expect(documents).toHaveLength(2);
+    expect(documents.join()).not.toContain("-X WAVE-CONN-FWD");
+  });
+
+  test("IPv4 is shut even where IPv6 cannot be, which is then an error", async () => {
+    const { netfilter, commits } = setup({ v6: false });
+    const forwarder = iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(true) });
+    expect(forwarder.guard()).rejects.toThrow("IPv6 forwarding is on");
+    await Bun.sleep(5);
+    expect(commits).toEqual(["iptables-legacy *filter"]);
+  });
+
+  test("an ip6tables that was only busy is asked for again, and nothing opens before", async () => {
+    const { netfilter, commits } = setup();
+    const busy: IptablesNetfilter = {
+      ...netfilter,
+      v6: null,
+      v6Problem: "ip6tables is not usable (lock)",
+      v6Transient: true,
+    };
+    let answer: IptablesNetfilter = busy;
+    const forwarder = iptablesForwarder(busy, {
+      log: quiet,
+      ipv6: ipv6(false),
+      redetect: async () => answer,
+    });
+    expect(forwarder.apply("", rules)).rejects.toThrow("trying again");
+    await Bun.sleep(5);
+    expect(commits).toEqual([]);
+    answer = netfilter;
+    await forwarder.apply("", rules);
+    expect(commits).toContain("ip6tables-legacy *filter");
+  });
+
+  test("comes first, and is tried until it holds", async () => {
+    let attempts = 0;
+    const said: string[] = [];
+    await guardFirst(
+      {
+        name: "iptables",
+        guard: async () => {
+          if (++attempts < 3) throw new Error("lock");
+        },
+        render: () => "",
+        apply: async () => {},
+        clear: async () => {},
+      },
+      (line) => said.push(line),
+      async () => {},
+    );
+    expect(attempts).toBe(3);
+    expect(said).toHaveLength(2);
+    expect(said[0]).toContain("not in place");
+  });
+
+  test("WAVE_INTERFACE, or every wave interface; nonsense falls back to all of them", () => {
+    expect(guardFromEnv({})).toEqual({ guard: "wave+" });
+    expect(guardFromEnv({ WAVE_INTERFACE: "" })).toEqual({ guard: "wave+" });
+    expect(guardFromEnv({ WAVE_INTERFACE: "wave0" })).toEqual({ guard: "wave0" });
+    const wrong = guardFromEnv({ WAVE_INTERFACE: "wave0 -j ACCEPT" });
+    expect(wrong.guard).toBe("wave+");
+    expect(wrong.problem).toContain("WAVE_INTERFACE");
+  });
+});
+
+describe("the guard with nft", () => {
+  const loader = () => {
+    const loaded: string[] = [];
+    return {
+      loaded,
+      load: async (ruleset: string) => {
+        loaded.push(ruleset);
+      },
+    };
+  };
+
+  test("guard, ruleset, and the guard again on the stop; nothing afterwards", async () => {
+    const { loaded, load } = loader();
+    const forwarder = nftForwarder({ load });
+    await forwarder.guard();
+    await forwarder.apply(forwarder.render(rules), rules);
+    await forwarder.clear();
+    await forwarder.apply(forwarder.render(rules), rules);
+    expect(loaded).toEqual([nftGuardRuleset(["wave+"]), nftRuleset(rules), nftGuardRuleset(["wave+"])]);
+    expect(loaded[2]).toContain('iifname "wave*" drop');
+    expect(loaded[2]).not.toContain("dnat");
+  });
+
+  test("a refused ruleset is not what the stop remembers", async () => {
+    const loaded: string[] = [];
+    const forwarder = nftForwarder({
+      load: async (ruleset) => {
+        if (ruleset.includes("dnat")) throw new Error("nft exited 1");
+        loaded.push(ruleset);
+      },
+    });
+    await forwarder.guard();
+    expect(forwarder.apply(nftRuleset(rules), rules)).rejects.toThrow("nft exited 1");
+    await Bun.sleep(5);
+    expect(loaded).toEqual([nftGuardRuleset(["wave+"])]);
+  });
+});
+
 describe("taking it out again", () => {
   const listing = [
     "-N WAVE-CONN-PRE",
@@ -121,21 +283,33 @@ describe("taking it out again", () => {
     "-A INPUT -j WAVE-CONN-REJ",
   ].join("\n");
 
-  test("nat before filter, jumps and chains, and nothing applied afterwards", async () => {
+  test("shut first, then the nat chains; the drop stays and nothing is applied afterwards", async () => {
     const { netfilter, commits, documents } = setup({ listing });
     const forwarder = iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) });
-    await forwarder.clear?.();
+    await forwarder.clear();
     expect(commits).toEqual([
-      "iptables-legacy *nat",
-      "ip6tables-legacy *nat",
       "iptables-legacy *filter",
       "ip6tables-legacy *filter",
+      "iptables-legacy *nat",
+      "ip6tables-legacy *nat",
     ]);
-    expect(documents[0]).toContain("-D PREROUTING -j WAVE-CONN-PRE");
-    expect(documents[0]).toContain("-X WAVE-CONN-PRE");
-    expect(documents[2]).toContain("-X WAVE-CONN-FWD");
+    expect(forwardRules(documents[0] ?? "")).toEqual(ONLY_THE_DROP);
+    expect(documents[0]).not.toContain("-X WAVE-CONN-FWD");
+    expect(documents[0]).toContain("-X WAVE-CONN-REJ");
+    expect(documents[2]).toContain("-D PREROUTING -j WAVE-CONN-PRE");
+    expect(documents[2]).toContain("-X WAVE-CONN-PRE");
+    expect(documents[2]).toContain("-X WAVE-CONN-POST");
     await forwarder.apply("", rules);
+    await forwarder.guard();
     expect(commits).toHaveLength(4);
+  });
+
+  test("the DNAT goes even where the filter table refuses", async () => {
+    const { netfilter, commits } = setup({ listing, refuse: (_tool, doc) => doc.startsWith("*filter") });
+    const forwarder = iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) });
+    expect(forwarder.clear()).rejects.toThrow("refused the filter rules");
+    await Bun.sleep(5);
+    expect(commits).toEqual(["iptables-legacy *nat", "ip6tables-legacy *nat"]);
   });
 
   test("happens on SIGTERM and SIGINT, then the process ends", async () => {
@@ -144,6 +318,7 @@ describe("taking it out again", () => {
     clearOnStop(
       {
         name: "iptables",
+        guard: async () => {},
         render: () => "",
         apply: async () => {},
         clear: async () => {
@@ -160,13 +335,8 @@ describe("taking it out again", () => {
     expect(done).toEqual(["cleared", 0]);
   });
 
-  test("nft keeps its table, as before", () => {
-    const forwarder = forwarderFor({ kind: "nft" });
-    expect(forwarder.clear).toBeUndefined();
-    expect(forwarder.render(rules)).toBe(nftRuleset(rules));
-    let registered = 0;
-    clearOnStop(forwarder, () => registered++);
-    expect(registered).toBe(0);
+  test("nft renders as before", () => {
+    expect(forwarderFor({ kind: "nft" }).render(rules)).toBe(nftRuleset(rules));
   });
 
   test("no backend is said at once", () => {

@@ -4,14 +4,15 @@ import { type DnsServer, startDnsServer } from "@wave/dns";
 import { DaemonClient, DEFAULT_SOCKET_PATH, type ProfileStatus } from "@wave/ipc";
 import { type EgressTable, egressResolver, egressTable, egressZone, startEgress } from "./egress.ts";
 import { type Forwarder, forwarderFor } from "./forward.ts";
-import { type ConnectorRules, DEFAULT_PORTS, nftRuleset } from "./rules.ts";
-import { runStaticServices, staticServicesFromEnv } from "./static-services.ts";
+import { type ConnectorRules, DEFAULT_PORTS, GUARD_ALL, guardedInterfaces, nftRuleset } from "./rules.ts";
+import { clusterWarning, runStaticServices, staticServicesFromEnv } from "./static-services.ts";
 
 /**
  * The wave connector: a cluster's one membership in a wave (D11).
  *
- * It runs beside `wave daemon` in the same pod, waits until the tunnel carries
- * addresses, and installs the forwarding rules. That is all it does -- the
+ * It runs beside `wave daemon` in the same pod, shuts forwarding from the tunnel
+ * at once, waits until the tunnel carries addresses, and installs the forwarding
+ * rules. That is all it does -- the
  * addresses come from the netmap, and which of them exist is the operator's
  * business, not this program's -- except where there is no operator and the
  * names are configuration (static-services.ts).
@@ -28,6 +29,8 @@ export interface ConnectorOptions {
   ports: number[];
   /** Which wave, when the pod is in more than one. */
   controlUrl?: string;
+  /** What the guard covers besides the tunnel in use (`WAVE_INTERFACE`). */
+  guard?: string;
   /** The rules as text; nft's own document unless another backend renders them. */
   render?: (rules: ConnectorRules) => string;
   apply: (ruleset: string, rules: ConnectorRules) => Promise<void>;
@@ -138,6 +141,7 @@ export async function runConnector(options: ConnectorOptions): Promise<void> {
         backend: options.backend,
         ports: options.ports.length > 0 ? options.ports : DEFAULT_PORTS,
         mtu: MTU_FALLBACK,
+        guard: options.guard,
       };
       const ruleset = (options.render ?? nftRuleset)(rules);
 
@@ -189,8 +193,49 @@ export function egressFromEnv(env: Record<string, string | undefined>): EgressCo
 }
 
 /**
- * Takes the rules out again on the way down. Only where the backend says there
- * is something to take: nft's table goes with the pod, as it always has.
+ * What the guard covers: `WAVE_INTERFACE`, or every wave interface. A value that
+ * is no interface name is a problem to report -- after shutting the wider set.
+ */
+export function guardFromEnv(env: Record<string, string | undefined>): { guard: string; problem?: string } {
+  const value = env.WAVE_INTERFACE?.trim();
+  if (!value) return { guard: GUARD_ALL };
+  try {
+    guardedInterfaces(value);
+    return { guard: value };
+  } catch (error) {
+    return {
+      guard: GUARD_ALL,
+      problem: `WAVE_INTERFACE: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+/**
+ * The guard, before anything else: until it holds, the kernel passes on whatever
+ * a peer routes into the tunnel. Tried again for as long as it takes -- going on
+ * without it is not an option, and neither is ending.
+ */
+export async function guardFirst(
+  forwarder: Forwarder,
+  log: (message: string) => void = console.log,
+  sleep: (ms: number) => Promise<void> = (ms) => Bun.sleep(ms),
+): Promise<void> {
+  for (;;) {
+    try {
+      await forwarder.guard();
+      return;
+    } catch (error) {
+      log(
+        `connector: the drop for the tunnel is not in place, trying again: ${error instanceof Error ? error.message : error}`,
+      );
+      await sleep(2000);
+    }
+  }
+}
+
+/**
+ * Takes the way through out again on the way down. The drop for the tunnel
+ * stays: without a connector nothing is forwarded.
  */
 export function clearOnStop(
   forwarder: Forwarder,
@@ -200,12 +245,11 @@ export function clearOnStop(
   exit: (code: number) => void = (code) => process.exit(code),
   log: (message: string) => void = console.log,
 ): void {
-  if (!forwarder.clear) return;
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     on(signal, () => {
-      forwarder.clear?.().then(
+      forwarder.clear().then(
         () => {
-          log("forwarding rules removed");
+          log("forwarding rules removed, the drop for the tunnel stays");
           exit(0);
         },
         (error) => {
@@ -218,24 +262,41 @@ export function clearOnStop(
 }
 
 if (import.meta.main) {
+  const { guard, problem } = guardFromEnv(process.env);
+  let forwarder: Forwarder;
+  try {
+    const mode = netfilterMode();
+    forwarder = forwarderFor(await detectNetfilter(mode), {
+      guard,
+      redetect: () => detectNetfilter(mode),
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+  clearOnStop(forwarder);
+  // Before the configuration is even read: a connector that refuses to start
+  // must not leave the way open either.
+  await guardFirst(forwarder);
+  console.log(`forwarding with ${forwarder.name}, everything else from ${guard} is dropped`);
+
   const backendV4 = process.env.WAVE_BACKEND_IPV4;
-  if (!backendV4) {
+  if (problem || !backendV4) {
     console.error(
-      "WAVE_BACKEND_IPV4 is required: where to forward to -- in a cluster, the ClusterIP of the internal ingress controller",
+      problem ??
+        "WAVE_BACKEND_IPV4 is required: where to forward to -- in a cluster, the ClusterIP of the internal ingress controller",
     );
     process.exit(1);
   }
-  let forwarder: Forwarder;
   let services: ReturnType<typeof staticServicesFromEnv>;
   try {
-    forwarder = forwarderFor(await detectNetfilter(netfilterMode()));
     services = staticServicesFromEnv(process.env);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   }
-  console.log(`forwarding with ${forwarder.name}`);
-  clearOnStop(forwarder);
+  const warning = clusterWarning(process.env, services);
+  if (warning) console.warn(warning);
   // Beside the loop below, not part of it: the rules do not wait for the
   // control server, and the names do not wait for the tunnel.
   if (services) {
@@ -253,6 +314,7 @@ if (import.meta.main) {
       .map((port) => Number(port.trim()))
       .filter((port) => Number.isInteger(port) && port > 0),
     controlUrl: process.env.WAVE_CONTROL_URL,
+    guard,
     render: forwarder.render,
     apply: forwarder.apply,
     egress: egressFromEnv(process.env),
