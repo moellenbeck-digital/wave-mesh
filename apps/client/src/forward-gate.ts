@@ -103,10 +103,10 @@ export function iptablesGateChain(iface: string, shut: boolean, dnatInput = true
 /**
  * How iptables says it cannot match on conntrack: the extension is missing, the
  * kernel refuses its revision or the match itself (legacy), or the INPUT rule
- * is not taken (the nftables flavour).
+ * is not taken (the nftables flavour, which ends that with exit code 4).
  */
 const NO_CONNTRACK_MATCH =
-  /couldn't load match .conntrack|extension conntrack revision \d+ not supported|no chain\/target\/match by that name|rule_(?:insert|append) failed \((?:no such file or directory|operation not supported)\): +rule in chain INPUT/i;
+  /couldn't load match .conntrack|extension conntrack revision \d+ not supported|no chain\/target\/match by that name|rule_(?:insert|append) failed \((?:no such file or directory|operation not supported|invalid argument)\): +rule in chain INPUT/i;
 
 /** How nft says the same: the kernel will not process the rule with `ct status` in it. */
 const NO_DNAT_STATUS =
