@@ -6,6 +6,8 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+- iOS-Bedienungstest: Schalter werden vor dem Tippen vollständig zwischen Navigations- und Tab-Leiste gescrollt. So trifft der Test bei zwei Waves nicht versehentlich „Trennen“. Die Prüfungen für unabhängiges Pausieren bleiben erhalten.
+
 - iOS-Einreichung: Apples aktueller Status `READY_FOR_DISTRIBUTION` wird als bereits veröffentlicht erkannt. Update-Texte werden dadurch auch nach der Freigabe von 0.18.1 gesetzt.
 
 ---

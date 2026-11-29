@@ -96,9 +96,29 @@ final class WaveUITests: XCTestCase {
     /// Taps the switch itself, not its label: a tap on the row's text does
     /// not toggle it.
     private func tapSwitch(_ identifier: String) {
-        let row = reveal(identifier)
-        let inner = row.switches.firstMatch
-        (inner.exists ? inner : row).coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        _ = reveal(identifier)
+        for _ in 0 ..< 6 {
+            let row = element(identifier)
+            let inner = row.switches.firstMatch
+            let hasInnerSwitch = inner.exists
+            let target = hasInnerSwitch ? inner : row
+            let navigation = app.navigationBars.firstMatch
+            let tabs = app.tabBars.firstMatch
+            let top = navigation.exists ? navigation.frame.maxY + 12 : app.frame.minY + 60
+            let bottom = tabs.exists ? tabs.frame.minY - 12 : app.frame.maxY - 40
+            let frame = target.frame
+            // A partly covered SwiftUI switch can be "hittable" while its
+            // tap lands on the floating Disconnect button in the navigation bar.
+            if frame.minY >= top && frame.maxY <= bottom && target.isHittable {
+                target.coordinate(withNormalizedOffset: CGVector(dx: hasInnerSwitch ? 0.5 : 0.9, dy: 0.5)).tap()
+                return
+            }
+            let down = frame.minY < top
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.4 : 0.65))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.65 : 0.4))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+        XCTFail("\(identifier) is covered by navigation or the tab bar")
     }
 
     private func snapshot(_ name: String) {
