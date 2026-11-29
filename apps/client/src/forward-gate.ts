@@ -29,22 +29,29 @@ export type Family = "ip" | "ip6";
 export const gateTableName = (iface: string): string => `wave-gate-${iface}`;
 export const gateChainName = (iface: string): string => `WAVE-GATE-${iface}`;
 
-/** Whether this machine would pass a packet of this family from one interface on to another. */
-export type Forwards = (family: Family) => boolean;
+/** Whether this machine would pass a packet of this family from `iface` on to another interface. */
+export type Forwards = (family: Family, iface: string) => boolean;
 
-export const systemForwards: Forwards = (family) => {
-  if (family === "ip6" && !existsSync("/proc/net/if_inet6")) return false;
-  // `default` is what an interface made from now on starts with.
-  return ["all", "default"].some((scope) => {
-    try {
-      const path = `/proc/sys/net/${family === "ip" ? "ipv4" : "ipv6"}/conf/${scope}/forwarding`;
-      return readFileSync(path, "utf8").trim() !== "0";
-    } catch {
-      // Not readable is not "off".
-      return true;
-    }
-  });
-};
+/** {@link Forwards} as the sysctls under `proc` say it. */
+export const forwardsFrom =
+  (proc = "/proc"): Forwards =>
+  (family, iface) => {
+    if (family === "ip6" && !existsSync(`${proc}/net/if_inet6`)) return false;
+    const conf = `${proc}/sys/net/${family === "ip" ? "ipv4" : "ipv6"}/conf`;
+    // The interface's own switch can be on with the others off. `default` is
+    // what an interface made from now on starts with.
+    return ["all", "default", iface].some((scope) => {
+      try {
+        return readFileSync(`${conf}/${scope}/forwarding`, "utf8").trim() !== "0";
+      } catch (error) {
+        // No such interface yet: `default` stands for it. Anything else that
+        // cannot be read is not "off".
+        return !(scope === iface && (error as NodeJS.ErrnoException).code === "ENOENT");
+      }
+    });
+  };
+
+export const systemForwards: Forwards = forwardsFrom();
 
 const checkedName = (iface: string): string => {
   if (!/^[\w.-]{1,15}$/.test(iface)) throw new Error(`not an interface name: ${JSON.stringify(iface)}`);

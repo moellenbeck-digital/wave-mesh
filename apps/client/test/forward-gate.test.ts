@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { FilterRule } from "@wave/proto";
-import { type Forwards, iptablesGateChain, nftGate } from "../src/forward-gate.ts";
+import { type Forwards, forwardsFrom, iptablesGateChain, nftGate } from "../src/forward-gate.ts";
 import { type CommandResult, spawnWithInputFile } from "../src/link.ts";
 import { LinuxLink } from "../src/link-linux.ts";
 import {
@@ -183,9 +186,27 @@ describe("holding forwarding, with iptables", () => {
 
   test("a refusal is a reason to try again where this machine forwards", async () => {
     const { netfilter } = iptables({ refuse: () => "Another app is holding the xtables lock" });
-    expect(await link(netfilter).holdForwarding("wave0")).toContain("xtables lock");
-    // Where nothing is forwarded, nothing is held up for it.
-    expect(await link(netfilter, nothing).holdForwarding("wave0")).toBeNull();
+    const logged: string[] = [];
+    const log = (line: string) => void logged.push(line);
+    expect(await link(netfilter, all, ok, log).holdForwarding("wave0")).toContain("xtables lock");
+    expect(logged).toEqual([]);
+    // Where nothing is forwarded, nothing is held up for it -- but it is said.
+    expect(await link(netfilter, nothing, ok, log).holdForwarding("wave0")).toBeNull();
+    expect(logged).toHaveLength(2);
+    for (const line of logged) {
+      expect(line).toStartWith("the forwarding gate for wave0 was not written (");
+      expect(line).toContain("xtables lock");
+    }
+  });
+
+  test("asks about this interface, family by family", async () => {
+    const { netfilter } = iptables({ refuse: () => "Another app is holding the xtables lock" });
+    const asked: string[] = [];
+    await link(netfilter, (family, iface) => {
+      asked.push(`${family} ${iface}`);
+      return false;
+    }).holdForwarding("wave0");
+    expect(asked).toEqual(["ip wave0", "ip6 wave0"]);
   });
 
   test("an ip6tables not yet asked is a reason too; one that is not there is not", async () => {
@@ -240,7 +261,10 @@ describe("the gate and the policy, with iptables", () => {
   test("a policy and a gate both refused: forwarding is open only where it forwards", async () => {
     const refusing = iptables({ refuse: () => "no" });
     expect((await link(refusing.netfilter).syncFilter("wave0", [rule])).forwarding).toBe("open");
-    expect((await link(refusing.netfilter, nothing).syncFilter("wave0", [rule])).forwarding).toBe("held");
+    const idle = await link(refusing.netfilter, nothing).syncFilter("wave0", [rule]);
+    expect(idle.forwarding).toBe("held");
+    // The gate that was not written is named, in the reason that is said once.
+    expect(idle.reason).toContain("IPv4 gate not written, nothing is forwarded here anyway");
   });
 });
 
@@ -318,6 +342,27 @@ describe("the gate with nft", () => {
     expect(logged).toEqual([]);
   });
 
+  test("where nothing is forwarded, a refused gate is said and not waited for", async () => {
+    const logged: string[] = [];
+    const idle = link(
+      { kind: "nft" },
+      nothing,
+      async () => failed("Resource busy"),
+      (line) => logged.push(line),
+    );
+    expect(await idle.holdForwarding("wave0")).toBeNull();
+    expect(logged).toEqual([
+      "the forwarding gate for wave0 was not written (nft refused the gate: Resource busy); " +
+        "nothing is forwarded here, so it goes on without",
+    ]);
+    expect(await idle.syncFilter("wave0", [rule])).toEqual({
+      enforced: false,
+      reason:
+        "nft refused the rules: Resource busy; gate not written, nothing is forwarded here anyway: Resource busy",
+      forwarding: "held",
+    });
+  });
+
   test("without nft nothing is held up", async () => {
     const { link } = recording(() => failed("not found", 127));
     expect(await link.holdForwarding("wave0")).toBeNull();
@@ -387,6 +432,58 @@ describe("no backend at all", () => {
       all,
     );
     expect(await broken.holdForwarding("wave0")).toContain("WAVE_NETFILTER");
+  });
+});
+
+describe("whether this machine forwards", () => {
+  /** A /proc of our own: forwarding per scope, as the sysctls would read. */
+  async function proc(ipv4: Record<string, string>, ipv6?: Record<string, string>) {
+    const root = await mkdtemp(join(tmpdir(), "wave-proc-"));
+    for (const [family, scopes] of [
+      ["ipv4", ipv4],
+      ["ipv6", ipv6 ?? {}],
+    ] as const) {
+      for (const [scope, value] of Object.entries(scopes)) {
+        await mkdir(join(root, "sys/net", family, "conf", scope), { recursive: true });
+        await writeFile(join(root, "sys/net", family, "conf", scope, "forwarding"), `${value}\n`);
+      }
+    }
+    if (ipv6) {
+      await mkdir(join(root, "net"), { recursive: true });
+      await writeFile(join(root, "net/if_inet6"), "");
+    }
+    return forwardsFrom(root);
+  }
+
+  test("the interface's own switch counts with all and default off", async () => {
+    const forwards = await proc({ all: "0", default: "0", wave0: "1", wave1: "0" });
+    expect(forwards("ip", "wave0")).toBe(true);
+    expect(forwards("ip", "wave1")).toBe(false);
+  });
+
+  test("an interface not made yet takes after all and default", async () => {
+    expect((await proc({ all: "0", default: "0" }))("ip", "wave0")).toBe(false);
+    expect((await proc({ all: "0", default: "1" }))("ip", "wave0")).toBe(true);
+    expect((await proc({ all: "1", default: "0" }))("ip", "wave0")).toBe(true);
+  });
+
+  test("what cannot be read is not off", async () => {
+    expect((await proc({ default: "0" }))("ip", "wave0")).toBe(true);
+    const root = await mkdtemp(join(tmpdir(), "wave-proc-"));
+    // A directory where the file should be: there, and unreadable.
+    for (const scope of ["all", "default"]) {
+      await mkdir(join(root, "sys/net/ipv4/conf", scope), { recursive: true });
+      await writeFile(join(root, "sys/net/ipv4/conf", scope, "forwarding"), "0\n");
+    }
+    await mkdir(join(root, "sys/net/ipv4/conf/wave0/forwarding"), { recursive: true });
+    expect(forwardsFrom(root)("ip", "wave0")).toBe(true);
+  });
+
+  test("IPv6 only where there is a stack", async () => {
+    expect((await proc({ all: "0" }))("ip6", "wave0")).toBe(false);
+    const forwards = await proc({}, { all: "0", default: "0", wave0: "1" });
+    expect(forwards("ip6", "wave0")).toBe(true);
+    expect(forwards("ip6", "wave1")).toBe(false);
   });
 });
 

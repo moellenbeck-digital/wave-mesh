@@ -220,7 +220,7 @@ export async function syncIptablesFilter(
     ["ip6", "IPv6", netfilter.v6],
   ] as const) {
     if (!tool) {
-      const unanswered = Boolean(netfilter.v6Transient) && forwards(fam);
+      const unanswered = Boolean(netfilter.v6Transient) && forwards(fam, iface);
       if (unanswered) open = true;
       if (unanswered || (rules !== null && hasIpv6())) {
         problems.push(`${label} is not filtered: ${netfilter.v6Problem ?? "ip6tables is not usable"}`);
@@ -235,10 +235,14 @@ export async function syncIptablesFilter(
         await shutIptablesGate(tool, iface, log);
         held = true;
       } catch (gate) {
-        if (forwards(fam)) {
+        if (forwards(fam, iface)) {
           open = true;
           problems.push(`${label} forwarding could not be shut: ${said(gate)}`);
-        } else held = true;
+        } else {
+          held = true;
+          // Nothing passes either way, but a gate that was not written is said.
+          problems.push(`${label} gate not written, nothing is forwarded here anyway: ${said(gate)}`);
+        }
       }
       continue;
     }

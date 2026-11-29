@@ -63,8 +63,22 @@ export class LinuxLink implements LinkBackend {
     return linuxHostFirewall(this.tool, iface, port).catch(() => null);
   }
 
-  private forwardsAny(): boolean {
-    return this.forwards("ip") || this.forwards("ip6");
+  private forwardsAny(iface: string): boolean {
+    return this.forwards("ip", iface) || this.forwards("ip6", iface);
+  }
+
+  /**
+   * What a gate that was not written amounts to: where something is forwarded,
+   * the problem to wait on; elsewhere nothing to wait for, but not nothing to
+   * say -- a held lock is worth knowing about before forwarding is switched on.
+   */
+  private notShut(iface: string, forwarding: boolean, problem: string): string | null {
+    if (forwarding) return problem;
+    this.log(
+      `the forwarding gate for ${iface} was not written (${problem}); ` +
+        "nothing is forwarded here, so it goes on without",
+    );
+    return null;
   }
 
   /** The nft gate shut; a kernel that cannot match the DNAT status still gets the forward drop. */
@@ -80,31 +94,41 @@ export class LinuxLink implements LinkBackend {
     try {
       const backend = await this.netfilter();
       if (backend.kind === "none") {
-        return backend.transient && this.forwardsAny() ? backend.reason : null;
+        return backend.transient ? this.notShut(iface, this.forwardsAny(iface), backend.reason) : null;
       }
       if (backend.kind === "nft") {
         const result = await this.shutNftGate(iface);
         // Without nft there is nothing here that could forward by rule either.
-        if (result.code === 0 || result.code === 127 || !this.forwardsAny()) return null;
-        return `nft refused the gate: ${firstLine(result.stderr)}`;
+        if (result.code === 0 || result.code === 127) return null;
+        return this.notShut(
+          iface,
+          this.forwardsAny(iface),
+          `nft refused the gate: ${firstLine(result.stderr)}`,
+        );
       }
       const problems: string[] = [];
       for (const [fam, tool] of [
         ["ip", backend.v4],
         ["ip6", backend.v6],
       ] as const) {
+        let problem: string | undefined;
         try {
           if (tool) await shutIptablesGate(tool, iface, this.log);
-          else if (backend.v6Transient && this.forwards(fam)) {
-            problems.push(backend.v6Problem ?? "ip6tables is not usable");
-          }
+          else if (backend.v6Transient) problem = backend.v6Problem ?? "ip6tables is not usable";
         } catch (error) {
-          if (this.forwards(fam)) problems.push(error instanceof Error ? error.message : String(error));
+          problem = error instanceof Error ? error.message : String(error);
         }
+        if (problem === undefined) continue;
+        const waited = this.notShut(iface, this.forwards(fam, iface), problem);
+        if (waited !== null) problems.push(waited);
       }
       return problems.length > 0 ? problems.join("; ") : null;
     } catch (error) {
-      return this.forwardsAny() ? (error instanceof Error ? error.message : String(error)) : null;
+      return this.notShut(
+        iface,
+        this.forwardsAny(iface),
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
 
@@ -125,7 +149,7 @@ export class LinuxLink implements LinkBackend {
       return syncIptablesFilter(backend, iface, rules, this.hasIpv6, this.forwards, this.log);
     }
     if (backend.kind === "none") {
-      if (backend.transient && this.forwardsAny()) {
+      if (backend.transient && this.forwardsAny(iface)) {
         return { enforced: false, reason: backend.reason, forwarding: "open" };
       }
       // Nothing usable, so nothing an earlier policy could have left behind.
@@ -140,10 +164,14 @@ export class LinuxLink implements LinkBackend {
     if (rules === null && result.code === 127) return { enforced: true };
     if (result.code === 127) return { enforced: false, reason: "nft is not installed" };
     const shut = await this.shutNftGate(iface);
+    const refused = `nft refused the rules: ${firstLine(result.stderr)}`;
+    if (shut.code === 0) return { enforced: false, reason: refused, forwarding: "held" };
+    if (this.forwardsAny(iface)) return { enforced: false, reason: refused, forwarding: "open" };
     return {
       enforced: false,
-      reason: `nft refused the rules: ${firstLine(result.stderr)}`,
-      forwarding: shut.code === 0 || !this.forwardsAny() ? "held" : "open",
+      // In the reason, which is said once per change: a retry does not repeat it.
+      reason: `${refused}; gate not written, nothing is forwarded here anyway: ${firstLine(shut.stderr)}`,
+      forwarding: "held",
     };
   }
 
