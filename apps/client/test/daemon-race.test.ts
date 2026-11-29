@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,12 @@ interface UpOptions {
  * together. So only `up` is replaced, and everything else is passed through.
  */
 const engine = await import("../src/engine.ts");
+/** Copied now: the namespace above shows the stand-in once it is in. */
+const real = { ...engine };
+// And put back afterwards, for a file in the same process that needs the real `up`.
+afterAll(() => {
+  mock.module("../src/engine.ts", () => real);
+});
 
 mock.module("../src/engine.ts", () => ({
   ...engine,

@@ -76,6 +76,11 @@ for (const hostname of hosts) for (const port of ports) {
   Bun.listen({ hostname, port: Number(port), socket: {
     data() {}, open(socket) { socket.write(port + " " + socket.remoteAddress); socket.end(); } } });
 }
+const udp = (process.argv[3] ?? "").split(",").filter(Boolean);
+for (const hostname of hosts) for (const port of udp) {
+  await Bun.udpSocket({ hostname, port: Number(port), socket: {
+    data(socket, _data, from, address) { socket.send(port + " " + address, from, address); } } });
+}
 console.log("listening");
 `;
 const CLIENT = `
@@ -102,9 +107,9 @@ async function connect(host: string, port: number, proto = "tcp"): Promise<strin
   });
   return (await new Response(child.stdout).text()).trim();
 }
-async function listen(netns: string, hosts: string, ports: string) {
+async function listen(netns: string, hosts: string, ports: string, udpPorts = "") {
   const prefix = netns ? ["ip", "netns", "exec", netns] : [];
-  const child = Bun.spawn([...prefix, "bun", "-e", SERVER, hosts, ports], {
+  const child = Bun.spawn([...prefix, "bun", "-e", SERVER, hosts, ports, udpPorts], {
     stdout: "pipe",
     stderr: "inherit",
   });
@@ -240,7 +245,8 @@ if (backendKind === "nft") {
     for (const proto of ["tcp", "udp"]) sh(`ip netns exec backend ${binary} -I INPUT -i eth0 -p ${proto}`);
   }
 }
-await listen("backend", BACKEND, "80,443");
+// UDP too, so that no answer on 5353 means "dropped" and not "nobody there".
+await listen("backend", BACKEND, "80,443", "5353");
 await listen("backend", "fd00::80", "80,443");
 await listen("backend", FOREIGN, "80");
 await listen("", "10.43.0.1", "8000");
@@ -250,6 +256,9 @@ sh("ip addr del 10.77.0.9/32 dev lo");
 
 step("control: the connector forwards and no daemon gate exists -- packets do arrive");
 await tunnelInterface();
+// Before the connector, whose own drop lets no UDP through.
+const udpAnswer = await connect(BACKEND, 5353, "udp");
+check(`control: ${BACKEND}:5353/udp answers (${udpAnswer})`, udpAnswer.startsWith("reply 5353"));
 await connectorUp();
 for (const [host, port] of [
   [SERVICE, 80],
@@ -378,6 +387,18 @@ async function daemonRounds(variant: Variant) {
     "the device's own port is not the gate's business",
     (await connect("10.77.0.9", 8000)).startsWith("reply"),
   );
+
+  step(`[${variant}] the daemon's gate alone drops UDP, without the connector's drop`);
+  await connector.clear();
+  flushRules();
+  const open = await connect(BACKEND, 5353, "udp");
+  check(`control: UDP passes without any rules (${open})`, open.startsWith("reply 5353"));
+  check("the daemon holds", (await daemon.real.holdForwarding("wave0")) === null);
+  const before = arrived();
+  const shut = await connect(BACKEND, 5353, "udp");
+  check(`the gate alone: ${BACKEND}:5353/udp is dropped (${shut})`, shut === "timeout");
+  check("the gate alone: the backend received 0 packets", arrived() === before, `${before} -> ${arrived()}`);
+  await connectorUp();
 
   step(`[${variant}] the first policy opens exactly what it allows`);
   await daemon.tunnel.apply(netmapWith(peerRule(80)));

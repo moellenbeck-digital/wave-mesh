@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { generateKeyPair } from "@wave/crypto";
+import { Daemon, type DaemonOptions } from "../src/daemon.ts";
+import { startDaemon } from "../src/daemon-main.ts";
+import { up } from "../src/engine.ts";
+import type { LinkBackend } from "../src/link.ts";
+import { ensureProfile } from "../src/state.ts";
+import { signedNetmap } from "./fake-control.ts";
+
+/**
+ * Where the forwarding gate is wired in: a start of the daemon, and `up()`.
+ * What the gate does is in forward-gate.test.ts; here it is only *when* it is
+ * asked for -- which no other test would miss.
+ */
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const fn of cleanup.splice(0)) await fn();
+});
+
+const until = async (condition: () => boolean) => {
+  for (let i = 0; i < 400 && !condition(); i++) await Bun.sleep(5);
+  expect(condition()).toBe(true);
+};
+
+describe("up()", () => {
+  test("shuts forwarding before it enrols and before it touches wireguard-go", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wave-up-"));
+    const events: string[] = [];
+
+    const netmapKey = generateKeyPair("ed25519");
+    const control = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => {
+        events.push("control server");
+        return Response.json({
+          status: "authorized",
+          nodeId: "n_1",
+          netmap: signedNetmap(netmapKey),
+          netmapPublicKey: netmapKey.publicKey,
+        });
+      },
+    });
+    cleanup.push(() => control.stop(true));
+
+    // A wireguard-go that already runs: it is found by its socket, and hangs up
+    // on the first command, which ends the start there.
+    const socketPath = join(dir, "wg.sock");
+    const wireguard = createServer((socket) => {
+      events.push("wireguard-go");
+      socket.on("error", () => {});
+      socket.end();
+    });
+    await new Promise<void>((resolve) => wireguard.listen(socketPath, resolve));
+    cleanup.push(() => wireguard.close());
+
+    let shuttable = false;
+    const link = {
+      holdForwarding: async () => {
+        events.push(shuttable ? "shut" : "cannot shut");
+        return shuttable ? null : "lock";
+      },
+      remove: async () => {},
+    } as unknown as LinkBackend;
+
+    const attempt = up({
+      statePath: join(dir, "state.json"),
+      controlUrl: `http://127.0.0.1:${control.port}`,
+      link,
+      socketPath,
+      // A name that macOS takes as it is: nothing under /var/run/wireguard,
+      // where a wave installed on this machine has files of its own, is read.
+      interfaceName: "utun-gate",
+      dns: false,
+      minBackoffMs: 5,
+      maxBackoffMs: 5,
+    });
+    attempt.catch(() => {});
+
+    // For as long as it cannot be shut, neither of the two is reached.
+    await until(() => events.length >= 4);
+    expect(new Set(events)).toEqual(new Set(["cannot shut"]));
+    shuttable = true;
+    await expect(attempt).rejects.toThrow();
+
+    const after = events.filter((event) => event !== "cannot shut");
+    expect(after.slice(0, 3)).toEqual(["shut", "control server", "wireguard-go"]);
+  });
+});
+
+describe("a start of the daemon", () => {
+  test("shuts every wave's forwarding before it listens and before any tunnel comes up", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wave-start-"));
+    const statePath = join(dir, "state.json");
+    await ensureProfile(statePath, "http://one.example");
+    await ensureProfile(statePath, "http://two.example");
+    const controlSocketPath = join(dir, "waved.sock");
+    const events: string[] = [];
+
+    const daemon = new Daemon({
+      statePath,
+      controlSocketPath,
+      log: () => {},
+      link: {
+        holdForwarding: async (iface: string) => {
+          // Slow, so that a start which does not wait for it shows.
+          await Bun.sleep(20);
+          events.push(`shut ${iface}${existsSync(controlSocketPath) ? " while listening" : ""}`);
+          return null;
+        },
+        remove: async () => {},
+      } as unknown as LinkBackend,
+      bringUp: (async (options: { controlUrl: string }) => {
+        events.push(`up ${options.controlUrl}`);
+        return {
+          linkName: "wave0",
+          currentNetmap: () => undefined,
+          snapshot: async () => undefined,
+          stop: async () => {},
+        };
+      }) as unknown as DaemonOptions["bringUp"],
+    });
+    cleanup.push(() => daemon.stop());
+
+    await startDaemon(daemon);
+    expect(existsSync(controlSocketPath)).toBe(true);
+    await until(() => events.length === 4);
+    expect(events).toEqual(["shut wave0", "shut wave1", "up http://one.example", "up http://two.example"]);
+  });
+});

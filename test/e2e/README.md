@@ -214,7 +214,8 @@ Danach fährt in einem frischen Container `iptables/gate.ts`: die echte Engine
 leitet vom ersten Schritt an weiter, gezählt wird am Backend. Null Pakete beim frischen Start
 vor der ersten Policy, nach einer vom Kernel abgelehnten Policy, bei angehaltenem, neu
 gestartetem und abgestürztem Daemon; danach genau das Erlaubte. Kontrolle ohne Sperre,
-beide Tabellen, eine länger gehaltene xtables-Sperre und `wave-connector guard`.
+beide Tabellen, eine länger gehaltene xtables-Sperre, UDP mit Kontrolle (auch gegen die
+Sperre des Daemons allein) und `wave-connector guard`.
 Dasselbe mit echtem nft:
 
 ```bash
@@ -232,9 +233,11 @@ Dienste und ein zweites Gerät. Anmeldung mit Pre-Auth-Key, Dienste aus `WAVE_SE
 Abruf durch Tunnel, Connector und Caddy, ein fremdes Ziel hinter dem Netzraum (das zweite
 Gerät routet es selbst in seinen Tunnel: kein SYN, auch ohne laufenden Connector; ohne die
 Sperre kommt eines an), eine gehaltene xtables-Sperre, eine Policy, die der Connector mit
-iptables-legacy durchsetzt, Neustarts (die Sperre des Daemons steht, solange er keine
-Netzkarte hat) und Abräumen. Der Kernel ist der des Docker-Hosts: ein Lauf hier
-ersetzt keinen auf dem NAS.
+iptables-legacy durchsetzt, Neustarts und Abräumen. Die Sperre des Daemons muss in beiden
+Familien stehen: beim ersten Login ohne erreichbaren Control-Server, nach dem Anhalten,
+nach einem Neustart (die Sperre vom Anhalten wird vorher von Hand gelöscht) und nach
+`kill -s KILL`, jeweils solange keine Netzkarte kommt. Der Kernel ist der des
+Docker-Hosts: ein Lauf hier ersetzt keinen auf dem NAS.
 
 ```bash
 ./test/e2e/synology.sh
