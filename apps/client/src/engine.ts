@@ -17,6 +17,7 @@ import { type DnsSettings, type FilterResult, interfaceIndex, type LinkBackend }
 import { nameFilePath, pidFilePath, RUN_DIR } from "./link-darwin.ts";
 import { platformLink } from "./link-platform.ts";
 import { pidFilePath as windowsPidFilePath, runDir as windowsRunDir } from "./link-windows.ts";
+import { LocalServiceListeners, type LocalServiceMapping, type LocalServiceState } from "./local-services.ts";
 import { desiredAddresses, desiredRoutes, planDeviceUpdate, planTakeaway } from "./reconcile.ts";
 import { type RetryOptions, retrying, sleep } from "./retry.ts";
 import { ensureProfile, type Profile, profileKey, updateProfile } from "./state.ts";
@@ -461,6 +462,8 @@ export async function ensureWireguard(options: {
 }
 
 export interface TunnelSnapshot {
+  /** Last successful local WireGuard read; null means it has not answered yet. */
+  wireguardUpdatedAt?: number | null;
   /** Which enrolment this tunnel belongs to -- the server is the identity. */
   controlUrl: string;
   interfaceName: string;
@@ -578,6 +581,8 @@ function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
  * the control connection that keeps both in sync.
  */
 export class Tunnel {
+  private wireguardUpdatedAt: number | null = null;
+  private handshakes = new Map<string, number>();
   private stunTimer?: ReturnType<typeof setInterval>;
   private published = "";
   /** What the last policy line said; starts as "no policy", which is not news. */
@@ -585,6 +590,7 @@ export class Tunnel {
   /** The filter rules last installed, so an unchanged netmap costs no `nft`. */
   private filterApplied?: string;
   private netmap?: Netmap;
+  private localListeners?: LocalServiceListeners;
   private pendingHints = new Map<string, Candidate[]>();
   private rebindTimer?: ReturnType<typeof setInterval>;
   private rebinds = 0;
@@ -643,6 +649,17 @@ export class Tunnel {
     return this.netmap;
   }
 
+  localServiceStatus(): LocalServiceState[] {
+    return this.localListeners?.states ?? [];
+  }
+
+  async updateLocalServices(mappings: LocalServiceMapping[]): Promise<void> {
+    this.state.localServices = mappings.map((mapping) => ({ ...mapping }));
+    if (this.stopped || !this.netmap || (!mappings.length && !this.localListeners)) return;
+    this.localListeners ??= new LocalServiceListeners(this.log);
+    await this.localListeners.reconcile(mappings, this.netmap);
+  }
+
   status() {
     return this.magic.status();
   }
@@ -665,6 +682,7 @@ export class Tunnel {
     // The interface may be a newer tunnel's by then.
     if (this.stopped) return result;
     this.netmap = netmap;
+    this.localListeners?.policy(netmap);
     this.syncRelay(netmap);
     try {
       await this.magic.setPeers(
@@ -700,6 +718,7 @@ export class Tunnel {
     result.routesRemoved = routes.removed;
     // After the addresses exist: the resolver binds to one of them.
     if (!this.stopped) await this.syncDns(netmap);
+    await this.updateLocalServices(this.state.localServices);
 
     return result;
   }
@@ -1149,11 +1168,13 @@ export class Tunnel {
     const netmap = this.netmap;
     const paths = new Map(this.magic.status().map((peer) => [peer.nodeKey, peer]));
     const device = await this.wg.getDevice().catch(() => undefined);
-    const handshakes = new Map(
-      device?.peers.map((peer) => [peer.publicKey, peer.lastHandshakeSeconds]) ?? [],
-    );
+    if (device) {
+      this.handshakes = new Map(device.peers.map((peer) => [peer.publicKey, peer.lastHandshakeSeconds]));
+      this.wireguardUpdatedAt = Date.now();
+    }
 
     return {
+      wireguardUpdatedAt: this.wireguardUpdatedAt,
       // Which enrolment this is, so a device in several waves can tell them
       // apart in `wave status` and in the tray.
       controlUrl: this.state.controlUrl,
@@ -1183,7 +1204,7 @@ export class Tunnel {
       relay: this.relay ? { url: this.relay.url, connected: this.relay.client.connected } : undefined,
       peers: (netmap?.peers ?? []).map((peer) => {
         const path = paths.get(peer.nodeKey);
-        const handshake = handshakes.get(peer.nodeKey) ?? 0;
+        const handshake = this.handshakes.get(peer.nodeKey) ?? 0;
         return {
           services: netmap ? servicesOf(netmap, peer.id) : [],
           hostname: peer.hostname,
@@ -1327,6 +1348,7 @@ export class Tunnel {
       );
     }
     await this.shutOnStop();
+    await this.localListeners?.close();
     if (!inTime) {
       // A call of that netmap already under way (iptables, nft) can finish
       // after the shut and open the gate again. Waited for once more and shut

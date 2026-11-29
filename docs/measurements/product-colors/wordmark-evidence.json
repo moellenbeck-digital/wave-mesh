@@ -1,0 +1,38 @@
+{
+  "product": "wavemesh",
+  "wordmark": {
+    "wave": "#000000",
+    "mesh": "#1ea08f",
+    "backing": "#ffffff",
+    "font": "Space Grotesk 600"
+  },
+  "date": "2026-11-29",
+  "validation": {
+    "desktop": "190 passed, 2 GTK skipped (30s test timeout under parallel native builds)",
+    "web": "production build and TypeScript passed",
+    "ios": "iPhone and iPad navigation, iPhone wordmark accessibility test passed; unsigned device archive built",
+    "android": "debug build, lint, 9 unit tests, 3 instrumentation tests passed",
+    "windows": "amd64/arm64 compiled; native runtime not tested",
+    "macInstallation": "user tray updated; daemon PID 66097 unchanged; IPC profile up"
+  },
+  "screenshots": {
+    "wordmark-android/03-devices.png": "7d53591072b12d0c06d2ac0d6b241b66abe1058cc7ea16d1fb9c5b7ab2b489ae",
+    "wordmark-android/01-services.png": "1fba9516b0f623799239e5c1a967ea4737f7ebfeb7575b7a8b59b1586e84af41",
+    "wordmark-android/06-wordmark-settings.png": "54564445f338c53891671470cbb42d6307e4c7ad4b85143d9777804390beeb80",
+    "wordmark-android/05-settings.png": "0bb94af4faf513890d2e7024257b8a84219fa0ca87b65005a0b2e3f4860fde2a",
+    "wordmark-android/04-diagnostics.png": "f8245f7ef6b18b85e0fd5bd85a31dd2e6371122afbf32910fb5515464fd019c4",
+    "wordmark-android/02-service-detail.png": "ec6d9d7d9ab3af26690c665d5d79b81a4a6d987ef24a1fbd84a44c5a00d4d515",
+    "wordmark-iphone/D3A764C9-58C0-48BE-87C8-15F663808B5D.png": "c2acf5174ec0f3a64a4ed77569146bbec36acbe3bbd80d84c88b7d55cef4717f",
+    "wordmark-iphone/A1ADC563-491F-460A-BB50-C78FFB6A0AE3.png": "45a263f34fccffe2374eb80cc3192bfe4ef2f7fde093d9c639756a7ebcec04bd",
+    "wordmark-iphone/B4834FC3-275E-49ED-A263-8684425B1186.png": "20bce9ca394093c7a8e009a7f8175bd33d5c4bed869138c3c7bce346d86e1357",
+    "wordmark-iphone/21B00D72-448A-46B4-92CB-010AAA179023.png": "36e80b85b4ce2363df6bc96be1189f14f8afa870058cfc70b5b8d13a2f191ad8",
+    "wordmark-iphone/B5BFD3E2-0C7B-4B6D-8B50-330DA89852C0.png": "3fc3e4d5adc2e862c5d0911e1dd646e95a7ec65bfb3a3adbfdc8abab760bdb7c",
+    "wordmark-iphone-brand/A2F37A37-3236-4A55-BC12-C4C31C1BD8CF.png": "5f151f95c0a5be0443fafb1a4fb492634243fa16a52620802401e3f25c4d6ea7",
+    "wordmark-macos/services.png": "3b23011aafdd00de3411b3538af15661bc8ceed30cf2b3b94da3f11fbcf6a647",
+    "wordmark-ipad/7F96CE9D-6538-4488-98D7-150A98DA0439.png": "b792f30fbb54e756be958f8e19aeedf8348024330dbc4a44bd46f32df94ef381",
+    "wordmark-ipad/9A8AD2A3-349B-4DBE-9261-D98B008388C8.png": "cc37f77b5104098e3c6c65037d8d6d91f957b7d2211e97164f45f8412a3d3140",
+    "wordmark-ipad/3B6F3655-FB3A-40CD-812A-E4A40B37FB93.png": "c828a32b9465265cd4cea86a22ba621ef280f853ff8984d82c35371191d76082",
+    "wordmark-ipad/CFB07C5D-819B-4DA7-98A0-A065B85B6338.png": "6b4d8794b98db001b0147cf1f6dcffe67d553de510dae8e5dc65a5f4b65c67c6",
+    "wordmark-ipad/A2E57967-5A53-4243-B5A7-811AA9BEA14D.png": "9b1c45e8db877c181ab48580201dad79e357e1ecd59dae2249b238c79413d797"
+  }
+}

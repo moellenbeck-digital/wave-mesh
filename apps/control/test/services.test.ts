@@ -135,6 +135,21 @@ const netmapOf = async (nodeId: string): Promise<Netmap> => {
 };
 
 describe("declaring what a cluster answers for", () => {
+  test("local and connector declarations cannot delete or take over each other's names", async () => {
+    const { connector } = await cluster();
+    expect((await signed(connector, "POST", "/v1/services", { names: ["cluster-app"] })).status).toBe(200);
+    expect((await signed(connector, "POST", "/v1/local-services", { names: ["local-app"] })).status).toBe(
+      200,
+    );
+    expect((await signed(connector, "POST", "/v1/local-services", { names: ["cluster-app"] })).status).toBe(
+      409,
+    );
+    expect((await signed(connector, "POST", "/v1/services", { names: ["local-app"] })).status).toBe(409);
+    expect((await signed(connector, "POST", "/v1/local-services", { names: [] })).status).toBe(200);
+    const remaining = await signed(connector, "GET", "/v1/services");
+    const body = (await remaining.json()) as { services: Array<{ name: string }> };
+    expect(body.services.map((s) => s.name)).toEqual(["cluster-app"]);
+  });
   test("gives every name an address out of the wave's own block", async () => {
     const { connector } = await cluster();
     const res = await signed(connector, "POST", "/v1/services", { names: ["grafana", "git"] });
@@ -375,17 +390,14 @@ describe("which protocol a service is served on", () => {
     expect(await schemeOf("grafana")).toBe("https");
   });
 
-  // A certificate put on an existing Ingress changes how the name is shown and
-  // nothing else -- the netmap has no scheme in it. Bumping its version would
-  // push an identical document to every device in the wave.
-  test("a scheme that flips is stored without a new netmap", async () => {
+  test("a scheme change pushes the new service URL to devices", async () => {
     const { connector, waveId } = await cluster();
     await signed(connector, "POST", "/v1/services", { names: ["grafana"], secure: [] });
     const before = await versionOf(waveId);
 
     await signed(connector, "POST", "/v1/services", { names: ["grafana"], secure: ["grafana"] });
     expect(await schemeOf("grafana")).toBe("https");
-    expect(await versionOf(waveId)).toBe(before as number);
+    expect(await versionOf(waveId)).toBe((before as number) + 1);
   });
 
   test("a secure name that is not in the set means nothing", async () => {

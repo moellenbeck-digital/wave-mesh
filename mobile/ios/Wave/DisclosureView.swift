@@ -14,7 +14,7 @@ struct DisclosureView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text("wave-mesh sets up a VPN on this device that connects it with the other devices in your wave.")
+                    Text("wavemesh sets up a VPN on this device that connects it with the other devices in your wave.")
                         .font(.title3.weight(.semibold))
 
                     point(
@@ -33,9 +33,9 @@ struct DisclosureView: View {
                         "The app sends no data to Moellenbeck Digital. It contains no analytics and no advertising, and no data is sold or passed on."
                     )
 
-                    Text("In the next step iOS asks whether wave-mesh may add a VPN configuration.")
+                    Text("In the next step iOS asks whether wavemesh may add a VPN configuration.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color("ProductMuted"))
                 }
                 .padding()
             }
@@ -49,7 +49,7 @@ struct DisclosureView: View {
                 .padding()
                 .background(.bar)
             }
-            .navigationTitle(Text(verbatim: "wave-mesh"))
+            .navigationTitle(Text(verbatim: "wavemesh"))
         }
     }
 
@@ -61,7 +61,7 @@ struct DisclosureView: View {
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
-                Text(body).foregroundStyle(.secondary)
+                Text(body).foregroundStyle(Color("ProductMuted"))
             }
         }
     }

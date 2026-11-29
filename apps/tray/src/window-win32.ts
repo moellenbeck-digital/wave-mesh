@@ -324,9 +324,7 @@ export class WindowsWindow implements TrayWindow {
     for (const key of this.expanded) if (!keys.has(key)) this.expanded.delete(key);
 
     if (!user32.symbols.IsWindowVisible(this.hwnd)) {
-      // Laid out anyway: open() places the window by its size, and a stale one
-      // would put the card in the wrong corner for a frame.
-      this.layout = windowLayout(view, { scale: this.scale, scroll: this.scroll, expanded: this.expanded });
+      // open() lays out the latest snapshot before placing the window.
       return;
     }
     this.relayout();

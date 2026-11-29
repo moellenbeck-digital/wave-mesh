@@ -1,5 +1,6 @@
 import { t, type WindowLabels } from "./messages.ts";
 import {
+  autorelease,
   cls,
   type Id,
   mainDisplaySize,
@@ -18,7 +19,9 @@ import {
   nsString,
   sel,
   sharedApplication,
+  withAutoreleasePool,
 } from "./objc.ts";
+import { TRAY_PALETTE } from "./product-colors.ts";
 import type { TrayWindow, TrayWindowOptions } from "./window.ts";
 import { labelsOf, type WindowView } from "./window-view.ts";
 
@@ -72,16 +75,7 @@ const TRUNCATE_MIDDLE = 5;
 const ESCAPE = "\u001b";
 
 /** The GTK stylesheet's colours, so both platforms show the same card. */
-const PALETTE = {
-  card: "#14161f",
-  border: "#262b3b",
-  text: "#d7dbe8",
-  muted: "#7f88a3",
-  active: "#232838",
-  offline: "#5c6480",
-  /** A service, the one thing on the card that opens something elsewhere. */
-  service: "#7ecfcf",
-} as const;
+export const PALETTE = TRAY_PALETTE;
 
 const WIDTH = 420;
 /** Clear of the menu bar without floating off into the middle of the screen. */
@@ -134,6 +128,7 @@ const SECTION_BREAK = BEFORE_RULE + RULE + AFTER_RULE + SECTION_HEIGHT + AFTER_S
  */
 const TAG = {
   dismiss: 1,
+  manage: 2,
   toggleBase: 10_000,
   copyBase: 20_000,
   expandBase: 30_000,
@@ -194,40 +189,61 @@ const listHeight = (machines: number, services: number): number => {
   return machines * ROW_HEIGHT + services * SERVICE_HEIGHT + (count - 1) * ROW_GAP;
 };
 
+interface NativeRow {
+  view: Id;
+  /** Rebind actions after reordering, without replacing the controls. */
+  update: (index: number, path?: string) => void;
+}
+
+interface CachedRow extends NativeRow {
+  key: string;
+  signature: string;
+}
+
+interface WantedRow {
+  key: string;
+  signature: string;
+  index: number;
+  path?: string;
+  build: () => NativeRow;
+}
+
 export class MacosWindow implements TrayWindow {
   readonly platform = "darwin";
 
-  private readonly app: Id;
-  private readonly window: Id;
-  private readonly root: Id;
-  private readonly handler: { instance: Id; keepAlive: unknown };
-  private titleLabel: Id;
-  private subtitleLabel: Id;
+  private app!: Id;
+  private window!: Id;
+  private root!: Id;
+  private handler!: { instance: Id; keepAlive: unknown };
+  private titleLabel!: Id;
+  private subtitleLabel!: Id;
   /** Built once with the card, but worded by every view: the language comes with it. */
-  private connectionsHeading: Id;
-  private machinesHeading: Id;
+  private connectionsHeading!: Id;
+  private machinesHeading!: Id;
   /** What the rows of the view being built are worded with. */
-  private labels: WindowLabels;
-  private connectionsStack: Id;
-  private machinesStack: Id;
+  private labels!: WindowLabels;
+  private connectionsStack!: Id;
+  private machinesStack!: Id;
   /** The one constraint that changes with the contents; see {@link resize}. */
-  private listConstraint: Id;
+  private listConstraint!: Id;
 
   /** What each tag means right now; rebuilt with every update. */
   private toggles: Array<{ controlUrl: string; control: Id }> = [];
   private copies: string[] = [];
-  private connectionViews: Id[] = [];
-  private machineViews: Id[] = [];
+  private connectionViews: CachedRow[] = [];
+  private machineViews: CachedRow[] = [];
   /**
    * Which machines have their services showing, by row key.
    *
-   * Here and not in a row: `update()` rebuilds every view on each status push,
-   * a second apart, and a card that folded itself back up that often would be
-   * unusable. The view is kept so a click can redraw without waiting for the
-   * next push.
+   * Here and not in a row: a new snapshot must not discard the user's
+   * selection. Rows are reused by key; only structural changes need layout.
    */
   private readonly expanded = new Set<string>();
   private view?: WindowView;
+  private rendered?: WindowView;
+  private dirty = false;
+  private destroyed = false;
+  private size = "";
   /** What each expand and open tag means right now; rebuilt with every update. */
   private expandKeys: string[] = [];
   private opens: string[] = [];
@@ -240,54 +256,73 @@ export class MacosWindow implements TrayWindow {
   private dismissedAt = 0;
 
   constructor(private readonly options: TrayWindowOptions) {
-    this.app = sharedApplication();
+    withAutoreleasePool(() => {
+      this.app = sharedApplication();
 
-    this.handler = makeHandler((tag) => this.onTag(tag), "WaveWindowTarget");
+      this.handler = makeHandler((tag) => this.onTag(tag), "WaveWindowTarget");
 
-    this.titleLabel = label("", 20, true, PALETTE.text);
-    fixHeight(this.titleLabel, TITLE_HEIGHT);
-    this.subtitleLabel = label("", 10, true, PALETTE.muted);
-    fixHeight(this.subtitleLabel, SUBTITLE_HEIGHT);
-    this.connectionsStack = stack(ORIENTATION.vertical, ROW_GAP);
-    this.machinesStack = stack(ORIENTATION.vertical, ROW_GAP);
-    // Empty until the first view says them; the height is fixed either way,
-    // so a longer German heading changes nothing that resize() adds up.
-    this.connectionsHeading = sectionLabel("");
-    this.machinesHeading = sectionLabel("");
-    this.labels = t().window;
+      this.titleLabel = label("", 20, true, PALETTE.text);
+      fixHeight(this.titleLabel, TITLE_HEIGHT);
+      this.subtitleLabel = label("", 10, true, PALETTE.muted);
+      fixHeight(this.subtitleLabel, SUBTITLE_HEIGHT);
+      this.connectionsStack = stack(ORIENTATION.vertical, ROW_GAP);
+      this.machinesStack = stack(ORIENTATION.vertical, ROW_GAP);
+      // Empty until the first view says them; the height is fixed either way,
+      // so a longer German heading changes nothing that resize() adds up.
+      this.connectionsHeading = sectionLabel("");
+      this.machinesHeading = sectionLabel("");
+      this.labels = t().window;
 
-    const scroller = this.scrollingMachines();
-    this.listConstraint = fixHeight(scroller, rowsHeight(1));
+      const scroller = this.scrollingMachines();
+      this.listConstraint = fixHeight(scroller, rowsHeight(1));
 
-    this.root = stack(ORIENTATION.vertical, 0);
-    for (const child of [
-      this.titleLabel,
-      spacer(HEADER_GAP),
-      this.subtitleLabel,
-      spacer(BEFORE_RULE),
-      rule(),
-      spacer(AFTER_RULE),
-      this.connectionsHeading,
-      spacer(AFTER_SECTION),
-      this.connectionsStack,
-      spacer(BEFORE_RULE),
-      rule(),
-      spacer(AFTER_RULE),
-      this.machinesHeading,
-      spacer(AFTER_SECTION),
-      scroller,
-    ]) {
-      append(this.root, child);
-    }
+      this.root = stack(ORIENTATION.vertical, 0);
+      for (const child of [
+        this.titleLabel,
+        spacer(HEADER_GAP),
+        this.subtitleLabel,
+        spacer(BEFORE_RULE),
+        rule(),
+        spacer(AFTER_RULE),
+        this.connectionsHeading,
+        spacer(AFTER_SECTION),
+        this.connectionsStack,
+        spacer(BEFORE_RULE),
+        rule(),
+        spacer(AFTER_RULE),
+        this.machinesHeading,
+        spacer(AFTER_SECTION),
+        scroller,
+      ]) {
+        append(this.root, child);
+      }
+      if (options.onManage) {
+        append(this.root, spacer(10));
+        const manage = msg3(
+          cls("NSButton"),
+          "buttonWithTitle:target:action:",
+          nsString(t().manage),
+          this.handler.instance,
+          sel("onSelect:"),
+        );
+        msgInt(manage, "setTag:", TAG.manage);
+        fixHeight(manage, 30);
+        append(this.root, manage);
+      }
 
-    const card = this.card();
-    const controller = need(msg(msg(cls("NSViewController"), "alloc"), "init"), "a view controller");
-    msg1(controller, "setView:", card);
+      const card = this.card();
+      const controller = need(
+        autorelease(msg(msg(cls("NSViewController"), "alloc"), "init")),
+        "a view controller",
+      );
+      msg1(controller, "setView:", card);
 
-    this.window = need(msg1(cls("NSWindow"), "windowWithContentViewController:", controller), "a window");
-    this.dress(this.window);
-    this.dismissOnEscape(card);
-    this.resize(0, 0, 0);
+      this.window = need(msg1(cls("NSWindow"), "windowWithContentViewController:", controller), "a window");
+      msg(this.window, "retain");
+      this.dress(this.window);
+      this.dismissOnEscape(card);
+      this.resize(0, 0, 0);
+    });
   }
 
   /**
@@ -298,7 +333,7 @@ export class MacosWindow implements TrayWindow {
    * radius the GTK stylesheet paints.
    */
   private card(): Id {
-    const card = need(msg(msg(cls("NSView"), "alloc"), "init"), "a view");
+    const card = need(autorelease(msg(msg(cls("NSView"), "alloc"), "init")), "a view");
     msgInt(card, "setTranslatesAutoresizingMaskIntoConstraints:", 0);
     msgInt(card, "setWantsLayer:", 1);
     const layer = need(msg(card, "layer"), "a layer");
@@ -323,7 +358,7 @@ export class MacosWindow implements TrayWindow {
 
   /** The machine list, which scrolls once it would push the card off-screen. */
   private scrollingMachines(): Id {
-    const scroller = need(msg(msg(cls("NSScrollView"), "alloc"), "init"), "a scroll view");
+    const scroller = need(autorelease(msg(msg(cls("NSScrollView"), "alloc"), "init")), "a scroll view");
     msgInt(scroller, "setTranslatesAutoresizingMaskIntoConstraints:", 0);
     msgInt(scroller, "setDrawsBackground:", 0);
     msgInt(scroller, "setHasVerticalScroller:", 1);
@@ -404,6 +439,11 @@ export class MacosWindow implements TrayWindow {
   }
 
   private onTag(tag: number): void {
+    if (tag === TAG.manage) {
+      this.close();
+      this.options.onManage?.();
+      return;
+    }
     if (tag === TAG.dismiss) {
       this.close();
       return;
@@ -446,15 +486,20 @@ export class MacosWindow implements TrayWindow {
    */
   private toggleServices(key: string): void {
     if (!this.expanded.delete(key)) this.expanded.add(key);
+    this.dirty = true;
     setTimeout(() => {
-      if (this.view) this.update(this.view);
+      if (!this.destroyed && this.visible()) this.prepare();
     }, 0);
   }
 
   open(): void {
-    msgInt(this.app, "activateIgnoringOtherApps:", 1);
-    msg1(this.window, "makeKeyAndOrderFront:", NIL);
-    this.place();
+    if (this.destroyed) return;
+    withAutoreleasePool(() => {
+      this.prepare();
+      msgInt(this.app, "activateIgnoringOtherApps:", 1);
+      msg1(this.window, "makeKeyAndOrderFront:", NIL);
+      this.place();
+    });
     this.wasFocused = false;
     this.watcher ??= setInterval(() => this.dismissWhenUnfocused(), FOCUS_POLL_MS);
   }
@@ -468,7 +513,8 @@ export class MacosWindow implements TrayWindow {
 
   /** Ordered out rather than closed, so the icon can bring the same card back. */
   private hide(): void {
-    msg1(this.window, "orderOut:", NIL);
+    if (this.destroyed) return;
+    withAutoreleasePool(() => msg1(this.window, "orderOut:", NIL));
     this.stopWatching();
   }
 
@@ -524,36 +570,103 @@ export class MacosWindow implements TrayWindow {
   }
 
   update(view: WindowView): void {
+    if (this.destroyed) return;
     this.view = view;
+    this.dirty = true;
+    // A closed card needs the latest data, not a new native hierarchy every
+    // second. Opening flushes this snapshot before ordering the window front.
+    if (this.visible()) this.prepare();
+  }
+
+  /** Apply the latest snapshot; also allows native layout measurement without showing a window. */
+  prepare(): void {
+    if (!this.dirty || !this.view || this.destroyed) return;
+    withAutoreleasePool(() => this.render(this.view as WindowView));
+    this.dirty = false;
+  }
+
+  private render(view: WindowView): void {
     // A machine that left takes its open state with it; otherwise the set
     // grows for the life of a tray that runs for weeks.
     const keys = new Set(view.machines.map((machine) => machine.key));
     for (const key of this.expanded) if (!keys.has(key)) this.expanded.delete(key);
 
-    msg1(this.titleLabel, "setStringValue:", nsString(view.title));
-    msg1(this.subtitleLabel, "setStringValue:", nsString(view.subtitle.toUpperCase()));
+    if (this.rendered?.title !== view.title) msg1(this.titleLabel, "setStringValue:", nsString(view.title));
+    if (this.rendered?.subtitle !== view.subtitle) {
+      msg1(this.subtitleLabel, "setStringValue:", nsString(view.subtitle.toUpperCase()));
+    }
     this.labels = labelsOf(view);
-    msg1(this.connectionsHeading, "setStringValue:", nsString(this.labels.connections));
-    msg1(this.machinesHeading, "setStringValue:", nsString(this.labels.machines));
+    const oldLabels = this.rendered ? labelsOf(this.rendered) : undefined;
+    if (oldLabels?.connections !== this.labels.connections) {
+      msg1(this.connectionsHeading, "setStringValue:", nsString(this.labels.connections));
+    }
+    if (oldLabels?.machines !== this.labels.machines) {
+      msg1(this.machinesHeading, "setStringValue:", nsString(this.labels.machines));
+    }
 
     this.toggles = [];
-    this.connectionViews = this.replace(this.connectionsStack, this.connectionViews, () =>
-      view.connections.map((row, index) => this.connectionRow(row, index)),
+    this.connectionViews = this.reconcile(
+      this.connectionsStack,
+      this.connectionViews,
+      view.connections.map((row, index) => ({
+        key: row.controlUrl,
+        signature: JSON.stringify(row),
+        index,
+        build: () => this.connectionRow(row, index),
+      })),
     );
 
     this.copies = view.machines.map((row) => row.dnsName);
     this.expandKeys = view.machines.map((row) => row.key);
     this.opens = [];
-    this.machineViews = this.replace(this.machinesStack, this.machineViews, () =>
-      view.machines.length === 0
-        ? [emptyRow(view.emptyMachines)]
-        : view.machines.flatMap((row, index) => [
-            this.machineRow(row, view.labelMachines, index),
-            ...(this.expanded.has(row.key) ? row.services.map((service) => this.serviceRow(service)) : []),
-          ]),
-    );
+    const wanted: WantedRow[] = [];
+    for (const [index, row] of view.machines.entries()) {
+      const open = this.expanded.has(row.key);
+      // RTT changes only the tooltip. It must never recreate a row or steal
+      // the keyboard focus from its copy/disclosure button.
+      wanted.push({
+        key: `machine:${row.key}`,
+        signature: JSON.stringify([
+          row.hostname,
+          row.address,
+          row.dnsName,
+          row.online,
+          row.waveLabel,
+          view.labelMachines,
+          row.services.length,
+          open,
+          this.labels.services(row.services.length),
+          this.labels.copy(row.dnsName),
+          this.labels.copyButton,
+          this.labels.showServices,
+          this.labels.hideServices,
+        ]),
+        index,
+        path: row.path,
+        build: () => this.machineRow(row, view.labelMachines, index),
+      });
+      if (!open) continue;
+      for (const service of row.services) {
+        const serviceIndex = this.opens.push(service.url) - 1;
+        wanted.push({
+          key: `service:${service.key}`,
+          signature: JSON.stringify([service, this.labels.open(service.url)]),
+          index: serviceIndex,
+          build: () => this.serviceRow(service, serviceIndex),
+        });
+      }
+    }
+    if (wanted.length === 0)
+      wanted.push({
+        key: "empty",
+        signature: view.emptyMachines,
+        index: 0,
+        build: () => ({ view: emptyRow(view.emptyMachines), update: () => {} }),
+      });
+    this.machineViews = this.reconcile(this.machinesStack, this.machineViews, wanted);
 
     this.resize(view.connections.length, view.machines.length, this.opens.length);
+    this.rendered = view;
   }
 
   /**
@@ -564,6 +677,9 @@ export class MacosWindow implements TrayWindow {
    * in the corner.
    */
   private resize(connections: number, machines: number, services: number): void {
+    const size = `${connections}/${machines}/${services}`;
+    if (size === this.size) return;
+    this.size = size;
     // An empty machine list is not empty: it carries the line that says why.
     const list = Math.min(listHeight(Math.max(machines, 1), services), MAX_LIST_HEIGHT);
     msgDouble(this.listConstraint, "setConstant:", list);
@@ -574,6 +690,7 @@ export class MacosWindow implements TrayWindow {
       rowsHeight(connections, CONNECTION_HEIGHT) +
       SECTION_BREAK +
       list +
+      (this.options.onManage ? 40 : 0) +
       PAD;
     msgSize(this.window, "setContentSize:", WIDTH, height);
     this.place();
@@ -592,23 +709,48 @@ export class MacosWindow implements TrayWindow {
   }
 
   /**
-   * Swaps a stack's children wholesale.
+   * Reconciles a stack by stable key, leaving unchanged controls attached.
    *
    * removeArrangedSubview: only takes a view out of the layout, not out of the
    * hierarchy -- without removeFromSuperview the old rows keep drawing over the
    * new ones.
    */
-  private replace(parent: Id, previous: Id[], build: () => Id[]): Id[] {
-    for (const child of previous) {
-      msg1(parent, "removeArrangedSubview:", child);
-      msg(child, "removeFromSuperview");
+  private reconcile(parent: Id, previous: CachedRow[], wanted: WantedRow[]): CachedRow[] {
+    const old = new Map(previous.map((row) => [row.key, row]));
+    const next = wanted.map((row) => {
+      const cached = old.get(row.key);
+      const native =
+        cached?.signature === row.signature
+          ? cached
+          : { ...row.build(), key: row.key, signature: row.signature };
+      native.update(row.index, row.path);
+      return native;
+    });
+    const kept = new Set(next.map((row) => row.view));
+    for (const row of previous) {
+      if (kept.has(row.view)) continue;
+      msg1(parent, "removeArrangedSubview:", row.view);
+      msg(row.view, "removeFromSuperview");
     }
-    const next = build();
-    for (const child of next) append(parent, child);
+    const order = previous.filter((row) => kept.has(row.view)).map((row) => row.view);
+    for (const [index, row] of next.entries()) {
+      if (order[index] === row.view) continue;
+      const before = order.indexOf(row.view);
+      if (before >= 0) {
+        // Leaving the superview intact keeps both the object and its width
+        // constraint alive while only its stack order changes.
+        msg1(parent, "removeArrangedSubview:", row.view);
+        order.splice(before, 1);
+      }
+      msg2(parent, "insertArrangedSubview:atIndex:", row.view, index as unknown as Id);
+      if (before < 0)
+        activate(msg1(msg(row.view, "widthAnchor"), "constraintEqualToAnchor:", msg(parent, "widthAnchor")));
+      order.splice(index, 0, row.view);
+    }
     return next;
   }
 
-  private connectionRow(row: WindowView["connections"][number], index: number): Id {
+  private connectionRow(row: WindowView["connections"][number], index: number): NativeRow {
     const { view, content } = rowView(row.connected ? PALETTE.active : undefined, CONNECTION_HEIGHT);
     // Whatever the server line cuts off is in the tooltip.
     msg1(view, "setToolTip:", nsString(row.server));
@@ -619,8 +761,9 @@ export class MacosWindow implements TrayWindow {
     msg1(text, "addArrangedSubview:", label(row.detail, 11, false, PALETTE.muted));
     msg1(text, "addArrangedSubview:", label(row.server, 11, false, PALETTE.muted, TRUNCATE_MIDDLE));
 
-    const toggle = need(msg(msg(cls("NSSwitch"), "alloc"), "init"), "a switch");
+    const toggle = need(autorelease(msg(msg(cls("NSSwitch"), "alloc"), "init")), "a switch");
     msgInt(toggle, "setState:", row.connected ? STATE.on : STATE.off);
+    msgInt(toggle, "setEnabled:", row.busy ? 0 : 1);
     msgInt(toggle, "setTag:", TAG.toggleBase + index);
     msg1(toggle, "setTarget:", this.handler.instance);
     msg1(toggle, "setAction:", sel("onSelect:"));
@@ -628,10 +771,17 @@ export class MacosWindow implements TrayWindow {
 
     msg1(content, "addArrangedSubview:", text);
     msg1(content, "addArrangedSubview:", toggle);
-    return view;
+    return {
+      view,
+      update: (nextIndex) => {
+        if (nextIndex !== index) msgInt(toggle, "setTag:", TAG.toggleBase + nextIndex);
+        index = nextIndex;
+        this.toggles[index] = { controlUrl: row.controlUrl, control: toggle };
+      },
+    };
   }
 
-  private machineRow(row: WindowView["machines"][number], labelled: boolean, index: number): Id {
+  private machineRow(row: WindowView["machines"][number], labelled: boolean, index: number): NativeRow {
     const { view, content } = rowView();
     msg1(view, "setToolTip:", nsString(row.path));
     const open = this.expanded.has(row.key);
@@ -653,9 +803,26 @@ export class MacosWindow implements TrayWindow {
     // a press and then does nothing is a broken control.
     const triangle = hasServices ? this.disclosure(open, index) : undefined;
     if (triangle) msg1(content, "addArrangedSubview:", triangle);
-    msg1(content, "addArrangedSubview:", this.copyButton(row.dnsName, index));
-    if (triangle) this.expandArea(view, text, triangle, index, row.path);
-    return view;
+    const copy = this.copyButton(row.dnsName, index);
+    msg1(content, "addArrangedSubview:", copy);
+    const area = triangle ? this.expandArea(view, text, triangle, index, row.path) : undefined;
+    let path = row.path;
+    return {
+      view,
+      update: (nextIndex, nextPath) => {
+        if (nextIndex !== index) {
+          msgInt(copy, "setTag:", TAG.copyBase + nextIndex);
+          if (triangle) msgInt(triangle, "setTag:", TAG.expandBase + nextIndex);
+          if (area) msgInt(area, "setTag:", TAG.expandBase + nextIndex);
+          index = nextIndex;
+        }
+        if (nextPath !== undefined && nextPath !== path) {
+          msg1(view, "setToolTip:", nsString(nextPath));
+          if (area) msg1(area, "setToolTip:", nsString(nextPath));
+          path = nextPath;
+        }
+      },
+    };
   }
 
   /**
@@ -672,7 +839,7 @@ export class MacosWindow implements TrayWindow {
    * It stops at the triangle, exactly as the Windows card does: the one thing
    * on this line that means something else is the copy button.
    */
-  private expandArea(view: Id, text: Id, triangle: Id, index: number, tooltip: string): void {
+  private expandArea(view: Id, text: Id, triangle: Id, index: number, tooltip: string): Id {
     const area = need(
       msg3(
         cls("NSButton"),
@@ -696,6 +863,7 @@ export class MacosWindow implements TrayWindow {
     pinEdge(area, "trailingAnchor", triangle);
     pinEdge(area, "topAnchor", view);
     pinEdge(area, "bottomAnchor", view);
+    return area;
   }
 
   /** The triangle that folds a machine's services out, and away again. */
@@ -724,9 +892,8 @@ export class MacosWindow implements TrayWindow {
    * A button rather than a label with a gesture, because a gesture recogniser
    * carries no tag and the tag is how a click finds its way back out of AppKit.
    */
-  private serviceRow(service: WindowView["machines"][number]["services"][number]): Id {
+  private serviceRow(service: WindowView["machines"][number]["services"][number], index: number): NativeRow {
     const { view, content } = rowView(undefined, SERVICE_HEIGHT);
-    const index = this.opens.push(service.url) - 1;
 
     const button = need(
       msg3(
@@ -750,7 +917,13 @@ export class MacosWindow implements TrayWindow {
     fixWidth(indent, ROW_INSET);
     msg1(content, "addArrangedSubview:", indent);
     msg1(content, "addArrangedSubview:", button);
-    return view;
+    return {
+      view,
+      update: (nextIndex) => {
+        if (index !== nextIndex) msgInt(button, "setTag:", TAG.openBase + nextIndex);
+        index = nextIndex;
+      },
+    };
   }
 
   /** The same icon-only button GTK gets from its symbolic theme. */
@@ -788,12 +961,19 @@ export class MacosWindow implements TrayWindow {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
     this.close();
+    this.destroyed = true;
+    withAutoreleasePool(() => {
+      msg(this.window, "close");
+      msg(this.window, "release");
+      msg(this.handler.instance, "release");
+    });
   }
 }
 
 function stack(orientation: number, spacing: number): Id {
-  const view = need(msg(msg(cls("NSStackView"), "alloc"), "init"), "a stack view");
+  const view = need(autorelease(msg(msg(cls("NSStackView"), "alloc"), "init")), "a stack view");
   msgInt(view, "setTranslatesAutoresizingMaskIntoConstraints:", 0);
   msgInt(view, "setOrientation:", orientation);
   msgDouble(view, "setSpacing:", spacing);
@@ -851,7 +1031,7 @@ function pinSides(child: Id, parent: Id, inset: number): void {
 
 /** A row of known height, its contents inset and centred within it. */
 function rowView(background?: string, height: number = ROW_HEIGHT): { view: Id; content: Id } {
-  const view = need(msg(msg(cls("NSView"), "alloc"), "init"), "a view");
+  const view = need(autorelease(msg(msg(cls("NSView"), "alloc"), "init")), "a view");
   msgInt(view, "setTranslatesAutoresizingMaskIntoConstraints:", 0);
   fixHeight(view, height);
   if (background) {
@@ -879,7 +1059,7 @@ function emptyRow(text: string): Id {
 
 /** An empty view of a known height, which is how a stack spells vertical space. */
 function spacer(height: number): Id {
-  const view = need(msg(msg(cls("NSView"), "alloc"), "init"), "a view");
+  const view = need(autorelease(msg(msg(cls("NSView"), "alloc"), "init")), "a view");
   msgInt(view, "setTranslatesAutoresizingMaskIntoConstraints:", 0);
   fixHeight(view, height);
   return view;
@@ -887,7 +1067,7 @@ function spacer(height: number): Id {
 
 /** The hairline between two sections. */
 function rule(): Id {
-  const view = need(msg(msg(cls("NSView"), "alloc"), "init"), "a view");
+  const view = need(autorelease(msg(msg(cls("NSView"), "alloc"), "init")), "a view");
   msgInt(view, "setTranslatesAutoresizingMaskIntoConstraints:", 0);
   msgInt(view, "setWantsLayer:", 1);
   const layer = msg(view, "layer");
@@ -921,7 +1101,7 @@ const sectionLabel = (text: string): Id => {
  * "#14161f" as an NSColor, in sRGB rather than the device's own space, so the
  * card comes out the colour the stylesheet names on any display.
  */
-function nsColor(hex: string): Id {
+export function nsColor(hex: string): Id {
   const value = Number.parseInt(hex.slice(1), 16);
   return need(
     msgDouble4(

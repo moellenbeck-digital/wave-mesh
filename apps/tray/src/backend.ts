@@ -19,6 +19,8 @@ export interface TrayBackend {
 }
 
 export interface TrayBackendOptions {
+  /** A persistent main window uses a compact menu for either mouse button. */
+  menuOnClick?: boolean;
   /** Invoked with the id of a menu entry the user picked. */
   onActivate: (id: number) => void;
   /** Invoked when the icon itself is clicked. */

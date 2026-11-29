@@ -1,4 +1,5 @@
 import type { Locale } from "@wave/i18n";
+import Image from "next/image";
 import { LanguageSwitch } from "@/components/language-switch";
 import { appMessages } from "@/i18n/app";
 import type { Me } from "@/lib/control";
@@ -16,8 +17,14 @@ export function SiteHeader({ me, locale }: { me: Me | null; locale: Locale }) {
     >
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-4 sm:px-6">
         <a href="/" className="flex shrink-0 items-baseline">
-          <span className="font-display text-xl tracking-tight text-navy">wave</span>
-          <span className="font-display text-xl tracking-tight text-accent">mesh</span>
+          <Image
+            src="/wordmark.png"
+            unoptimized
+            alt="wavemesh"
+            width={120}
+            height={28}
+            className="h-7 w-[120px] self-center"
+          />
           <span className="ml-2 hidden text-sm text-slate sm:inline">Control</span>
         </a>
 

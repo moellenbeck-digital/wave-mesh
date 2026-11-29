@@ -35,6 +35,37 @@ beide aus dem Quellbaum daneben reproduzierbar. Gepinnt ist die Eingabe —
 Letzteres als Tool-Abhängigkeit. Eine zweite Nummer im Shell-Skript wäre eine
 zweite Stelle zum Vergessen.
 
+## Oberfläche und lokale UI-Prüfung (29.11.2026)
+
+Dienste, Geräte, Diagnose und Einstellungen sind getrennte Aufgaben. iPhone und
+Android-Telefon verwenden untere Navigation; iPad und breite Android-Fenster
+seitliche Navigation und Verzeichnis/Details nebeneinander. Die Wave-Auswahl
+verwendet Profil-IDs, nicht die Server-URL. Suche, Dienstdetails und System-Teilen
+benötigen keine Erweiterung des Go-Statusvertrags. Bestehende gespeicherte Daten
+bleiben lesbar. Lokales Hosting und Pier-Veröffentlichung sind Desktop-Aufgaben;
+Mobilgeräte nutzen die angebotenen Dienste.
+
+```bash
+# Nach ./mobile/build.sh ios und xcodegen in mobile/ios:
+xcodebuild -project mobile/ios/Wave.xcodeproj -scheme Wave \
+  -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO test
+
+# Nach ./mobile/build.sh android, mit JAVA_HOME und ANDROID_HOME:
+mobile/android/gradlew -p mobile/android \
+  '-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g' \
+  :app:testDebugUnitTest :app:lintDebug :app:connectedDebugAndroidTest
+```
+
+Die Android-UI-Tests verwenden gespeicherte Beispieldaten und starten keinen VPN.
+Die iOS-UI-Tests verwenden den bestehenden FakeTunnel. Sie prüfen Bedienabläufe,
+nicht die Erreichbarkeit einer realen Gegenstelle. Androids Go-Bibliothek wird
+mit expliziter 16-KB-ELF-Ausrichtung gebaut; der Lauf auf einem echten 16-KB-Gerät
+bleibt ein eigener Nachweis. Die Diagnose historischer Prozessabbrüche ist erst
+ab Android 11 verfügbar und wird unter Android 10 ausgelassen.
+
+Testpakete, Aufnahmen, konkrete Nachweise und offene Hardwareprüfungen stehen in
+[`WINDOWS-MOBILE-UI-UMSETZUNG.md`](../docs/WINDOWS-MOBILE-UI-UMSETZUNG.md).
+
 ## Der Zuschnitt
 
 **Ein Tunnel, N WireGuard-Devices.** Beide Plattformen erlauben genau einen
@@ -283,7 +314,10 @@ Admin auf „Required reviewers“ stellt — der Lauf wartet dann dort auf ein 
 (Ohne Reviewer am Environment bleibt nur die erste Hürde. Dort auch
 „Deployment branches: main“ setzen.)
 
-**App Store (`appstore.yml`).** Reicht einen vorhandenen TestFlight-Build ein:
+**App Store (`appstore.yml`).** Verwendet den App-Manager-Schlüssel aus dem
+1Password-Item „Apple App Manager “ (Dateianhang `AuthKey_X345H3WN8D.p8`),
+mit dem Issuer aus „Apple Notarization“. Der Upload-Schlüssel allein darf
+keine Version veröffentlichen. Reicht einen vorhandenen TestFlight-Build ein:
 `build_number` ist die Build-Nummer aus TestFlight, `notes_de` und `notes_en`
 sind „Was ist neu“ (ein Zeilenumbruch als `\n`). Der Release-Typ der Version
 wird auf **manuell** gesetzt: nach der Freigabe durch Apple wartet sie, bis

@@ -216,6 +216,7 @@ describe("the loop", () => {
       listenPort: 41641,
       certs: [],
       exposed: [],
+      localServices: [],
     };
   };
 

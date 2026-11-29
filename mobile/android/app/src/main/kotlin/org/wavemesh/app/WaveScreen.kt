@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
 /// tray on the desktop and WaveView on iOS: a device can be in several waves,
 /// and a single "connect" button would not say which one it meant.
 @Composable
-fun WaveScreen(
+fun WaveSettingsScreen(
     model: WaveModel,
     onOpenLog: () -> Unit,
     onCheck: (WaveStatus) -> Unit,
@@ -81,13 +81,13 @@ fun WaveScreen(
         scope.launch { if (model.join(address)) controlURL = "" }
     }
 
-    Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().background(colors.background)) {
         // The bar: the button stays, the large title below scrolls away and
         // comes back small, as on iOS.
         Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp)) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = scrolled,
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier.align(Alignment.CenterStart),
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
@@ -103,12 +103,7 @@ fun WaveScreen(
             item("title") {
                 // The product name is a name, not a word: it stays as it is
                 // in every language.
-                Text(
-                    stringResource(R.string.app_name),
-                    style = WaveType.largeTitle,
-                    color = colors.label,
-                    modifier = Modifier.padding(start = 20.dp, top = 2.dp, bottom = 2.dp),
-                )
+                ProductWordmark(Modifier.padding(start = 20.dp, top = 2.dp, bottom = 2.dp))
             }
 
             model.failure?.let { failure ->
@@ -143,6 +138,7 @@ fun WaveScreen(
                         onLoginAgain = { model.loginAgain(wave) },
                         onAddWave = { model.addWave(wave) },
                         onCheck = { onCheck(wave) },
+                        showDirectory = false,
                     )
                 }
             }
@@ -230,7 +226,7 @@ fun WaveScreen(
 /// Says where a login is: a join that shows nothing for half a minute looks
 /// exactly like one that was ignored.
 @Composable
-private fun LoginProgress(model: WaveModel) {
+internal fun LoginProgress(model: WaveModel) {
     when (val phase = model.login) {
         WaveModel.LoginPhase.Idle -> Unit
         // Cancellable here too: the core keeps trying a control server that is
@@ -290,7 +286,7 @@ private fun TextRow(
 
 /// One wave: its switch, this device's name in it, and who else is there.
 @Composable
-private fun WaveSection(
+internal fun WaveSection(
     wave: WaveStatus,
     live: Boolean,
     onToggle: (Boolean) -> Unit,
@@ -298,6 +294,8 @@ private fun WaveSection(
     onLoginAgain: () -> Unit,
     onAddWave: () -> Unit,
     onCheck: () -> Unit,
+    showDirectory: Boolean = true,
+    showManagement: Boolean = true,
 ) {
     val colors = LocalWaveColors.current
     val context = LocalContext.current
@@ -339,8 +337,10 @@ private fun WaveSection(
                     }
                 }
             }
-            for (peer in wave.peers) row { PeerRow(peer) }
-            for (service in wave.services) row { ServiceRow(service) }
+            if (showDirectory) {
+                for (peer in wave.peers) row { PeerRow(peer) }
+                for (service in wave.services) row { ServiceRow(service) }
+            }
             if (wave.relay.isNotEmpty() || wave.relayOffered != null) row { RelayRow(wave) }
         } else if (!wave.enabled && wave.problem.isEmpty()) {
             row {
@@ -353,6 +353,7 @@ private fun WaveSection(
         }
         // The tray's "Open <host>": devices, people, access rules and
         // renaming this device all live in the web interface.
+        if (showManagement) {
         row {
             ButtonRow(stringResource(R.string.open_web), icon = WaveIcons.Globe) { openUrl(context, wave.controlUrl) }
         }
@@ -360,6 +361,7 @@ private fun WaveSection(
         // the approval asks which wave.
         row { ButtonRow(stringResource(R.string.add_wave_here), icon = Icons.Outlined.AddCircle, enabled = live, onClick = onAddWave) }
         row { ButtonRow(stringResource(R.string.leave_wave), destructive = true, enabled = live, onClick = onLeave) }
+        }
     }
 }
 
@@ -397,7 +399,7 @@ private fun Warning(text: String) {
 /// A name and an address, both copyable: the name is what gets typed into a
 /// browser or an SSH client, so it has to be easy to take from here.
 @Composable
-private fun CopyableRow(title: String, detail: String) {
+internal fun CopyableRow(title: String, detail: String) {
     val colors = LocalWaveColors.current
     CopyMenu(title, detail) { open ->
         ListRow(onLongClick = open, onClick = open) {
@@ -412,10 +414,10 @@ private fun CopyableRow(title: String, detail: String) {
 /// A service: tapped, it opens -- in the browser, like the tray and the web
 /// do; held, its name and address can be copied.
 @Composable
-private fun ServiceRow(service: ServiceStatus) {
+internal fun ServiceRow(service: ServiceStatus) {
     val colors = LocalWaveColors.current
     val context = LocalContext.current
-    val opens = service.url.isNotEmpty()
+    val opens = Uri.parse(service.url).scheme?.lowercase() in listOf("http", "https")
     CopyMenu(service.title, service.ipv4) { open ->
         ListRow(onClick = { if (opens) openUrl(context, service.url) else open() }, onLongClick = open) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -428,29 +430,29 @@ private fun ServiceRow(service: ServiceStatus) {
 }
 
 @Composable
-private fun PeerRow(peer: PeerStatus) {
+internal fun PeerRow(peer: PeerStatus, live: Boolean = true) {
     val colors = LocalWaveColors.current
     CopyMenu(peer.dnsName.ifEmpty { peer.hostname }, peer.ipv4) { open ->
         ListRow(onLongClick = open) {
             // State never by colour alone: the dot is decoration, the word
             // beside it says it.
             Box(Modifier.align(Alignment.Top).padding(top = 7.dp)) {
-                Dot(if (peer.online) colors.accent else colors.secondary.copy(alpha = 0.5f))
+                Dot(if (peer.online && live) colors.success else colors.secondary.copy(alpha = 0.5f))
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // One line, shortened in the middle: the end of a name is the
                 // wave's domain, the start is what tells two devices apart.
                 Text(peer.title, style = WaveType.body, color = colors.label, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 Text(
-                    "${peer.ipv4} · ${if (peer.online) pathOf(peer) else stringResource(R.string.offline)}",
+                    "${peer.ipv4} · ${if (!live) stringResource(R.string.status_unavailable) else if (peer.online) pathOf(peer) else stringResource(R.string.offline)}",
                     style = WaveType.caption,
                     color = colors.secondary,
                 )
-                if (peer.lastHandshakeSeconds >= 0) {
+                if (live && peer.lastHandshakeSeconds >= 0) {
                     // Our own view, beside the server's online state: when
                     // the two last talked through the tunnel.
                     Text(stringResource(R.string.last_handshake, ago(peer.lastHandshakeSeconds)), style = WaveType.caption2, color = colors.secondary)
-                } else if (peer.online && peer.via != "idle") {
+                } else if (live && peer.online && peer.via != "idle") {
                     // Online at the server, yet never reached from here: the
                     // case a missing relay produces. Not for an idle peer: the
                     // core leaves those alone on purpose (battery), so no

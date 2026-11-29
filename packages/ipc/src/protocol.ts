@@ -25,6 +25,20 @@ export function defaultSocketPath(platform: NodeJS.Platform = process.platform):
 export const DEFAULT_SOCKET_PATH = defaultSocketPath();
 
 export const Request = z.discriminatedUnion("command", [
+  z.object({
+    command: z.literal("probe-service"),
+    controlUrl: z.string(),
+    name: z.string(),
+    scope: z.enum(["public", "private"]),
+  }),
+  z.object({
+    command: z.literal("serve"),
+    controlUrl: z.string().optional(),
+    name: z.string(),
+    localUrl: z.string(),
+  }),
+  z.object({ command: z.literal("unserve"), controlUrl: z.string().optional(), name: z.string() }),
+  z.object({ command: z.literal("local-services"), controlUrl: z.string().optional() }),
   z.object({ command: z.literal("status") }),
   /** Streams a status snapshot on every change until the client goes away. */
   z.object({ command: z.literal("watch") }),
@@ -184,6 +198,9 @@ export const PierView = z.object({
 export type PierView = z.infer<typeof PierView>;
 
 export const ProfileStatus = z.object({
+  localServices: z.array(z.lazy(() => LocalServiceView)).optional(),
+  /** Age of the underlying WireGuard data, independent of the socket's liveness. */
+  wireguardUpdatedAt: z.number().nullable().optional(),
   /**
    * The enrolment's key, what commands take to mean exactly this wave: the
    * server's address for the first enrolment there, an id of its own for every
@@ -284,6 +301,7 @@ export type UpdateStatus = z.infer<typeof UpdateStatus>;
 
 /** The daemon itself: which build it is, and how it updates. */
 export const DaemonInfo = z.object({
+  capabilities: z.array(z.string()).optional(),
   version: z.string(),
   platform: z.string(),
   update: UpdateStatus.nullable().default(null),
@@ -309,6 +327,7 @@ export type Status = z.infer<typeof Status>;
 
 /** One certificate this device holds, and where its two files are. */
 export const CertificateStatus = z.object({
+  profileId: z.string().optional(),
   controlUrl: z.string(),
   name: z.string(),
   notAfter: z.string(),
@@ -360,6 +379,7 @@ export type ExposeState = z.infer<typeof ExposeState>;
  * the whole pier zone, and it is the operator's, written with `set-pier`.
  */
 export const ExposedName = z.object({
+  profileId: z.string().optional(),
   controlUrl: z.string(),
   name: z.string(),
   dnsName: z.string(),
@@ -383,6 +403,7 @@ export type ExposedName = z.infer<typeof ExposedName>;
 
 /** `wave expose --list`: what the operator allows, and the names. */
 export const ExposedList = z.object({
+  profileId: z.string().optional(),
   controlUrl: z.string(),
   /** Whether the operator has allowed the pier for this device. */
   allowed: z.boolean(),
@@ -400,6 +421,7 @@ export type ExposedList = z.infer<typeof ExposedList>;
  * pier node -- splices to another one, with whether that device can be reached.
  */
 export const PierRow = z.object({
+  profileId: z.string().optional(),
   controlUrl: z.string(),
   kind: z.enum(["own", "served"]),
   dnsName: z.string(),
@@ -414,7 +436,29 @@ export const PierRow = z.object({
 });
 export type PierRow = z.infer<typeof PierRow>;
 
+export const LocalServiceView = z.object({
+  profileId: z.string(),
+  name: z.string(),
+  localUrl: z.string(),
+  url: z.string().nullable(),
+  ipv4: z.string().nullable(),
+  ipv6: z.string().nullable(),
+  state: z.enum(["listening", "not-advertised", "failed", "tunnel-down"]),
+  detail: z.string().nullable(),
+});
+export type LocalServiceView = z.infer<typeof LocalServiceView>;
+
 export const Response = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("service-probe"),
+    profileId: z.string(),
+    name: z.string(),
+    scope: z.enum(["public", "private"]),
+    state: z.enum(["reachable", "failed"]),
+    detail: z.string().nullable(),
+    checkedAt: z.number(),
+  }),
+  z.object({ type: z.literal("local-services"), services: z.array(LocalServiceView) }),
   z.object({ type: z.literal("status"), status: Status }),
   z.object({ type: z.literal("certs"), certs: z.array(CertificateStatus) }),
   z.object({ type: z.literal("cert-waiting"), waiting: CertWaiting }),
@@ -455,6 +499,7 @@ export class LineReader {
 
 /** The shape {@link Tunnel.snapshot} returns, without importing the engine. */
 export interface SnapshotLike {
+  wireguardUpdatedAt?: number | null;
   controlUrl: string;
   interfaceName: string;
   addresses: string[];
@@ -509,6 +554,7 @@ export function profileStatusFromSnapshot(
 
   return ProfileStatus.parse({
     ...base,
+    wireguardUpdatedAt: snapshot.wireguardUpdatedAt,
     interfaceName: snapshot.interfaceName,
     addresses: snapshot.addresses,
     self: snapshot.self ?? null,

@@ -1,4 +1,4 @@
-# Changelog wave-mesh
+# Changelog wavemesh
 
 Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
@@ -8,16 +8,50 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ### Fehlerbehebungen
 
+- iOS-Einreichung: Apples aktueller Status `READY_FOR_DISTRIBUTION` wird als bereits veröffentlicht erkannt. Update-Texte werden dadurch auch nach der Freigabe von 0.18.1 gesetzt.
 - **Sperre aus dem Tunnel: Lücken beim Anhalten, bei `down` und `up` und beim Entfernen von Peers geschlossen
   (#172):** Beim Anhalten sperrt der Daemon ein zweites Mal, bevor er endet, wenn eine Netzkarte noch geschrieben
   wurde, und entfernt alle Peers, wenn er nicht sperren kann. Eine laufende Netzkarte schreibt danach keine neuen
   Peers mehr. Was ein angehaltener Tunnel verspätet schreibt, schreibt sein Nachfolger neu. Peers und Adressen, die
   eine Netzkarte wegnimmt, werden vor dem Filter entfernt. Eine Ablehnung von `iptables-nft` durch den Kernel gilt
-  nicht mehr als vorübergehend, und ein WireGuard, das nicht antwortet, hält den Daemon höchstens 10 Sekunden je
-  Aufruf auf.
-- **Längere Zeit zum Anhalten:** `stop_grace_period` des Daemons auf der Synology steht auf 750 s (vorher 360 s), die
-  systemd-Unit bekommt `TimeoutStopSec=750`. Normal endet der Daemon sofort. Bestehende Linux-Installationen bekommen
+  nicht mehr als vorübergehend.
+- **Längere Zeit zum Anhalten:** `stop_grace_period` des Daemons auf der Synology steht auf 654 s (vorher 360 s), die
+  systemd-Unit bekommt `TimeoutStopSec=654`. Normal endet der Daemon sofort. Bestehende Linux-Installationen bekommen
   den Wert erst mit erneutem `sudo wave install`.
+
+---
+
+## ✅ Stable v0.19.1 (29.11.2026)
+
+### Neue Funktionen
+
+- **Ein Hauptfenster auf macOS und Windows:** Dienste, Geräte, Freigaben, Verbindungsdetails, Zertifikate, Diagnose und Einstellungen sind direkt erreichbar. Suche, Öffnen und Kopieren erleichtern die Arbeit mit vielen Diensten.
+- **Lokale Dienste im privaten Wave freigeben:** Eine gespeicherte Zuordnung verbindet den Dienst auf diesem Gerät mit einer Adresse im Wave. Die Freigabe berücksichtigt die Zugriffsregeln, bleibt bei Neustarts erhalten und ist von einer öffentlichen Pier-Veröffentlichung getrennt.
+- **Pier und Zertifikate in der Desktop-Oberfläche:** Lokales Ziel prüfen, öffentliche Freigabe bestätigen, Zertifikate anfordern und bestehende Freigaben verwalten. Fehler und noch offene Voraussetzungen sind sichtbar.
+- **Neue mobile Navigation:** Dienste, Geräte, Diagnose und Einstellungen auf iPhone und iPad; auf Tablets mit getrennter Liste und Detailansicht. Der Android-Quellstand enthält dieselbe Aufgabenstruktur; Google Play wird bei diesem Release nicht veröffentlicht.
+- **Synology-Connector ohne Kubernetes und iptables-Fallback:** Die Neuerungen aus 0.19.0-develop.1 sind enthalten. Unter Linux wird die Weiterleitung gesperrt, solange die Policy nicht erfolgreich angewendet ist.
+
+### Verbesserungen und Fehlerbehebungen
+
+- **Einheitlicher Auftritt als wavemesh:** Anthrazit und Türkis, transparente Wortmarke mit schwarzem oder weißem „wave“ passend zur Fläche. Mobil folgen die Farben dem hellen oder dunklen Systemmodus.
+- **Flüssigeres Öffnen und Aktualisieren auf dem Mac:** Erhaltene Steuerelemente, gebündelte Statusabfragen und begrenzte WireGuard-Abfragen reduzieren unnötige Arbeit. Verborgene Fenster werden nicht laufend neu gezeichnet.
+- **Verlässliche Bedienzustände:** Entwürfe und Auswahl bleiben bei Aktualisierungen erhalten; laufende Aktionen und Verbindungsfehler werden angezeigt. Ein Gerätepfad wird nicht als erfolgreicher Anwendungstest ausgegeben.
+- **Dienstadressen bleiben aktuell:** Änderungen zwischen HTTP und HTTPS werden über die Netzkarte weitergegeben.
+
+### Für Betreiber und Abnahme
+
+- Der Tag v0.19.0 wurde durch ein zu knappes CI-Zeitlimit beim Prüfen des generierten App-Icons gestoppt und nicht als Release veröffentlicht. 0.19.1 enthält dieselben Funktionen mit einer auf Linux geprüften Zeitgrenze; die Prüfaussagen bleiben unverändert.
+
+- Migration `0028_local-services.sql` ergänzt die Verwaltung lokaler Dienste. Control-Server vor der Nutzung neuer Freigaben aktualisieren; vorhandene Connector-Dienste bleiben bestehen.
+- Die iOS-Version wird separat über TestFlight und App Review veröffentlicht. Ein GitHub-Release bedeutet nicht, dass Apple das Update bereits freigegeben hat.
+- Native Windows-Abnahme, echte mobile VPN-Läufe mit der neuen Oberfläche und vollständige Screenreader-Abnahme stehen noch aus. Simulator- und Cross-Build-Prüfungen ersetzen diese nicht.
+
+### Technische Änderungen
+
+- Gemeinsame Desktop-Controller und Darstellungsmodelle; native AppKit-/Win32-Renderer, SwiftUI- und Compose-Navigation.
+- IPC für lokale Dienste und Dienstprüfungen, getrennte Watch-/Befehlskanäle und zeitlich begrenzte UAPI-Abfragen.
+- Gemeinsame Farbquelle `design/product-colors.json`, generierte Plattformressourcen und Designvorgabe unter `docs/design/wavemesh-design.pdf`.
+- Enthält die Änderungen seit v0.18.1 einschließlich `9e72c7d`, `b16bb1c`, `13fc582` und `60c16d8` sowie die in diesem Release zusammengeführte UI-Überarbeitung.
 
 ---
 

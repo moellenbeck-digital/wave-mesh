@@ -24,6 +24,7 @@ struct CheckView: View {
     var body: some View {
         NavigationStack {
             List {
+            Group {
                 Section {
                     line(tunnelUp, "Tunnel is running", "The tunnel is not running. Connect first.")
                         .accessibilityIdentifier("check.tunnel")
@@ -55,7 +56,8 @@ struct CheckView: View {
                         Text("Each service gets a real connection through the tunnel, the way a browser would open it.")
                     }
                 }
-            }
+                }.listRowBackground(Color("ProductSurface"))
+        }.scrollContentBackground(.hidden).background(Color("ProductBackground"))
             .navigationTitle("Check connection")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -101,7 +103,7 @@ struct CheckView: View {
             Text(ok ? good : bad).fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: ok ? "checkmark.circle" : "exclamationmark.triangle")
-                .foregroundStyle(ok ? Color.accentColor : .orange)
+                .foregroundStyle(ok ? Color("ProductSuccess") : Color("ProductWarning"))
         }
     }
 
@@ -138,7 +140,7 @@ struct CheckView: View {
             Text(verbatim: text).fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: ok ? "checkmark.circle" : "exclamationmark.triangle")
-                .foregroundStyle(ok ? Color.accentColor : .orange)
+                .foregroundStyle(ok ? Color("ProductSuccess") : Color("ProductWarning"))
         }
         .accessibilityIdentifier("check.peer.\(name)")
     }

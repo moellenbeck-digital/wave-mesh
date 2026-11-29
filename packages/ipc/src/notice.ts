@@ -22,6 +22,13 @@ export const Notice = z.object({
 export type Notice = z.infer<typeof Notice>;
 
 const en = {
+  "service-not-mapped": () => "this service has no saved local target",
+  "local-service-failed": (p: Params) => `local service ${p.name}: ${p.reason}`,
+  "local-service-url": () =>
+    "use http(s)://localhost:port, http(s)://127.0.0.1:port or http(s)://[::1]:port without a path",
+  "local-service-name": () => "use one DNS label, e.g. app, up to 63 characters",
+  "local-service-busy": () =>
+    "another local-service change is running for this wave; try again when it finishes",
   "not-enrolled": () => "not in any wave yet — `wave login <control-server-url>` joins one",
   "no-such-wave": (p: Params) => `not in a wave at ${p.name}; \`wave profiles\` lists the ones there are`,
   "ambiguous-wave": (p: Params) => `${p.name} fits ${p.count} waves (${p.urls}); name the full address`,
@@ -65,6 +72,13 @@ const en = {
 } satisfies Messages;
 
 const de: typeof en = {
+  "service-not-mapped": () => "Für diesen Dienst ist kein lokales Ziel gespeichert",
+  "local-service-failed": (p: Params) => `Lokaler Dienst ${p.name}: ${p.reason}`,
+  "local-service-url": () =>
+    "Verwende http(s)://localhost:port, http(s)://127.0.0.1:port oder http(s)://[::1]:port ohne Pfad",
+  "local-service-name": () => "Verwende ein DNS-Label, z. B. app, mit höchstens 63 Zeichen",
+  "local-service-busy": () =>
+    "Ein lokaler Dienst dieses Waves wird gerade geändert; versuche es danach erneut",
   "not-enrolled": () => "noch in keinem Wave — `wave login <control-server-url>` tritt einem bei",
   "no-such-wave": (p) => `kein Wave unter ${p.name}; \`wave profiles\` zeigt, welche es gibt`,
   "ambiguous-wave": (p) => `${p.name} passt auf ${p.count} Waves (${p.urls}); nenne die ganze Adresse`,

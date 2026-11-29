@@ -10,7 +10,7 @@ import NetworkExtension
 @MainActor
 protocol TunnelControl: AnyObject {
     /// Finds or creates the configuration. Creating it is what makes iOS ask
-    /// whether wave-mesh may add a VPN.
+    /// whether wavemesh may add a VPN.
     func load() async throws
     var isConnected: Bool { get }
     /// Starts the tunnel and returns once it is up, or throws why it is not.
@@ -40,9 +40,9 @@ final class SystemTunnel: TunnelControl {
             // A packet tunnel needs a server address even when there is no
             // single server: a device can be in several waves at once, and
             // each names its own. This is a label in the settings app.
-            configuration.serverAddress = "wave-mesh"
+            configuration.serverAddress = "wavemesh"
             manager.protocolConfiguration = configuration
-            manager.localizedDescription = "wave-mesh"
+            manager.localizedDescription = "wavemesh"
             // Not enabled yet: iOS has one VPN slot, and enabling ours here
             // would take it from Tailscale or any other just by opening the
             // app. The first connect enables it.

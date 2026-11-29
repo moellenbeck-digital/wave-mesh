@@ -75,8 +75,15 @@ export const serviceUrl = (label: string, dnsSuffix: string, scheme: ServiceSche
  */
 export async function syncServices(
   db: Database,
-  input: { waveId: string; viaNodeId: string; names: string[]; secure?: string[] },
+  input: {
+    waveId: string;
+    viaNodeId: string;
+    names: string[];
+    secure?: string[];
+    source?: "connector" | "local";
+  },
 ): Promise<SyncResult> {
+  const source = input.source ?? "connector";
   return db.transaction(async (tx) => {
     const waveRows = await tx.select().from(waves).where(eq(waves.id, input.waveId)).limit(1).for("update");
     const wave = waveRows[0];
@@ -113,12 +120,15 @@ export async function syncServices(
         return { conflict: `${label}.${wave.dnsSuffix} is a device in this wave` };
       }
       const other = existing.find((service) => service.name === label);
-      if (other && other.viaNodeId !== input.viaNodeId) {
+      if (other && other.viaNodeId !== input.viaNodeId)
         return { conflict: `${label}.${wave.dnsSuffix} is served by another node` };
-      }
+      if (other && other.source !== source)
+        return { conflict: `${label}.${wave.dnsSuffix} is served by another service manager` };
     }
 
-    const mine = existing.filter((service) => service.viaNodeId === input.viaNodeId);
+    const mine = existing.filter(
+      (service) => service.viaNodeId === input.viaNodeId && service.source === source,
+    );
     const gone = mine.filter((service) => !labels.includes(service.name));
     for (const service of gone) {
       await tx.delete(waveServices).where(eq(waveServices.id, service.id));
@@ -132,19 +142,18 @@ export async function syncServices(
     ]);
 
     const kept: ServiceRow[] = [];
-    // Counted rather than compared by identity: what makes a netmap is a name
-    // coming or going, and a row that only changed its scheme is neither.
+    // Names, addresses and URL schemes are visible in the signed netmap.
     let added = 0;
+    let schemeChanged = false;
     for (const label of labels) {
       const already = mine.find((service) => service.name === label);
       if (already) {
         const scheme = schemeFor(label);
-        // A certificate added to an Ingress changes how the name is shown and
-        // nothing else. It is deliberately not `changed`: the netmap carries
-        // no scheme, so bumping its version would push an identical document
-        // to every device in the wave for a column only the browser reads.
+        // The netmap now carries the finished URL. A scheme change must reach
+        // devices and browsers even when names and addresses stay identical.
         if (scheme !== already.scheme) {
           await tx.update(waveServices).set({ scheme }).where(eq(waveServices.id, already.id));
+          schemeChanged = true;
         }
         kept.push({ ...already, scheme });
         continue;
@@ -159,13 +168,14 @@ export async function syncServices(
         ipv4,
         ipv6: ipv6ForIpv4(wave.ipv6Prefix, wave.ipv4Prefix, ipv4),
         scheme: schemeFor(label),
+        source,
       };
       await tx.insert(waveServices).values(service);
       kept.push(service);
       added++;
     }
 
-    const changed = gone.length > 0 || added > 0;
+    const changed = gone.length > 0 || added > 0 || schemeChanged;
     if (changed) {
       await tx
         .update(waves)
@@ -176,7 +186,11 @@ export async function syncServices(
   });
 }
 
-export async function listServices(db: Database, waveId: string): Promise<ServiceRow[]> {
+export async function listServices(
+  db: Database,
+  waveId: string,
+  source?: "connector" | "local",
+): Promise<ServiceRow[]> {
   return db
     .select({
       id: waveServices.id,
@@ -187,7 +201,7 @@ export async function listServices(db: Database, waveId: string): Promise<Servic
       scheme: waveServices.scheme,
     })
     .from(waveServices)
-    .where(eq(waveServices.waveId, waveId))
+    .where(and(eq(waveServices.waveId, waveId), source ? eq(waveServices.source, source) : undefined))
     .orderBy(asc(waveServices.name));
 }
 

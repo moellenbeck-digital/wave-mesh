@@ -11,6 +11,7 @@ import {
   encodeMessage,
   englishText,
   LineReader,
+  type LocalServiceView,
   type Notice,
   notice,
   type PierRow,
@@ -38,8 +39,10 @@ import {
   somethingListens,
 } from "./expose.ts";
 import { platformLink } from "./link-platform.ts";
+import { localServiceTarget } from "./local-services.ts";
 import { describeConflict, findConflict } from "./overlap.ts";
 import { deviceLimitOf, HttpError, serverReason } from "./retry.ts";
+import { probeService } from "./service-probe.ts";
 import {
   ambiguity,
   ensureProfile,
@@ -185,6 +188,7 @@ interface Runtime {
 export class Daemon {
   /** Keyed by profile name, in the order the state file lists them. */
   private readonly runtimes = new Map<string, Runtime>();
+  private readonly changingLocalServices = new Set<string>();
   /** Daemon-level lines, the ones that belong to no single tunnel. */
   private readonly events: string[] = [];
   private readonly watchers = new Set<(status: Status) => void>();
@@ -193,6 +197,9 @@ export class Daemon {
   private renewals?: ReturnType<typeof setInterval>;
   private exposing?: ReturnType<typeof setInterval>;
   private reconciling: Promise<void> | null = null;
+  private readingStatus?: Promise<Status>;
+  private publishing?: Promise<void>;
+  private publishAgain = false;
 
   constructor(private readonly options: DaemonOptions) {}
 
@@ -247,12 +254,20 @@ export class Daemon {
     return profiles;
   }
 
-  async status(): Promise<Status> {
+  status(): Promise<Status> {
+    // UI heartbeats and several watchers must not multiply UAPI reads while
+    // a tunnel is slow. The next tick still obtains a fresh snapshot.
+    this.readingStatus ??= this.readStatus().finally(() => {
+      this.readingStatus = undefined;
+    });
+    return this.readingStatus;
+  }
+
+  private async readStatus(): Promise<Status> {
     await this.sync().catch(() => []);
-    const profiles: ProfileStatus[] = [];
-    for (const runtime of this.runtimes.values()) {
-      profiles.push(
-        profileStatusFromSnapshot(await runtime.tunnel?.snapshot(), {
+    const profiles: ProfileStatus[] = await Promise.all(
+      [...this.runtimes.values()].map(async (runtime) => ({
+        ...profileStatusFromSnapshot(await runtime.tunnel?.snapshot(), {
           id: profileKey(runtime.profile),
           label: runtime.profile.label ?? undefined,
           controlUrl: runtime.profile.controlUrl,
@@ -262,19 +277,39 @@ export class Daemon {
           notice: runtime.notice,
           events: [...runtime.events],
         }),
-      );
-    }
+        localServices: this.localServiceRows(runtime),
+      })),
+    );
     return {
-      daemon: { version: VERSION, platform: PLATFORM, update: this.options.updater?.status() ?? null },
+      daemon: {
+        version: VERSION,
+        platform: PLATFORM,
+        update: this.options.updater?.status() ?? null,
+        capabilities: ["private-services", "service-probe"],
+      },
       profiles,
       events: [...this.events],
     };
   }
 
-  private async publish(): Promise<void> {
-    if (this.watchers.size === 0) return;
-    const status = await this.status();
-    for (const watcher of this.watchers) watcher(status);
+  private publish(): Promise<void> {
+    if (this.watchers.size === 0) return Promise.resolve();
+    if (this.publishing) {
+      this.publishAgain = true;
+      return this.publishing;
+    }
+    this.publishing = (async () => {
+      do {
+        this.publishAgain = false;
+        const status = await this.status();
+        for (const watcher of this.watchers) watcher(status);
+        // A mutation during collection gets one follow-up, not one new task
+        // for every tick and caller that arrived in the meantime.
+      } while (this.publishAgain && this.watchers.size > 0);
+    })().finally(() => {
+      this.publishing = undefined;
+    });
+    return this.publishing;
   }
 
   /** What every running tunnel has configured, for the overlap check. */
@@ -625,7 +660,7 @@ export class Daemon {
 
       await this.sync();
       await this.publish();
-      return [{ controlUrl: profile.controlUrl, ...result.issued }];
+      return [{ profileId: profileKey(profile), controlUrl: profile.controlUrl, ...result.issued }];
     } catch (error) {
       // What was asked for, in the words it was asked in. `--wildcard` sends no
       // names at all -- the suffix comes from the netmap, which is exactly what
@@ -773,6 +808,7 @@ export class Daemon {
       );
     }
     return {
+      profileId: profileKey(profile),
       controlUrl: profile.controlUrl,
       name: label,
       dnsName: response.dnsName,
@@ -819,6 +855,7 @@ export class Daemon {
     await this.reconcileExpose();
     await this.publish();
     return {
+      profileId: profileKey(profile),
       controlUrl: profile.controlUrl,
       name: label,
       dnsName,
@@ -851,6 +888,7 @@ export class Daemon {
         ? { state: "unmapped" }
         : (states.get(pier.dnsName.toLowerCase()) ?? { state: "tunnel-down" });
       names.push({
+        profileId: profileKey(profile),
         controlUrl: profile.controlUrl,
         name: pier.name,
         dnsName: pier.dnsName,
@@ -863,6 +901,7 @@ export class Daemon {
     for (const entry of profile.exposed) {
       if (remote.piers.some((pier) => pier.name === entry.name)) continue;
       names.push({
+        profileId: profileKey(profile),
         controlUrl: profile.controlUrl,
         name: entry.name,
         dnsName: exposedDnsName(entry, remote.zone),
@@ -874,6 +913,7 @@ export class Daemon {
       });
     }
     return {
+      profileId: profileKey(profile),
       controlUrl: profile.controlUrl,
       allowed: remote.allowed,
       zone: remote.zone,
@@ -914,6 +954,7 @@ export class Daemon {
         const dnsName = zone ? exposedDnsName(entry, zone) : (entry.dnsName ?? entry.name);
         own.add(dnsName.toLowerCase());
         rows.push({
+          profileId: profileKey(profile),
           controlUrl: profile.controlUrl,
           kind: "own",
           dnsName,
@@ -936,6 +977,7 @@ export class Daemon {
             lastHandshakeSecondsAgo: peer.lastHandshakeSecondsAgo ?? null,
           }) !== "none";
         rows.push({
+          profileId: profileKey(profile),
           controlUrl: profile.controlUrl,
           kind: "served",
           dnsName: pier.dnsName,
@@ -1010,10 +1052,70 @@ export class Daemon {
   }
 
   /** What this device holds, across every wave. */
+  async localServices(wanted?: string): Promise<LocalServiceView[] | Notice> {
+    const profile = await this.oneProfile(wanted);
+    if ("code" in profile) return profile;
+    const key = profileKey(profile);
+    return this.localServiceRows(this.runtimes.get(key) as Runtime);
+  }
+
+  private localServiceRows(runtime: Runtime): LocalServiceView[] {
+    const { profile, tunnel } = runtime;
+    const key = profileKey(profile);
+    const states = tunnel?.localServiceStatus?.() ?? [];
+    return profile.localServices.map((entry) => ({
+      profileId: key,
+      ...entry,
+      url: null,
+      ipv4: null,
+      ipv6: null,
+      state: tunnel ? "not-advertised" : "tunnel-down",
+      detail: null,
+      ...states.find((state) => state.name === entry.name),
+    }));
+  }
+
+  async serve(
+    wanted: string | undefined,
+    given: string,
+    localUrl?: string,
+  ): Promise<LocalServiceView[] | Notice> {
+    const profile = await this.oneProfile(wanted);
+    if ("code" in profile) return profile;
+    const key = profileKey(profile);
+    const name = given.trim().toLowerCase();
+    if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name) || name.slice(2, 4) === "--")
+      return this.refuse(notice("local-service-name"));
+    const target = localUrl === undefined ? undefined : localServiceTarget(localUrl);
+    if (localUrl !== undefined && !target) return this.refuse(notice("local-service-url"));
+    if (this.changingLocalServices.has(key)) return this.refuse(notice("local-service-busy"));
+    this.changingLocalServices.add(key);
+    try {
+      const mappings = [
+        ...profile.localServices.filter((entry) => entry.name !== name),
+        ...(target ? [{ name, localUrl: target.url }] : []),
+      ];
+      // Separate server namespace; never posts the connector's replacement endpoint.
+      await new ControlClient(profile).syncLocalServices(mappings.map((entry) => entry.name));
+      const saved = await updateProfile(this.options.statePath, key, { localServices: mappings });
+      if (!saved) throw new Error("The wave was left while saving the service");
+      await this.sync();
+      await this.runtimes.get(key)?.tunnel?.updateLocalServices(mappings);
+      await this.publish();
+      return this.localServices(key);
+    } catch (error) {
+      return this.refuse(notice("local-service-failed", { name, reason: describe(error) }));
+    } finally {
+      this.changingLocalServices.delete(key);
+    }
+  }
+
+  /** What this device holds, across every wave. */
   async certs(): Promise<CertificateStatus[]> {
     const profiles = await this.sync();
     return profiles.flatMap((profile) =>
       profile.certs.map((record) => ({
+        profileId: profileKey(profile),
         controlUrl: profile.controlUrl,
         ...record,
         ...certPaths(this.options.statePath, record.name),
@@ -1172,6 +1274,45 @@ export class Daemon {
         const refused = await this.up(parsed.data.controlUrl);
         if (refused) reply(refusal(refused));
         else reply({ type: "status", status: await this.status() });
+        return;
+      }
+      case "serve":
+      case "unserve":
+      case "local-services": {
+        const request = parsed.data;
+        const result =
+          request.command === "local-services"
+            ? await this.localServices(request.controlUrl)
+            : await this.serve(
+                request.controlUrl,
+                request.name,
+                request.command === "serve" ? request.localUrl : undefined,
+              );
+        reply(Array.isArray(result) ? { type: "local-services", services: result } : refusal(result));
+        return;
+      }
+      case "probe-service": {
+        const request = parsed.data;
+        const profile = await this.oneProfile(request.controlUrl);
+        if ("code" in profile) {
+          reply(refusal(profile));
+          return;
+        }
+        const mapping = (request.scope === "private" ? profile.localServices : profile.exposed).find(
+          (entry) => entry.name === request.name,
+        );
+        if (!mapping) {
+          reply(refusal(notice("service-not-mapped")));
+          return;
+        }
+        reply({
+          type: "service-probe",
+          profileId: profileKey(profile),
+          name: request.name,
+          scope: request.scope,
+          ...(await probeService(mapping.localUrl, request.scope)),
+          checkedAt: Date.now(),
+        });
         return;
       }
       case "down": {

@@ -1,0 +1,3 @@
+b1fe67759b564922551efb5ef65caf7396659da0e350ce517f3f3a8c96e7965e  apps/tray/src/management-macos.ts
+b1ff3c6bb3f9cdddf854668f2b3797842ac6e7a6db23fe99d7ad867890f940cb  apps/tray/src/management-view.ts
+af362223814c1e1f928e6af8239066f0f50db9a1cec7cd2ede225a6f5081a006  apps/tray/src/diagnostics-view.ts

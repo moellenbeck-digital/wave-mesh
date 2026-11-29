@@ -44,6 +44,7 @@ async function daemonWith(certs: Profile["certs"], log: (message: string) => voi
       listenPort: 41641,
       certs,
       exposed: [],
+      localServices: [],
     },
   ]);
   const daemon = new Daemon({ statePath, log });

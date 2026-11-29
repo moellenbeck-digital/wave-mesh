@@ -128,13 +128,14 @@ private fun App(model: WaveModel) {
     var page by remember { mutableStateOf<Page>(Page.Waves) }
     var leaving by remember { mutableStateOf<WaveStatus?>(null) }
 
+    val pageState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     when (val current = page) {
-        Page.Waves -> WaveScreen(
+        Page.Waves -> pageState.SaveableStateProvider("waves") { WaveScreen(
             model = model,
             onOpenLog = { page = Page.Log },
             onCheck = { page = Page.Check(it.id) },
             onLeave = { leaving = it },
-        )
+        ) }
         Page.Log -> {
             BackHandler { page = Page.Waves }
             LogPage(onBack = { page = Page.Waves })

@@ -9,17 +9,38 @@ import {
   ensureProfile,
   findProfile,
   loadProfiles,
+  loadUpdateSettings,
   matchProfiles,
   normaliseControlUrl,
   profileKey,
   removeProfile,
   saveProfiles,
   updateProfile,
+  updateUpdateSettings,
 } from "../src/state.ts";
 
 const statePath = async () => join(await mkdtemp(join(tmpdir(), "wave-state-")), "state.json");
 
 describe("node state", () => {
+  test("parallel actions and renewal settings do not overwrite one another", async () => {
+    const path = await statePath();
+    await ensureProfile(path, "https://control.example");
+    await Promise.all([
+      updateProfile(path, "https://control.example", {
+        localServices: [{ name: "app", localUrl: "http://localhost:3000" }],
+      }),
+      updateProfile(path, "https://control.example", { label: "team.example" }),
+      updateUpdateSettings(path, { autoUpdate: false }),
+      ensureProfile(path, "https://second.example"),
+    ]);
+    const profiles = await loadProfiles(path);
+    expect(profiles).toHaveLength(2);
+    expect(profiles[0]).toMatchObject({
+      label: "team.example",
+      localServices: [{ name: "app", localUrl: "http://localhost:3000" }],
+    });
+    expect((await loadUpdateSettings(path)).autoUpdate).toBe(false);
+  });
   test("creates three key pairs on first use", async () => {
     const path = await statePath();
     const state = await ensureProfile(path, "http://control.example");
@@ -194,6 +215,7 @@ describe("several enrolments side by side", () => {
         listenPort: 41641,
         certs: [],
         exposed: [],
+        localServices: [],
       },
     ]);
     const next = await ensureProfile(path, "http://new.example");

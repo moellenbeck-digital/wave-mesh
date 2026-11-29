@@ -1,0 +1,17 @@
+[
+  {
+    "attachments": [
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "2AA38FCF-48F7-4FA3-B8EA-76F0F5EE6EA9.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "wordmark settings_0_96F711CE-681A-4E55-A659-0B8E2438907D.png",
+        "timestamp": 1795987281.765
+      }
+    ],
+    "testIdentifier": "WaveUITests/testProductWordmarkInSettings()",
+    "testIdentifierURL": "test://com.apple.xcode/Wave/WaveUITests/WaveUITests/testProductWordmarkInSettings"
+  }
+]

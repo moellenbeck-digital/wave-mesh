@@ -43,6 +43,10 @@ const enWindow: WindowLabels = {
 };
 
 const en = {
+  updateConnectionClosed: "Connection closed during the update. Waiting to verify the version after restart.",
+  staleWireguard: "WireGuard measurements are out of date",
+  copied: (text: string) => `Copied: ${text}`,
+  manage: "Manage wave…",
   // ---- view.ts ----
   connected: "connected",
   peersReachable: (reachable: number, total: number) => `${reachable}/${total} peer(s) reachable`,
@@ -51,7 +55,7 @@ const en = {
   noDaemon: "the wave service is not running",
   unreachable: "the wave service is not answering",
   waitingForDaemon: "waiting for the daemon",
-  noWaveYet: "no wave yet — run `wave login`",
+  noWaveYet: "No wave joined yet",
   deniedGroup: "Your account is in the 'wave' group,",
   deniedSession: "but this session started before that.",
   quit: "Quit the tray icon",
@@ -70,6 +74,8 @@ const en = {
 
   // ---- window-view.ts ----
   failed: "failed",
+  working: "Working…",
+  stale: "showing the last known state",
   notConnected: "not connected",
   emptyNoWave: "Join a wave to see its machines.",
   emptyOffline: "Connect to see the machines in this wave.",
@@ -98,6 +104,11 @@ const en = {
 // Short on purpose: a tray menu is narrow, and the web pages already address
 // the reader with "du" and say "der Wave".
 const de: typeof en = {
+  updateConnectionClosed:
+    "Verbindung beim Update beendet. Die Version muss nach dem Neustart noch bestätigt werden.",
+  staleWireguard: "WireGuard-Messwerte sind veraltet",
+  copied: (text: string) => `Kopiert: ${text}`,
+  manage: "Wave verwalten…",
   connected: "verbunden",
   peersReachable: (reachable, total) => `${reachable}/${total} Geräte erreichbar`,
   wavesConnected: (up, total) => `${up}/${total} Waves verbunden`,
@@ -105,7 +116,7 @@ const de: typeof en = {
   noDaemon: "der wave-Dienst läuft nicht",
   unreachable: "der wave-Dienst antwortet nicht",
   waitingForDaemon: "warte auf den Dienst",
-  noWaveYet: "noch kein Wave — `wave login` ausführen",
+  noWaveYet: "Noch keinem Wave beigetreten",
   deniedGroup: "Dein Konto ist in der Gruppe 'wave',",
   deniedSession: "aber diese Sitzung ist älter.",
   quit: "Tray-Symbol beenden",
@@ -123,6 +134,8 @@ const de: typeof en = {
   installNow: "Update jetzt installieren",
 
   failed: "fehlgeschlagen",
+  working: "Wird ausgeführt…",
+  stale: "zeigt den zuletzt bekannten Stand",
   notConnected: "nicht verbunden",
   // About as long as the English: the Windows card draws this on one line of
   // a fixed width and ellipsises the rest.

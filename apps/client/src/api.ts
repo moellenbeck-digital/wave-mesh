@@ -138,6 +138,13 @@ export class ControlClient {
     );
   }
 
+  /** Separate route: old servers must refuse, never replace a connector's declarations. */
+  async syncLocalServices(names: string[]): Promise<ServiceSyncResponse> {
+    return ServiceSyncResponse.parse(
+      await this.request("POST", "/v1/local-services", { names, secure: [] }, 20_000),
+    );
+  }
+
   /**
    * Fetches an update archive through the control server (D13), signed like
    * every other node request. Handed back as the response so the caller can

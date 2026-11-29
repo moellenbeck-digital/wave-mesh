@@ -1,0 +1,53 @@
+[
+  {
+    "attachments": [
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "6C1F7877-5DCC-407F-A39E-4F575BDC3375",
+        "deviceName": "iPad Pro 13-inch (M5)",
+        "exportedFileName": "C4A7E5EA-54DA-4AB2-A170-85A1662412FF.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "settings_0_CAA91274-BE05-4463-B09F-29C3034A479C.png",
+        "timestamp": 1795987201.955
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "6C1F7877-5DCC-407F-A39E-4F575BDC3375",
+        "deviceName": "iPad Pro 13-inch (M5)",
+        "exportedFileName": "70863A41-6BAC-4C64-927D-44BD5890DA03.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "diagnostics_0_E8EC2EA6-6C65-488B-802A-73FBB117C790.png",
+        "timestamp": 1795987192.451
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "6C1F7877-5DCC-407F-A39E-4F575BDC3375",
+        "deviceName": "iPad Pro 13-inch (M5)",
+        "exportedFileName": "88969C59-78D9-40FA-A5B5-C089A15111D5.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "devices_0_BC1BBFA8-23FB-45C1-B59D-ED776ED14865.png",
+        "timestamp": 1795987188.417
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "6C1F7877-5DCC-407F-A39E-4F575BDC3375",
+        "deviceName": "iPad Pro 13-inch (M5)",
+        "exportedFileName": "C06A990E-04F4-46B6-8F99-573D67AF6653.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "service details_0_E1A4DAA6-7FA7-4E8C-AFDB-0A4981ED329F.png",
+        "timestamp": 1795987183.791
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "6C1F7877-5DCC-407F-A39E-4F575BDC3375",
+        "deviceName": "iPad Pro 13-inch (M5)",
+        "exportedFileName": "70A55D97-2596-454A-86D2-BCEA0950D725.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "services_0_12F072D2-38E0-4209-8EC8-A4421FEA60D5.png",
+        "timestamp": 1795987177.522
+      }
+    ],
+    "testIdentifier": "WaveUITests/testTaskNavigationSearchAndServiceDetails()",
+    "testIdentifierURL": "test://com.apple.xcode/Wave/WaveUITests/WaveUITests/testTaskNavigationSearchAndServiceDetails"
+  }
+]

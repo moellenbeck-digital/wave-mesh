@@ -13,9 +13,8 @@
 # usable, says what a real run would change, and changes and submits nothing.
 # A real run (dry_run off) is only accepted on main.
 #
-# The API key is the one testflight.yml uses, from the 1Password vault
-# "wave-mesh CI" through the same service account; no Apple secret is stored in
-# GitHub.
+# App Review requires the App Manager key, not the upload/notarization key.
+# Both are read from the wave-mesh CI vault; no Apple secret is stored in GitHub.
 name: App Store submission
 
 on:
@@ -67,9 +66,9 @@ jobs:
           version: 2.39.0
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          ASC_KEY_ID: op://ru5ydmxogt5ckmkebfezdzh5fa/cumkhcjndrtnrqjlptpriqize4/apple_api_key_id
+          ASC_KEY_ID: X345H3WN8D
           ASC_ISSUER_ID: op://ru5ydmxogt5ckmkebfezdzh5fa/cumkhcjndrtnrqjlptpriqize4/apple_api_issuer_id
-          ASC_KEY_P8_BASE64: op://ru5ydmxogt5ckmkebfezdzh5fa/cumkhcjndrtnrqjlptpriqize4/apple_api_private_key_p8_base64
+          ASC_KEY_P8: op://ru5ydmxogt5ckmkebfezdzh5fa/rdfyjxc23ppiw7rv2btwlbgbiy/AuthKey_X345H3WN8D.p8
 
       # The inputs go in through the environment, not into the script text: the
       # release notes are free text.
@@ -77,7 +76,7 @@ jobs:
         env:
           ASC_KEY_ID: ${{ steps.secrets.outputs.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ steps.secrets.outputs.ASC_ISSUER_ID }}
-          ASC_KEY_P8_BASE64: ${{ steps.secrets.outputs.ASC_KEY_P8_BASE64 }}
+          ASC_KEY_P8: ${{ steps.secrets.outputs.ASC_KEY_P8 }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           NOTES_DE: ${{ inputs.notes_de }}
           NOTES_EN: ${{ inputs.notes_en }}

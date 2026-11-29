@@ -1,0 +1,53 @@
+[
+  {
+    "attachments": [
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "21B00D72-448A-46B4-92CB-010AAA179023.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "settings_0_4ACE62E2-255C-46BA-899A-D9D9FED52342.png",
+        "timestamp": 1795986536.986
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "B4834FC3-275E-49ED-A263-8684425B1186.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "diagnostics_0_00E54139-67D3-4067-AD32-70BBB1821B88.png",
+        "timestamp": 1795986527.142
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "A1ADC563-491F-460A-BB50-C78FFB6A0AE3.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "devices_0_BD214AD3-8F1A-4118-8BF0-854ECA41D20E.png",
+        "timestamp": 1795986524.125
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "D3A764C9-58C0-48BE-87C8-15F663808B5D.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "service details_0_936D5F0E-39B0-46BB-9F93-761AF5718D63.png",
+        "timestamp": 1795986520.029
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "B5BFD3E2-0C7B-4B6D-8B50-330DA89852C0.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "services_0_C2B5FF28-4650-4094-AB4B-80AAA6DDCB34.png",
+        "timestamp": 1795986516.115
+      }
+    ],
+    "testIdentifier": "WaveUITests/testTaskNavigationSearchAndServiceDetails()",
+    "testIdentifierURL": "test://com.apple.xcode/Wave/WaveUITests/WaveUITests/testTaskNavigationSearchAndServiceDetails"
+  }
+]

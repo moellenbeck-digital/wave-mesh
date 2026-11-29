@@ -1,0 +1,35 @@
+{
+  "date": "2026-11-29",
+  "iphone": {
+    "device": "iPhone 17 Pro Simulator",
+    "runtime": "iOS 26.4",
+    "languages": ["de"],
+    "appearance": ["light", "dark"],
+    "large_type": "accessibility-extra-large",
+    "transport": "FakeTunnel, no real VPN"
+  },
+  "ipad": {
+    "device": "iPad Pro 13-inch M5 Simulator",
+    "runtime": "iOS 26.4",
+    "language": "de",
+    "transport": "FakeTunnel, no real VPN"
+  },
+  "android": {
+    "device": "Wave_UI_QA emulator, API 36.1",
+    "phone_pixels": [1080, 2400],
+    "wide_pixels": [1920, 1200],
+    "wide_dpi": 240,
+    "languages": ["en-US", "de-DE"],
+    "font_scale": [1.0, 1.5],
+    "appearance": ["light", "dark"],
+    "transport": "cached fixture, VPN never started"
+  },
+  "windows": {
+    "builds": ["amd64", "arm64"],
+    "runtime_tested": false
+  },
+  "native_screenreaders_tested": false,
+  "real_mobile_network_tested": false,
+  "mac_visual_changes": false,
+  "store_upload": false
+}

@@ -1,0 +1,819 @@
+{
+  "platform": "macOS arm64",
+  "source": "working tree after MACOS-UI-ANALYSE.md; developmental benchmark, no release",
+  "notes": [
+    "RTT and structure runs prepare the native layout without keeping the window visible.",
+    "open includes displayIfNeeded but excludes the OS input queue and compositor.",
+    "The large short run includes native cache warm-up."
+  ],
+  "runs": [
+    {
+      "run": "rtt",
+      "mode": "rtt",
+      "iterations": 1800,
+      "interval": 1000,
+      "peers": 14,
+      "services": 60,
+      "importMs": 49.722291999999996,
+      "constructorMs": 39.405291000000005,
+      "firstMs": 85.16429099999999,
+      "medianMs": 0.30950000003213063,
+      "p95Ms": 0.488708000164479,
+      "memory": [
+        {
+          "iteration": 0,
+          "seconds": 0.12206329199999999,
+          "rssMiB": 116.75,
+          "heapMiB": 3.935546875
+        },
+        {
+          "iteration": 60,
+          "seconds": 60.228894,
+          "rssMiB": 93.3125,
+          "heapMiB": 3.376955032348633
+        },
+        {
+          "iteration": 120,
+          "seconds": 120.335295334,
+          "rssMiB": 79.953125,
+          "heapMiB": 2.9035253524780273
+        },
+        {
+          "iteration": 180,
+          "seconds": 180.463917959,
+          "rssMiB": 83.65625,
+          "heapMiB": 2.716071128845215
+        },
+        {
+          "iteration": 240,
+          "seconds": 240.58862983400002,
+          "rssMiB": 80.28125,
+          "heapMiB": 3.0016517639160156
+        },
+        {
+          "iteration": 300,
+          "seconds": 300.711329459,
+          "rssMiB": 79.84375,
+          "heapMiB": 3.2592735290527344
+        },
+        {
+          "iteration": 360,
+          "seconds": 360.84526333400004,
+          "rssMiB": 78.359375,
+          "heapMiB": 3.5087223052978516
+        },
+        {
+          "iteration": 420,
+          "seconds": 420.96732162499995,
+          "rssMiB": 81.421875,
+          "heapMiB": 3.7533817291259766
+        },
+        {
+          "iteration": 480,
+          "seconds": 481.09086312500006,
+          "rssMiB": 79.671875,
+          "heapMiB": 3.9979333877563477
+        },
+        {
+          "iteration": 540,
+          "seconds": 541.214631542,
+          "rssMiB": 77.6875,
+          "heapMiB": 4.249398231506348
+        },
+        {
+          "iteration": 600,
+          "seconds": 601.338090875,
+          "rssMiB": 77.203125,
+          "heapMiB": 4.493355751037598
+        },
+        {
+          "iteration": 660,
+          "seconds": 661.4427577499999,
+          "rssMiB": 74.21875,
+          "heapMiB": 4.737160682678223
+        },
+        {
+          "iteration": 720,
+          "seconds": 721.5824272499999,
+          "rssMiB": 76.125,
+          "heapMiB": 4.980965614318848
+        },
+        {
+          "iteration": 780,
+          "seconds": 781.744892042,
+          "rssMiB": 79.34375,
+          "heapMiB": 5.233345031738281
+        },
+        {
+          "iteration": 840,
+          "seconds": 841.911289209,
+          "rssMiB": 79.265625,
+          "heapMiB": 5.477149963378906
+        },
+        {
+          "iteration": 900,
+          "seconds": 902.0736722089999,
+          "rssMiB": 73.546875,
+          "heapMiB": 5.720954895019531
+        },
+        {
+          "iteration": 960,
+          "seconds": 962.2122712089999,
+          "rssMiB": 76.515625,
+          "heapMiB": 5.964759826660156
+        },
+        {
+          "iteration": 1020,
+          "seconds": 1022.330834375,
+          "rssMiB": 77.859375,
+          "heapMiB": 6.220123291015625
+        },
+        {
+          "iteration": 1080,
+          "seconds": 1082.438996417,
+          "rssMiB": 79.796875,
+          "heapMiB": 6.464729309082031
+        },
+        {
+          "iteration": 1140,
+          "seconds": 1142.528781667,
+          "rssMiB": 76.34375,
+          "heapMiB": 6.7093353271484375
+        },
+        {
+          "iteration": 1200,
+          "seconds": 1202.643778875,
+          "rssMiB": 77.125,
+          "heapMiB": 6.954185485839844
+        },
+        {
+          "iteration": 1260,
+          "seconds": 1263.819265375,
+          "rssMiB": 79.046875,
+          "heapMiB": 7.19879150390625
+        },
+        {
+          "iteration": 1320,
+          "seconds": 1323.9373542499998,
+          "rssMiB": 79.171875,
+          "heapMiB": 7.443397521972656
+        },
+        {
+          "iteration": 1380,
+          "seconds": 1384.0539260839998,
+          "rssMiB": 79.71875,
+          "heapMiB": 7.6880035400390625
+        },
+        {
+          "iteration": 1440,
+          "seconds": 1444.169865875,
+          "rssMiB": 79.8125,
+          "heapMiB": 7.932609558105469
+        },
+        {
+          "iteration": 1500,
+          "seconds": 1504.2806514589997,
+          "rssMiB": 77.4375,
+          "heapMiB": 8.177215576171875
+        },
+        {
+          "iteration": 1560,
+          "seconds": 1564.403158667,
+          "rssMiB": 78.265625,
+          "heapMiB": 8.421821594238281
+        },
+        {
+          "iteration": 1620,
+          "seconds": 1624.552727125,
+          "rssMiB": 78.234375,
+          "heapMiB": 8.666427612304688
+        },
+        {
+          "iteration": 1680,
+          "seconds": 1684.7433005839998,
+          "rssMiB": 72.90625,
+          "heapMiB": 8.911033630371094
+        },
+        {
+          "iteration": 1740,
+          "seconds": 1744.9124345,
+          "rssMiB": 77.09375,
+          "heapMiB": 9.1556396484375
+        },
+        {
+          "iteration": 1799,
+          "seconds": 1804.0787149999999,
+          "rssMiB": 73.484375,
+          "heapMiB": 9.396169662475586
+        }
+      ]
+    },
+    {
+      "run": "structure",
+      "mode": "structure",
+      "iterations": 3000,
+      "interval": 0,
+      "peers": 14,
+      "services": 60,
+      "importMs": 48.053416,
+      "constructorMs": 38.556917000000006,
+      "firstMs": 78.745291,
+      "medianMs": 23.00037500000326,
+      "p95Ms": 24.98908400000073,
+      "memory": [
+        {
+          "iteration": 0,
+          "seconds": 0.10872370799999999,
+          "rssMiB": 114.75,
+          "heapMiB": 3.857421875
+        },
+        {
+          "iteration": 60,
+          "seconds": 1.788901208,
+          "rssMiB": 128.984375,
+          "heapMiB": 3.301457405090332
+        },
+        {
+          "iteration": 120,
+          "seconds": 3.4445148330000004,
+          "rssMiB": 132.40625,
+          "heapMiB": 3.301457405090332
+        },
+        {
+          "iteration": 180,
+          "seconds": 5.113615707999999,
+          "rssMiB": 135.59375,
+          "heapMiB": 3.4183874130249023
+        },
+        {
+          "iteration": 240,
+          "seconds": 6.752856417,
+          "rssMiB": 136.875,
+          "heapMiB": 3.5217065811157227
+        },
+        {
+          "iteration": 300,
+          "seconds": 8.412638000000001,
+          "rssMiB": 125.75,
+          "heapMiB": 3.5217065811157227
+        },
+        {
+          "iteration": 360,
+          "seconds": 10.039127917,
+          "rssMiB": 125.96875,
+          "heapMiB": 3.692930221557617
+        },
+        {
+          "iteration": 420,
+          "seconds": 11.718434417000001,
+          "rssMiB": 126.34375,
+          "heapMiB": 3.776719093322754
+        },
+        {
+          "iteration": 480,
+          "seconds": 13.355006917,
+          "rssMiB": 127.3125,
+          "heapMiB": 3.846604347229004
+        },
+        {
+          "iteration": 540,
+          "seconds": 15.004565458,
+          "rssMiB": 123.484375,
+          "heapMiB": 3.846604347229004
+        },
+        {
+          "iteration": 600,
+          "seconds": 16.671106708,
+          "rssMiB": 125.5,
+          "heapMiB": 3.9578495025634766
+        },
+        {
+          "iteration": 660,
+          "seconds": 18.301521708,
+          "rssMiB": 125.640625,
+          "heapMiB": 3.9897241592407227
+        },
+        {
+          "iteration": 720,
+          "seconds": 19.932683041999997,
+          "rssMiB": 126.203125,
+          "heapMiB": 3.9897241592407227
+        },
+        {
+          "iteration": 780,
+          "seconds": 21.56995575,
+          "rssMiB": 137.671875,
+          "heapMiB": 4.1794538497924805
+        },
+        {
+          "iteration": 840,
+          "seconds": 23.200611957999996,
+          "rssMiB": 138.75,
+          "heapMiB": 4.272611618041992
+        },
+        {
+          "iteration": 900,
+          "seconds": 24.846079957999997,
+          "rssMiB": 139.625,
+          "heapMiB": 4.272611618041992
+        },
+        {
+          "iteration": 960,
+          "seconds": 26.476070583,
+          "rssMiB": 137.25,
+          "heapMiB": 4.339869499206543
+        },
+        {
+          "iteration": 1020,
+          "seconds": 28.093975292,
+          "rssMiB": 136.09375,
+          "heapMiB": 4.37678337097168
+        },
+        {
+          "iteration": 1080,
+          "seconds": 29.739944124999997,
+          "rssMiB": 130.609375,
+          "heapMiB": 4.37678337097168
+        },
+        {
+          "iteration": 1140,
+          "seconds": 31.373830458,
+          "rssMiB": 129.59375,
+          "heapMiB": 4.475783348083496
+        },
+        {
+          "iteration": 1200,
+          "seconds": 33.117684625,
+          "rssMiB": 130.03125,
+          "heapMiB": 4.546760559082031
+        },
+        {
+          "iteration": 1260,
+          "seconds": 34.768334792000005,
+          "rssMiB": 130.359375,
+          "heapMiB": 4.546760559082031
+        },
+        {
+          "iteration": 1320,
+          "seconds": 36.417070583,
+          "rssMiB": 130.71875,
+          "heapMiB": 4.610971450805664
+        },
+        {
+          "iteration": 1380,
+          "seconds": 38.061945667,
+          "rssMiB": 131.984375,
+          "heapMiB": 4.610971450805664
+        },
+        {
+          "iteration": 1440,
+          "seconds": 39.752620458,
+          "rssMiB": 132.390625,
+          "heapMiB": 4.6241865158081055
+        },
+        {
+          "iteration": 1500,
+          "seconds": 41.385911042,
+          "rssMiB": 132.765625,
+          "heapMiB": 4.663288116455078
+        },
+        {
+          "iteration": 1560,
+          "seconds": 43.022209042,
+          "rssMiB": 134.078125,
+          "heapMiB": 4.663288116455078
+        },
+        {
+          "iteration": 1620,
+          "seconds": 44.633223083000004,
+          "rssMiB": 134.46875,
+          "heapMiB": 4.719733238220215
+        },
+        {
+          "iteration": 1680,
+          "seconds": 46.25895066700001,
+          "rssMiB": 134.859375,
+          "heapMiB": 4.783416748046875
+        },
+        {
+          "iteration": 1740,
+          "seconds": 47.911587917000006,
+          "rssMiB": 135.265625,
+          "heapMiB": 4.783416748046875
+        },
+        {
+          "iteration": 1800,
+          "seconds": 49.55470775,
+          "rssMiB": 135.65625,
+          "heapMiB": 4.8437395095825195
+        },
+        {
+          "iteration": 1860,
+          "seconds": 51.171796167000004,
+          "rssMiB": 140.203125,
+          "heapMiB": 4.906030654907227
+        },
+        {
+          "iteration": 1920,
+          "seconds": 52.826010583000006,
+          "rssMiB": 140.5625,
+          "heapMiB": 4.906030654907227
+        },
+        {
+          "iteration": 1980,
+          "seconds": 54.459787917,
+          "rssMiB": 140.953125,
+          "heapMiB": 4.960113525390625
+        },
+        {
+          "iteration": 2040,
+          "seconds": 56.105380542,
+          "rssMiB": 141.3125,
+          "heapMiB": 4.997286796569824
+        },
+        {
+          "iteration": 2100,
+          "seconds": 57.728257917,
+          "rssMiB": 141.390625,
+          "heapMiB": 4.997286796569824
+        },
+        {
+          "iteration": 2160,
+          "seconds": 59.365865125000006,
+          "rssMiB": 141.859375,
+          "heapMiB": 5.056897163391113
+        },
+        {
+          "iteration": 2220,
+          "seconds": 61.037228625000004,
+          "rssMiB": 138.484375,
+          "heapMiB": 5.122461318969727
+        },
+        {
+          "iteration": 2280,
+          "seconds": 62.693596792,
+          "rssMiB": 140.234375,
+          "heapMiB": 5.122461318969727
+        },
+        {
+          "iteration": 2340,
+          "seconds": 64.245886458,
+          "rssMiB": 140.71875,
+          "heapMiB": 5.17185115814209
+        },
+        {
+          "iteration": 2400,
+          "seconds": 65.79953179200001,
+          "rssMiB": 141.078125,
+          "heapMiB": 5.231192588806152
+        },
+        {
+          "iteration": 2460,
+          "seconds": 67.349557167,
+          "rssMiB": 141.453125,
+          "heapMiB": 5.231192588806152
+        },
+        {
+          "iteration": 2520,
+          "seconds": 68.92648475,
+          "rssMiB": 141.828125,
+          "heapMiB": 5.263799667358398
+        },
+        {
+          "iteration": 2580,
+          "seconds": 70.495110875,
+          "rssMiB": 142.21875,
+          "heapMiB": 5.337106704711914
+        },
+        {
+          "iteration": 2640,
+          "seconds": 72.16421079199999,
+          "rssMiB": 142.640625,
+          "heapMiB": 5.337106704711914
+        },
+        {
+          "iteration": 2700,
+          "seconds": 73.82310375000002,
+          "rssMiB": 143.09375,
+          "heapMiB": 5.396639823913574
+        },
+        {
+          "iteration": 2760,
+          "seconds": 75.496313083,
+          "rssMiB": 143.484375,
+          "heapMiB": 5.459588050842285
+        },
+        {
+          "iteration": 2820,
+          "seconds": 77.124388417,
+          "rssMiB": 143.859375,
+          "heapMiB": 5.459588050842285
+        },
+        {
+          "iteration": 2880,
+          "seconds": 78.72766324999999,
+          "rssMiB": 144.25,
+          "heapMiB": 5.507169723510742
+        },
+        {
+          "iteration": 2940,
+          "seconds": 80.38793487500001,
+          "rssMiB": 144.640625,
+          "heapMiB": 5.507169723510742
+        },
+        {
+          "iteration": 2999,
+          "seconds": 81.922249583,
+          "rssMiB": 145.0625,
+          "heapMiB": 5.572397232055664
+        }
+      ]
+    },
+    {
+      "run": "large",
+      "mode": "rtt",
+      "iterations": 300,
+      "interval": 0,
+      "peers": 100,
+      "services": 300,
+      "importMs": 50.96975,
+      "constructorMs": 42.92975,
+      "firstMs": 431.7510419999999,
+      "medianMs": 0.15408300000001418,
+      "p95Ms": 0.262833999999998,
+      "memory": [
+        {
+          "iteration": 0,
+          "seconds": 0.5154551249999999,
+          "rssMiB": 218.359375,
+          "heapMiB": 4.513671875
+        },
+        {
+          "iteration": 60,
+          "seconds": 0.5406297080000001,
+          "rssMiB": 233.71875,
+          "heapMiB": 4.053789138793945
+        },
+        {
+          "iteration": 120,
+          "seconds": 0.5521565,
+          "rssMiB": 235.90625,
+          "heapMiB": 4.460343360900879
+        },
+        {
+          "iteration": 180,
+          "seconds": 0.563891958,
+          "rssMiB": 242.53125,
+          "heapMiB": 5.159727096557617
+        },
+        {
+          "iteration": 240,
+          "seconds": 0.575653708,
+          "rssMiB": 247.5,
+          "heapMiB": 5.524572372436523
+        },
+        {
+          "iteration": 299,
+          "seconds": 0.585146291,
+          "rssMiB": 249.359375,
+          "heapMiB": 6.361903190612793
+        }
+      ]
+    },
+    {
+      "run": "open",
+      "mode": "open",
+      "iterations": 30,
+      "interval": 100,
+      "peers": 14,
+      "services": 60,
+      "importMs": 55.834790999999996,
+      "constructorMs": 45.17258400000001,
+      "firstMs": 94.76633299999999,
+      "medianMs": 14.116625000000113,
+      "p95Ms": 19.112708999999995,
+      "memory": [
+        {
+          "iteration": 0,
+          "seconds": 0.16440245799999997,
+          "rssMiB": 117.859375,
+          "heapMiB": 3.9365234375
+        },
+        {
+          "iteration": 29,
+          "seconds": 3.761082666,
+          "rssMiB": 123.265625,
+          "heapMiB": 3.26810359954834
+        }
+      ]
+    },
+    {
+      "run": "hidden",
+      "mode": "hidden",
+      "iterations": 1800,
+      "interval": 1000,
+      "peers": 14,
+      "services": 60,
+      "importMs": 63.920083000000005,
+      "constructorMs": 53.36775,
+      "firstMs": 0.022374999999996703,
+      "medianMs": 0.011832999996840954,
+      "p95Ms": 0.021167000006244052,
+      "memory": [
+        {
+          "iteration": 0,
+          "seconds": 0.013340292000000005,
+          "rssMiB": 87.90625,
+          "heapMiB": 3.779296875
+        },
+        {
+          "iteration": 60,
+          "seconds": 60.14234745900001,
+          "rssMiB": 79.46875,
+          "heapMiB": 3.045194625854492
+        },
+        {
+          "iteration": 120,
+          "seconds": 120.250171875,
+          "rssMiB": 75.46875,
+          "heapMiB": 2.5112876892089844
+        },
+        {
+          "iteration": 180,
+          "seconds": 180.35680145899997,
+          "rssMiB": 75.171875,
+          "heapMiB": 2.4284753799438477
+        },
+        {
+          "iteration": 240,
+          "seconds": 240.44970462499998,
+          "rssMiB": 65.375,
+          "heapMiB": 2.5207910537719727
+        },
+        {
+          "iteration": 300,
+          "seconds": 300.547834792,
+          "rssMiB": 64.46875,
+          "heapMiB": 2.6235971450805664
+        },
+        {
+          "iteration": 360,
+          "seconds": 360.646203959,
+          "rssMiB": 62.453125,
+          "heapMiB": 2.717270851135254
+        },
+        {
+          "iteration": 420,
+          "seconds": 420.761656875,
+          "rssMiB": 66,
+          "heapMiB": 2.4475040435791016
+        },
+        {
+          "iteration": 480,
+          "seconds": 480.864859459,
+          "rssMiB": 67.453125,
+          "heapMiB": 2.5379581451416016
+        },
+        {
+          "iteration": 540,
+          "seconds": 540.967731667,
+          "rssMiB": 67.75,
+          "heapMiB": 2.635385513305664
+        },
+        {
+          "iteration": 600,
+          "seconds": 601.0696886669999,
+          "rssMiB": 65.140625,
+          "heapMiB": 2.7253055572509766
+        },
+        {
+          "iteration": 660,
+          "seconds": 661.171899584,
+          "rssMiB": 64.109375,
+          "heapMiB": 2.815073013305664
+        },
+        {
+          "iteration": 720,
+          "seconds": 721.267864459,
+          "rssMiB": 63.765625,
+          "heapMiB": 2.9057254791259766
+        },
+        {
+          "iteration": 780,
+          "seconds": 781.3670577089999,
+          "rssMiB": 65.296875,
+          "heapMiB": 2.995492935180664
+        },
+        {
+          "iteration": 840,
+          "seconds": 841.4634665,
+          "rssMiB": 65.515625,
+          "heapMiB": 3.0852603912353516
+        },
+        {
+          "iteration": 900,
+          "seconds": 901.5620454589999,
+          "rssMiB": 65.421875,
+          "heapMiB": 3.175027847290039
+        },
+        {
+          "iteration": 960,
+          "seconds": 961.651591459,
+          "rssMiB": 64.578125,
+          "heapMiB": 3.2647953033447266
+        },
+        {
+          "iteration": 1020,
+          "seconds": 1021.736189375,
+          "rssMiB": 61.796875,
+          "heapMiB": 3.366067886352539
+        },
+        {
+          "iteration": 1080,
+          "seconds": 1081.831197375,
+          "rssMiB": 64.71875,
+          "heapMiB": 3.4558353424072266
+        },
+        {
+          "iteration": 1140,
+          "seconds": 1141.927649625,
+          "rssMiB": 64.640625,
+          "heapMiB": 3.545602798461914
+        },
+        {
+          "iteration": 1200,
+          "seconds": 1202.018929459,
+          "rssMiB": 64.8125,
+          "heapMiB": 3.6356143951416016
+        },
+        {
+          "iteration": 1260,
+          "seconds": 1262.115859375,
+          "rssMiB": 60.3125,
+          "heapMiB": 3.725381851196289
+        },
+        {
+          "iteration": 1320,
+          "seconds": 1322.226542834,
+          "rssMiB": 64.625,
+          "heapMiB": 3.8151493072509766
+        },
+        {
+          "iteration": 1380,
+          "seconds": 1382.305587417,
+          "rssMiB": 59.046875,
+          "heapMiB": 3.904916763305664
+        },
+        {
+          "iteration": 1440,
+          "seconds": 1442.397231125,
+          "rssMiB": 64.1875,
+          "heapMiB": 3.9946842193603516
+        },
+        {
+          "iteration": 1500,
+          "seconds": 1502.486903625,
+          "rssMiB": 65.078125,
+          "heapMiB": 4.084451675415039
+        },
+        {
+          "iteration": 1560,
+          "seconds": 1562.5799768749998,
+          "rssMiB": 65.078125,
+          "heapMiB": 4.174219131469727
+        },
+        {
+          "iteration": 1620,
+          "seconds": 1622.674603,
+          "rssMiB": 65.0625,
+          "heapMiB": 4.263986587524414
+        },
+        {
+          "iteration": 1680,
+          "seconds": 1683.21238325,
+          "rssMiB": 62.078125,
+          "heapMiB": 4.353754043579102
+        },
+        {
+          "iteration": 1740,
+          "seconds": 1743.306263792,
+          "rssMiB": 61.328125,
+          "heapMiB": 4.443521499633789
+        },
+        {
+          "iteration": 1799,
+          "seconds": 1802.4015350839998,
+          "rssMiB": 61.96875,
+          "heapMiB": 4.531793594360352
+        }
+      ]
+    }
+  ],
+  "closedWindowDiagnostics": {
+    "physicalFootprintMiB": 30.7,
+    "peakFootprintMiB": 31.6,
+    "reportedLeaks": 212,
+    "reportedLeakedBytes": 11216,
+    "limitation": "leaks reports restricted, non-debuggable process; not a leak-free claim"
+  }
+}

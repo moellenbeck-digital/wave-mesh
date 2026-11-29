@@ -197,6 +197,13 @@
       "when": 1795715651623,
       "tag": "0027_shared-pier",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795882800000,
+      "tag": "0028_local-services",
+      "breakpoints": true
     }
   ]
 }

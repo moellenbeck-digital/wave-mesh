@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -39,10 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// The iOS app's look, drawn in Compose: an inset grouped list on the system's
-// grouped background, white sections with rounded corners, tinted text for
-// actions, petrol as the one accent (DESIGN.md, "Mobile Apps"). The colours are
-// iOS's own system colours, light and dark, so the two apps read as one.
+// Shared product palette and grouped content, with native Material navigation.
+// The light/dark text colours remain opaque to preserve contrast (DESIGN.md).
 
 @Immutable
 data class WaveColors(
@@ -52,6 +51,9 @@ data class WaveColors(
     val secondary: Color,
     val separator: Color,
     val accent: Color,
+    val success: Color,
+    val selection: Color,
+    val onSelection: Color,
     val orange: Color,
     val red: Color,
     val pressed: Color,
@@ -59,30 +61,35 @@ data class WaveColors(
 )
 
 private val Light = WaveColors(
-    background = Color(0xFFF2F2F7),
-    section = Color.White,
-    label = Color.Black,
-    secondary = Color(0x993C3C43),
-    separator = Color(0x4A3C3C43),
-    accent = Color(0xFF0F6E6E),
-    orange = Color(0xFFFF9500),
-    red = Color(0xFFFF3B30),
-    pressed = Color(0xFFD1D1D6),
-    pill = Color.White,
+    background = ProductColors.Light.background,
+    section = ProductColors.Light.surface,
+    label = ProductColors.Light.text,
+    secondary = ProductColors.Light.muted,
+    separator = ProductColors.Light.border,
+    accent = ProductColors.Light.accent,
+    success = ProductColors.Light.success,
+    selection = ProductColors.Light.selection,
+    onSelection = ProductColors.Light.onSelection,
+    orange = ProductColors.Light.warning,
+    red = ProductColors.Light.danger,
+    pressed = ProductColors.Light.raised,
+    pill = ProductColors.Light.raised,
 )
 
 private val Dark = WaveColors(
-    background = Color.Black,
-    section = Color(0xFF1C1C1E),
-    label = Color.White,
-    secondary = Color(0x99EBEBF5),
-    separator = Color(0x99545458),
-    // A shade lighter on dark surfaces, as for the tray icon.
-    accent = Color(0xFF0F7F7F),
-    orange = Color(0xFFFF9F0A),
-    red = Color(0xFFFF453A),
-    pressed = Color(0xFF3A3A3C),
-    pill = Color(0xFF2C2C2E),
+    background = ProductColors.Dark.background,
+    section = ProductColors.Dark.surface,
+    label = ProductColors.Dark.text,
+    secondary = ProductColors.Dark.muted,
+    separator = ProductColors.Dark.border,
+    accent = ProductColors.Dark.accent,
+    success = ProductColors.Dark.success,
+    selection = ProductColors.Dark.selection,
+    onSelection = ProductColors.Dark.onSelection,
+    orange = ProductColors.Dark.warning,
+    red = ProductColors.Dark.danger,
+    pressed = ProductColors.Dark.raised,
+    pill = ProductColors.Dark.raised,
 )
 
 val LocalWaveColors = staticCompositionLocalOf { Light }
@@ -106,20 +113,38 @@ fun WaveTheme(content: @Composable () -> Unit) {
     // takes the same colours.
     val scheme = if (dark) {
         darkColorScheme(
-            primary = colors.accent, onPrimary = Color.White,
+            primary = colors.accent, onPrimary = if (dark) Color.Black else Color.White,
+            secondary = colors.accent, secondaryContainer = colors.selection,
+            onSecondaryContainer = colors.onSelection, surfaceContainer = colors.section,
+            onBackground = colors.label,
             background = colors.background, surface = colors.section,
             surfaceContainerHigh = colors.section, onSurface = colors.label,
             onSurfaceVariant = colors.secondary, error = colors.red,
+            outline = colors.separator, outlineVariant = colors.pressed,
+            surfaceVariant = colors.pill, surfaceTint = colors.accent,
+            surfaceContainerLowest = colors.background, surfaceContainerLow = colors.section,
+            surfaceContainerHighest = colors.pill,
+            primaryContainer = colors.selection, onPrimaryContainer = colors.onSelection,
+            tertiary = colors.accent, onTertiary = if (dark) Color.Black else Color.White,
         )
     } else {
         lightColorScheme(
-            primary = colors.accent, onPrimary = Color.White,
+            primary = colors.accent, onPrimary = if (dark) Color.Black else Color.White,
+            secondary = colors.accent, secondaryContainer = colors.selection,
+            onSecondaryContainer = colors.onSelection, surfaceContainer = colors.section,
+            onBackground = colors.label,
             background = colors.background, surface = colors.section,
             surfaceContainerHigh = colors.section, onSurface = colors.label,
             onSurfaceVariant = colors.secondary, error = colors.red,
+            outline = colors.separator, outlineVariant = colors.pressed,
+            surfaceVariant = colors.pill, surfaceTint = colors.accent,
+            surfaceContainerLowest = colors.background, surfaceContainerLow = colors.section,
+            surfaceContainerHighest = colors.pill,
+            primaryContainer = colors.selection, onPrimaryContainer = colors.onSelection,
+            tertiary = colors.accent, onTertiary = if (dark) Color.Black else Color.White,
         )
     }
-    CompositionLocalProvider(LocalWaveColors provides colors) {
+    CompositionLocalProvider(LocalWaveColors provides colors, LocalContentColor provides colors.label) {
         MaterialTheme(colorScheme = scheme, content = content)
     }
 }
@@ -253,10 +278,10 @@ fun ToggleRow(
             onCheckedChange = onChange,
             enabled = enabled,
             colors = SwitchDefaults.colors(
-                checkedTrackColor = colors.accent,
-                checkedThumbColor = Color.White,
+                checkedTrackColor = colors.selection,
+                checkedThumbColor = colors.onSelection,
                 checkedBorderColor = colors.accent,
-                uncheckedThumbColor = Color.White,
+                uncheckedThumbColor = colors.onSelection,
                 uncheckedTrackColor = colors.pressed,
                 uncheckedBorderColor = colors.pressed,
             ),

@@ -11,12 +11,12 @@
         }
       }
     },
-    "%@ is not a wave-mesh control server.": {
+    "%@ is not a wavemesh control server.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ist kein wave-mesh-Control-Server."
+            "value": "%@ ist kein wavemesh-Control-Server."
           }
         }
       }
@@ -112,12 +112,12 @@
         }
       }
     },
-    "Connect wave-mesh": {
+    "Connect wavemesh": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "wave-mesh verbinden"
+            "value": "wavemesh verbinden"
           }
         }
       }
@@ -213,12 +213,12 @@
         }
       }
     },
-    "In the next step iOS asks whether wave-mesh may add a VPN configuration.": {
+    "In the next step iOS asks whether wavemesh may add a VPN configuration.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Im nächsten Schritt fragt iOS, ob wave-mesh eine VPN-Konfiguration hinzufügen darf."
+            "value": "Im nächsten Schritt fragt iOS, ob wavemesh eine VPN-Konfiguration hinzufügen darf."
           }
         }
       }
@@ -243,12 +243,12 @@
         }
       }
     },
-    "iOS runs one VPN at a time. Connecting wave-mesh disconnects the other one, for example Tailscale.": {
+    "iOS runs one VPN at a time. Connecting wavemesh disconnects the other one, for example Tailscale.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "iOS lässt nur ein VPN gleichzeitig zu. Verbindest du wave-mesh, wird das andere getrennt, zum Beispiel Tailscale."
+            "value": "iOS lässt nur ein VPN gleichzeitig zu. Verbindest du wavemesh, wird das andere getrennt, zum Beispiel Tailscale."
           }
         }
       }
@@ -354,12 +354,12 @@
         }
       }
     },
-    "No wave-mesh control server answers at %@; its certificate belongs to another service. Enter the address of your control server, not the domain of your wave.": {
+    "No wavemesh control server answers at %@; its certificate belongs to another service. Enter the address of your control server, not the domain of your wave.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unter %@ antwortet kein wave-mesh-Control-Server; das Zertifikat gehört zu einem anderen Dienst. Gib die Adresse deines Control-Servers ein, nicht die Domain deines Waves."
+            "value": "Unter %@ antwortet kein wavemesh-Control-Server; das Zertifikat gehört zu einem anderen Dienst. Gib die Adresse deines Control-Servers ein, nicht die Domain deines Waves."
           }
         }
       }
@@ -637,12 +637,12 @@
         }
       }
     },
-    "wave-mesh sets up a VPN on this device that connects it with the other devices in your wave.": {
+    "wavemesh sets up a VPN on this device that connects it with the other devices in your wave.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "wave-mesh richtet auf diesem Gerät ein VPN ein, das es mit den anderen Geräten deines Waves verbindet."
+            "value": "wavemesh richtet auf diesem Gerät ein VPN ein, das es mit den anderen Geräten deines Waves verbindet."
           }
         }
       }
@@ -722,7 +722,7 @@
       }
     },
     "Connect to %@?": {
-      "comment": "The question after opening a wave-mesh QR code.",
+      "comment": "The question after opening a wavemesh QR code.",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -733,7 +733,7 @@
       }
     },
     "This phone is already in a wave at %@. It can join another one there; you approve it in the browser.": {
-      "comment": "The question after opening a wave-mesh QR code.",
+      "comment": "The question after opening a wavemesh QR code.",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -744,7 +744,7 @@
       }
     },
     "This phone joins a wave at %@ once you approve it in the browser.": {
-      "comment": "The question after opening a wave-mesh QR code.",
+      "comment": "The question after opening a wavemesh QR code.",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -1036,6 +1036,193 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@: keine Antwort. Das Gerät dahinter ist vielleicht aus oder nicht erreichbar."
+          }
+        }
+      }
+    },
+    "Diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnose"
+          }
+        }
+      }
+    },
+    "Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen"
+          }
+        }
+      }
+    },
+    "Wave": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wave"
+          }
+        }
+      }
+    },
+    "Search devices and services": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geräte und Dienste suchen"
+          }
+        }
+      }
+    },
+    "No services in this wave yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch keine Dienste in diesem Wave."
+          }
+        }
+      }
+    },
+    "No matching services.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine passenden Dienste."
+          }
+        }
+      }
+    },
+    "No matching devices.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine passenden Geräte."
+          }
+        }
+      }
+    },
+    "A device connection does not verify the application or its sign-in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine Geräteverbindung prüft weder die Anwendung noch ihre Anmeldung."
+          }
+        }
+      }
+    },
+    "This wave is paused.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Wave ist pausiert."
+          }
+        }
+      }
+    },
+    "Service details": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dienstdetails"
+          }
+        }
+      }
+    },
+    "Device details": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gerätedetails"
+          }
+        }
+      }
+    },
+    "Service name": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dienstname"
+          }
+        }
+      }
+    },
+    "Open service": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dienst öffnen"
+          }
+        }
+      }
+    },
+    "Share address": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adresse teilen"
+          }
+        }
+      }
+    },
+    "Status unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status unbekannt"
+          }
+        }
+      }
+    },
+    "The connection overview uses the latest tunnel status. Check connection runs a separate TCP test; it does not check website sign-in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Verbindungsübersicht verwendet den letzten Tunnelstatus. Verbindung prüfen führt einen separaten TCP-Test aus; die Website-Anmeldung wird dabei nicht geprüft."
+          }
+        }
+      }
+    },
+    "Select a device or service.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle ein Gerät oder einen Dienst aus."
           }
         }
       }

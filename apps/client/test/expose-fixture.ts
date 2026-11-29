@@ -96,6 +96,7 @@ export async function setUp(
       listenPort: 41641,
       certs: [],
       exposed: [],
+      localServices: [],
     },
   ]);
   const daemon = new Daemon({

@@ -56,29 +56,29 @@ export const defaultSocketPath = (
  * wireguard-go answers in milliseconds. A call that never returns would hold up
  * every later netmap, the removal of the peers included.
  */
-export const UAPI_TIMEOUT_MS = 10_000;
+export const UAPI_TIMEOUT_MS = 2000;
 
 /** One request/response exchange. The response ends with a blank line. */
 export async function uapiExchange(
   socketPath: string,
   request: string,
-  timeoutMs: number = UAPI_TIMEOUT_MS,
+  timeoutMs = UAPI_TIMEOUT_MS,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let buffer = "";
     let settled = false;
+    const socket = connect({ path: socketPath });
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error("WireGuard UAPI did not answer in time")));
+    }, timeoutMs);
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      socket.destroy();
       fn();
     };
 
-    const socket = connect({ path: socketPath });
-    const timer = setTimeout(() => {
-      finish(() => reject(new Error(`UAPI did not answer within ${timeoutMs} ms`)));
-      socket.destroy();
-    }, timeoutMs);
     socket.setEncoding("utf8");
     socket.on("connect", () => socket.write(request));
     socket.on("data", (chunk: string) => {

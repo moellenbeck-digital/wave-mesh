@@ -45,8 +45,8 @@ const service = (name: string): string => {
 
 describe("@t172 stopping the daemon in deploy/synology", () => {
   test("the worst case adds up as the compose file says", () => {
-    expect(perTunnel).toEqual({ netmap: 10, detect: 20, gate: 80, removal: 20, again: 110 });
-    expect(worstCaseS).toBe(750);
+    expect(perTunnel).toEqual({ netmap: 10, detect: 20, gate: 80, removal: 4, again: 94 });
+    expect(worstCaseS).toBe(654);
   });
 
   test("stop_grace_period covers the worst case", () => {

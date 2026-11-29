@@ -149,7 +149,7 @@ describe("@t172 uapiExchange", () => {
     });
     try {
       const call = uapiExchange(path, "get=1\n\n", 30);
-      await expect(Promise.race([call, stuck])).rejects.toThrow("did not answer within 30 ms");
+      await expect(Promise.race([call, stuck])).rejects.toThrow("did not answer in time");
     } finally {
       clearTimeout(watchdog);
       for (const socket of open) socket.destroy();

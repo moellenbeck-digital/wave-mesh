@@ -22,6 +22,8 @@ export type Id = Pointer;
 export const NIL = 0 as Id;
 
 const runtime = dlopen(LIBOBJC, {
+  objc_autoreleasePoolPush: { args: [], returns: FFIType.ptr },
+  objc_autoreleasePoolPop: { args: [FFIType.ptr], returns: FFIType.void },
   objc_getClass: { args: [FFIType.cstring], returns: FFIType.ptr },
   sel_registerName: { args: [FFIType.cstring], returns: FFIType.ptr },
   objc_allocateClassPair: { args: [FFIType.ptr, FFIType.cstring, FFIType.u64], returns: FFIType.ptr },
@@ -56,6 +58,9 @@ const send = {
   }),
   oi: dlopen(LIBOBJC, {
     objc_msgSend: { args: [FFIType.ptr, FFIType.ptr, FFIType.i64], returns: FFIType.ptr },
+  }),
+  ooi: dlopen(LIBOBJC, {
+    objc_msgSend: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.i64], returns: FFIType.ptr },
   }),
   od: dlopen(LIBOBJC, {
     objc_msgSend: { args: [FFIType.ptr, FFIType.ptr, FFIType.f64], returns: FFIType.ptr },
@@ -107,8 +112,36 @@ dlopen(FOUNDATION, { NSHomeDirectory: { args: [], returns: FFIType.ptr } });
 
 const cstring = (value: string): Uint8Array => new TextEncoder().encode(`${value}\0`);
 
-export const cls = (name: string): Id => runtime.symbols.objc_getClass(cstring(name)) as Id;
-export const sel = (name: string): Id => runtime.symbols.sel_registerName(cstring(name)) as Id;
+const classes = new Map<string, Id>();
+const selectors = new Map<string, Id>();
+
+export const cls = (name: string): Id => {
+  const cached = classes.get(name);
+  if (cached) return cached;
+  const value = runtime.symbols.objc_getClass(cstring(name)) as Id;
+  if (value) classes.set(name, value);
+  return value;
+};
+export const sel = (name: string): Id => {
+  const cached = selectors.get(name);
+  if (cached) return cached;
+  const value = runtime.symbols.sel_registerName(cstring(name)) as Id;
+  selectors.set(name, value);
+  return value;
+};
+
+/** Bun pumps Cocoa itself, so its timers do not inherit AppKit's event pools. */
+export function withAutoreleasePool<T>(work: () => T): T {
+  const pool = runtime.symbols.objc_autoreleasePoolPush();
+  try {
+    return work();
+  } finally {
+    runtime.symbols.objc_autoreleasePoolPop(pool);
+  }
+}
+
+/** Transfer an alloc/init result to its eventual parent within the current pool. */
+export const autorelease = (object: Id): Id => msg(object, "autorelease");
 
 export const msg = (target: Id, selector: string): Id =>
   send.o.symbols.objc_msgSend(target, sel(selector)) as Id;
@@ -120,6 +153,9 @@ export const msg3 = (target: Id, selector: string, a: Id, b: Id, c: Id): Id =>
   send.oooo.symbols.objc_msgSend(target, sel(selector), a, b, c) as Id;
 export const msgInt = (target: Id, selector: string, value: number | bigint): Id =>
   send.oi.symbols.objc_msgSend(target, sel(selector), value) as Id;
+/** An object plus an NSInteger, as segmented-control labels require. */
+export const msg1Int = (target: Id, selector: string, object: Id, value: number): Id =>
+  send.ooi.symbols.objc_msgSend(target, sel(selector), object, value) as Id;
 export const msgDouble = (target: Id, selector: string, value: number): Id =>
   send.od.symbols.objc_msgSend(target, sel(selector), value) as Id;
 /** An object and a scalar, as layout anchors take them. */
@@ -230,4 +266,33 @@ export function mainDisplaySize(): { width: number; height: number } {
     width: Number(graphics.symbols.CGDisplayPixelsWide(display)),
     height: Number(graphics.symbols.CGDisplayPixelsHigh(display)),
   };
+}
+
+// Scroll documents must start at the top even when shorter than their viewport.
+// A flipped NSView supplies that coordinate system; native stacks remain ordinary
+// AppKit views inside it. The callback and class live as long as the process.
+let flippedDocumentClass: Id | undefined;
+let flippedDocumentCallback: JSCallback | undefined;
+export function flippedDocumentView(): Id {
+  if (!flippedDocumentClass) {
+    flippedDocumentClass = runtime.symbols.objc_allocateClassPair(
+      cls("NSView"),
+      cstring("WaveFlippedDocument"),
+      0n,
+    ) as Id;
+    flippedDocumentCallback = new JSCallback(() => true, {
+      args: [FFIType.ptr, FFIType.ptr],
+      returns: FFIType.bool,
+    });
+    runtime.symbols.class_addMethod(
+      flippedDocumentClass,
+      sel("isFlipped"),
+      flippedDocumentCallback.ptr as Id,
+      cstring("B@:"),
+    );
+    runtime.symbols.objc_registerClassPair(flippedDocumentClass);
+  }
+  const view = autorelease(msg(msg(flippedDocumentClass, "alloc"), "init"));
+  msgInt(view, "setTranslatesAutoresizingMaskIntoConstraints:", 0);
+  return view;
 }

@@ -397,7 +397,7 @@ export function windowsTrayTaskXml(binary: string, user: string): string {
  * daemon killed while it is still shutting forwarding leaves the gate open; see
  * stop-time.test.ts for the sum.
  */
-export const STOP_TIMEOUT_SECONDS = 750;
+export const STOP_TIMEOUT_SECONDS = 654;
 
 export function systemdService(binary: string, group = "wave", socketUser?: string): string {
   const owner = socketUser ? `\nEnvironment=WAVE_SOCKET_USER=${socketUser}` : "";

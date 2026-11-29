@@ -126,6 +126,15 @@ describe("submit-for-review.mjs", () => {
     expect(() => planVersion([version("0.7.0", "PREPARE_FOR_SUBMISSION")], "0.8.0")).toThrow(/still open/);
   });
 
+  test("Apple's current distributed state preserves update notes", () => {
+    const released = {
+      id: "published",
+      attributes: { versionString: "0.18.1", appVersionState: "READY_FOR_DISTRIBUTION", releaseType: "MANUAL" },
+    };
+    expect(planVersion([released], "0.19.1")).toEqual({ action: "create", firstRelease: false });
+    expect(() => planVersion([released], "0.18.1")).toThrow(/READY_FOR_DISTRIBUTION/);
+  });
+
   test("no released version before: a first release", () => {
     expect(planVersion([], "0.8.0")).toEqual({ action: "create", firstRelease: true });
   });
