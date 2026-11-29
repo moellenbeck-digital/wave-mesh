@@ -49,8 +49,11 @@ export function desiredPeers(netmap: Netmap, resolve: EndpointResolver = directE
   }));
 }
 
+/** wireguard-go and the netmap may spell one IPv6 address two ways. */
+const addressSet = (addresses: string[]): string => addresses.map(canonicalAddress).sort().join(",");
+
 const sameAllowedIps = (a: string[], b: string[]): boolean =>
-  a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
+  a.length === b.length && addressSet(a) === addressSet(b);
 
 const peerNeedsUpdate = (
   current: WgDeviceState["peers"][number] | undefined,
