@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FilterRule } from "@wave/proto";
-import { type Forwards, forwardsFrom, iptablesGateChain, nftGate } from "../src/forward-gate.ts";
+import {
+  type Forwards,
+  forwardsFrom,
+  iptablesGateChain,
+  nftGate,
+  shutIptablesGate,
+} from "../src/forward-gate.ts";
 import { type CommandResult, spawnWithInputFile } from "../src/link.ts";
 import { LinuxLink } from "../src/link-linux.ts";
 import {
@@ -621,5 +627,93 @@ describe("removing the interface", () => {
     );
     await expect(nft.remove("wave0")).rejects.toThrow("busy");
     expect(documents).toEqual([nftGate("wave0", true)]);
+  });
+});
+
+/** Without the conntrack match only FORWARD is dropped: not enough where a backend is this machine. */
+describe("the gate without its INPUT half, and a backend on this machine", () => {
+  const refusal =
+    "iptables-restore v1.8.11 (nf_tables):  RULE_INSERT failed (Invalid argument): rule in chain INPUT";
+  const here = ["192.168.1.5", "fd00::5"];
+  const dnat = (to: string) =>
+    `-A PREROUTING -i wave0 -p tcp -m tcp --dport 80 -j DNAT --to-destination ${to}`;
+
+  function tool(listings: { filter?: string; nat?: string | CommandResult }) {
+    const written: string[] = [];
+    const logged: string[] = [];
+    const iptablesTool: IptablesTool = {
+      name: "iptables",
+      run: async (args) => {
+        const wanted = args.includes("nat") ? listings.nat : listings.filter;
+        return typeof wanted === "object" ? wanted : { code: 0, stdout: wanted ?? "", stderr: "" };
+      },
+      restore: async (_args, doc) => {
+        // Only the insert: a document that deletes the jump names conntrack too.
+        if (doc.includes("-I INPUT")) return failed(refusal, 4);
+        written.push(doc);
+        return done;
+      },
+    };
+    const shut = () =>
+      shutIptablesGate(
+        iptablesTool,
+        "wave0",
+        (line) => void logged.push(line),
+        () => here,
+      );
+    return { shut, written, logged };
+  }
+
+  test.each([
+    dnat("192.168.1.5:8123"),
+    dnat("[fd00:0::5]:80"),
+    dnat("[FD00:0:0::0005]:80"),
+    dnat("127.0.0.1"),
+    dnat("10.0.0.1-10.0.0.9"),
+    "-A PREROUTING -j WAVE-CONN-PRE\n-A WAVE-CONN-PRE -i wave0 -j DNAT --to-destination 192.168.1.5",
+    "-A PREROUTING -j A\n-A A -g B\n-A B -p tcp -j REDIRECT --to-ports 8080",
+    "-A PREROUTING -i wave0 -p tcp -j REDIRECT --to-ports 8080",
+  ])("drops what is forwarded, and does not call that shut: %s", async (rule) => {
+    const { shut, written, logged } = tool({ nat: `-P PREROUTING ACCEPT\n${rule}\n` });
+    await expect(shut()).rejects.toThrow("what is DNATed to this machine is not");
+    expect(written).toHaveLength(1);
+    expect(written[0]).toContain("-I FORWARD 1 -i wave0");
+    expect(logged).toEqual([]);
+  });
+
+  test("does not call it shut where the nat table cannot be read", async () => {
+    const { shut, written } = tool({ nat: failed("can't initialize: Permission denied", 3) });
+    await expect(shut()).rejects.toThrow("the nat table cannot be read");
+    expect(written).toHaveLength(1);
+  });
+
+  test.each([
+    dnat("172.31.250.10"),
+    dnat("[fd00::50]:443"),
+    "-A OUTPUT -j DNAT --to-destination 192.168.1.5",
+    // Docker's own lookups, in every container's namespace: behind OUTPUT only.
+    "-A OUTPUT -d 127.0.0.11/32 -j DOCKER_OUTPUT\n" +
+      "-A DOCKER_OUTPUT -d 127.0.0.11/32 -p udp --dport 53 -j DNAT --to-destination 127.0.0.11:40211",
+    "-A POSTROUTING -d 172.31.250.10/32 -j MASQUERADE",
+  ])("calls it shut with a warning where no rewrite leads here: %s", async (rule) => {
+    const { shut, logged } = tool({ nat: `${rule}\n` });
+    await shut();
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toStartWith("WARNING: ");
+    expect(logged[0]).toContain("one added later is seen only when the gate is next shut");
+  });
+
+  test("calls it shut where the kernel has no nat table", async () => {
+    const { shut } = tool({ nat: failed("can't initialize iptables table `nat': Table does not exist", 3) });
+    await shut();
+  });
+
+  // "Invalid argument" proves nothing about the match: a drop that stands shows it is there.
+  test("never takes away an INPUT drop that stands", async () => {
+    const standing =
+      "-N WAVE-GATE-wave0\n-A INPUT -i wave0 -m conntrack --ctstate DNAT --ctdir ORIGINAL -j WAVE-GATE-wave0\n";
+    const { shut, written } = tool({ filter: standing });
+    await expect(shut()).rejects.toThrow("Invalid argument");
+    expect(written).toEqual([]);
   });
 });
