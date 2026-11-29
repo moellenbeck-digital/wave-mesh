@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+---
+
+## 🔬 Development v0.19.0-develop.1 (29.11.2026)
+
 ### Neue Funktionen
 
 - **Connector auf einer Synology, ohne Kubernetes:** Unter `deploy/synology` liegt ein Docker-Projekt für den DSM
