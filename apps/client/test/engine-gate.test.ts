@@ -630,6 +630,37 @@ describe("@t172 a netmap still under way when the tunnel is stopped", () => {
     expect(linked).toEqual([]);
   });
 
+  // The listeners for local services serve until the gate is shut, and they
+  // check the policy themselves.
+  test("a netmap arriving during the stop still reaches the local services", async () => {
+    const { waiting, release } = latch();
+    let shutting = false;
+    const { tunnel, events } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      hold: async () => {
+        shutting = true;
+        await waiting;
+        return null;
+      },
+    });
+    const policies: number[] = [];
+    Object.assign(tunnel, {
+      localListeners: {
+        policy: (netmap: { version: number }) => void policies.push(netmap.version),
+        reconcile: async () => {},
+        close: async () => {},
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80)));
+    const stopping = tunnel.stop();
+    await until(() => shutting);
+    const written = events.length;
+    await tunnel.apply(netmapWith(rules(443), 2));
+    expect(policies).toEqual([1, 2]);
+    expect(events).toHaveLength(written);
+    release();
+    await stopping;
+  });
+
   test("stopped while the device is read, it writes neither filter nor peer", async () => {
     const { waiting, release } = latch();
     let reading = false;

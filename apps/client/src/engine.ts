@@ -678,11 +678,13 @@ export class Tunnel {
       routesAdded: [],
       routesRemoved: [],
     };
+    // First, a stop included: the listeners serve until the gate is shut, and
+    // what a netmap takes away from them has to take effect until then.
+    this.localListeners?.policy(netmap);
     // Here and between the steps: a stopped tunnel sets nothing up any more.
     // The interface may be a newer tunnel's by then.
     if (this.stopped) return result;
     this.netmap = netmap;
-    this.localListeners?.policy(netmap);
     this.syncRelay(netmap);
     try {
       await this.magic.setPeers(
