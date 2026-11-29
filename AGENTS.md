@@ -2006,7 +2006,8 @@ Was daran festliegt:
     Entfernen des Interfaces und bei jedem Fehler beim Anwenden. **Geöffnet
     wird** nur durch ein gelungenes `syncFilter()`, je IP-Familie; „keine
     Policy“ aus einer signierten Netzkarte ist dabei ein Ergebnis wie jedes
-    andere. Mit nft sind Policy und Öffnen ein Dokument.
+    andere. Mit nft sind Policy und Öffnen ein Dokument. Mit `keepShut`
+    schreibt `syncFilter()` die Policy und lässt die Sperre, wie sie ist.
   - **Die alte Policy-Kette bleibt**, bis eine neue sie ersetzt: sie schränkt
     nur ein, und sie zu entfernen öffnete die eigenen Ports.
   - **Wiederholt wird ohne neue Netzkarte** (5 s bis 60 s). Nach einem Fehlschlag
@@ -2025,16 +2026,35 @@ Was daran festliegt:
     (`lacksConntrackMatch()`, `lacksDnatStatus()`), und das steht im Log. Nach
     jedem anderen Fehler wird nichts geschrieben: ein zweiter Versuch ohne
     `INPUT` löschte beim nächsten Gelingen den Drop, der schon steht.
+    `iptables-nft` beendet auch eine Ablehnung durch den Kernel mit
+    **Exit-Code 4** („RULE_INSERT failed (…)“, der Grund in der zweiten Zeile):
+    `isTransient()` nimmt „gibt es nicht“, „nicht unterstützt“ und „ungültig“
+    beim Einfügen einer Regel aus, sonst wartete der Tunnel ewig. Sperre, Lock
+    und Speicher bleiben vorübergehend.
   - **Das Anhalten wartet höchstens 10 s** auf eine Netzkarte, die noch
-    geschrieben wird (`STOP_WAIT_MS`), sperrt dann und sperrt noch einmal, falls
-    sie doch fertig wird. Deshalb `stop_grace_period: 30s` in
-    `deploy/synology`.
+    geschrieben wird (`STOP_WAIT_MS`), sperrt dann, wartet **noch einmal
+    höchstens 10 s** auf sie und sperrt wieder, bevor `stop()` zurückkehrt —
+    danach darf der Prozess enden. Wird sie auch dann nicht fertig, steht das
+    im Log; ein noch laufender Werkzeugaufruf kann die Sperre wieder öffnen.
+    Der Daemon hält alle Tunnel **gleichzeitig** an. Ungünstigster Fall bei
+    gehaltener xtables-Sperre sind 100 s, deshalb `stop_grace_period: 120s` in
+    `deploy/synology` (`stop-budget.test.ts` hält beides zusammen).
+  - **Nach `stop()` schreibt eine Netzkarte nichts mehr** — keine Peers, keine
+    Adressen, kein DNS; gefragt wird nach jedem Warten. Der Tunnel, der ein
+    Interface zuletzt übernommen hat, ist sein Eigentümer (`owners`): ein
+    verspätetes Nachsperren eines früheren wird verworfen, und der Nachfolger
+    schreibt Filter und Peers neu.
   - **Die eigenen Ports des Geräts sind nicht Teil davon.** Für sie gilt weiter
     „policy NOT enforced“ und die Netzkarte.
   - Filter und Peers werden nacheinander und immer mit der neuesten Netzkarte
-    geschrieben (`Tunnel.inTurn()`). Scheitert das Schreiben der Peers, nachdem
-    der Filter die Sperre geöffnet hat, wird wieder gesperrt und beides neu
-    geschrieben (`holdBack()`): WireGuard hat dann noch die Peers von vorher.
+    geschrieben (`Tunnel.inTurn()`). **Zuerst geht, was die Netzkarte
+    wegnimmt** (`planTakeaway()`: entfallene Peers und Adressen), dann der
+    Filter, der öffnet, dann die übrigen Peers. Lässt sich das Wegnehmen nicht
+    schreiben, wird gesperrt und der Filter mit `keepShut` geschrieben — kein
+    Wiederholungsversuch öffnet vorher. Scheitert das Schreiben danach, wird
+    wieder gesperrt und alles neu versucht (`holdBack()`); in dem Fenster hält
+    WireGuard nur, was die Netzkarte erlaubt. Ein UAPI-Aufruf ohne Antwort
+    gilt nach 10 s als gescheitert.
   - **Ob eine Maschine weiterleitet**, fragt `systemForwards` je Familie bei
     `all`, `default` und dem Interface selbst. Wo nichts weitergeleitet wird,
     wird eine nicht geschriebene Sperre gemeldet, nicht abgewartet.
