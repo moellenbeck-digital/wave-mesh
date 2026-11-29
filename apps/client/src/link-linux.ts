@@ -137,7 +137,7 @@ export class LinuxLink implements LinkBackend {
   async syncFilter(
     iface: string,
     rules: FilterRule[] | null,
-    { keepShut = false }: FilterOptions = {},
+    { keepShut = false, mayOpen = () => true }: FilterOptions = {},
   ): Promise<FilterResult> {
     let backend: Netfilter;
     try {
@@ -151,7 +151,16 @@ export class LinuxLink implements LinkBackend {
         : { enforced: false, reason: error instanceof Error ? error.message : String(error) };
     }
     if (backend.kind === "iptables") {
-      return syncIptablesFilter(backend, iface, rules, this.hasIpv6, this.forwards, this.log, keepShut);
+      return syncIptablesFilter(
+        backend,
+        iface,
+        rules,
+        this.hasIpv6,
+        this.forwards,
+        this.log,
+        keepShut,
+        mayOpen,
+      );
     }
     if (backend.kind === "none") {
       if (backend.transient && this.forwardsAny(iface)) {
@@ -161,7 +170,7 @@ export class LinuxLink implements LinkBackend {
       return rules === null ? { enforced: true } : { enforced: false, reason: backend.reason };
     }
     // One document: the gate opens in the commit that installs the policy.
-    const opening = keepShut ? "" : nftGate(iface, false);
+    const opening = keepShut || !mayOpen() ? "" : nftGate(iface, false);
     const result = await this.nft(["-f", "-"], nftFilterRuleset(iface, rules) + opening);
     if (result.code === 0) return { enforced: true };
     // Without nft there is no table an earlier policy could have left, so

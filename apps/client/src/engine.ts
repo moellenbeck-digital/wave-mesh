@@ -847,9 +847,11 @@ export class Tunnel {
       try {
         removed = (await this.writePeers(netmap, true)).remove.length;
       } catch (error) {
-        // The port filter still follows the netmap. Behind a gate that has just
-        // been shut it opens nothing; one that cannot be shut is open anyway.
-        if (!this.stopped) await this.syncFilter(netmap, this.gateShut);
+        // The port filter still follows the netmap, and never opens anything:
+        // what is to be taken away is still on the device. A gate that could not
+        // be shut may hold all the same -- the one shut before this tunnel was
+        // made, or that of the other IP family.
+        if (!this.stopped) await this.syncFilter(netmap, true);
         // The retry writes it again, and that is what opens the gate.
         this.filterApplied = undefined;
         throw error;
@@ -946,7 +948,9 @@ export class Tunnel {
     if (wanted === this.filterApplied) return null;
     let result: FilterResult;
     try {
-      result = await this.link.syncFilter(this.linkName, rules, { keepShut });
+      // Asked again by the link right before it opens: a tunnel that is being
+      // stopped by then opens nothing any more.
+      result = await this.link.syncFilter(this.linkName, rules, { keepShut, mayOpen: () => !this.stopped });
     } finally {
       this.successor()?.writeOver();
     }
@@ -957,16 +961,21 @@ export class Tunnel {
     this.filterApplied = result.enforced ? wanted : undefined;
     const held =
       result.forwarding === "held" ? "; what cannot be filtered is not forwarded from the tunnel" : "";
-    // Written behind a gate that is left shut: the policy does not decide yet
-    // what is forwarded, so it is not called enforced.
-    const waiting = keepShut && result.enforced;
+    // Written without opening the gate: the netmap is not in as a whole, so the
+    // policy is not called enforced. Without a gate there is nothing to leave.
+    const waiting = (keepShut || this.stopped) && result.enforced && Boolean(this.link.holdForwarding);
+    const why = this.stopped
+      ? "the tunnel is being stopped"
+      : this.gateShut
+        ? "forwarding from the tunnel is not opened until the peers are written"
+        : "forwarding from the tunnel could not be shut and may be open, although the peers are not written";
     const said =
       rules === null
         ? result.forwarding
           ? `the filter could not be cleared (${result.reason})${held}`
           : NO_POLICY
         : waiting
-          ? `policy written: ${rules.length} rule(s); forwarding from the tunnel is not opened until the peers are written`
+          ? `policy written: ${rules.length} rule(s); ${why}`
           : result.enforced
             ? `policy enforced: ${rules.length} rule(s) let traffic in`
             : `policy NOT enforced here (${result.reason}); peers are limited by the netmap, ports are not${held}`;

@@ -122,6 +122,11 @@ export const spawnRunner =
 export interface FilterOptions {
   /** Success does not open forwarding: the netmap is not in as a whole. */
   keepShut?: boolean;
+  /**
+   * Asked right before forwarding is opened, after whatever the filter had to
+   * wait for: false once the caller is being stopped.
+   */
+  mayOpen?: () => boolean;
 }
 
 /** Everything the tunnel needs from the operating system's network stack. */

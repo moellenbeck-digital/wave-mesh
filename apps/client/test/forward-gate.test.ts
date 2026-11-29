@@ -138,6 +138,41 @@ describe("a filter written without opening the gate", () => {
     expect(written.some((entry) => entry.doc.includes("WAVE-ACL-wave0"))).toBe(true);
     expect(written.some((entry) => entry.doc.includes("WAVE-GATE-wave0"))).toBe(false);
   });
+
+  test("iptables: whether it may open is asked before each family", async () => {
+    const { netfilter, written } = iptables({ listing: GATED });
+    const opened = () =>
+      written.filter((entry) => entry.doc.includes("-X WAVE-GATE-wave0")).map((entry) => entry.tool);
+    // No longer, once the first family is open.
+    const result = await link(netfilter).syncFilter("wave0", [rule], {
+      mayOpen: () => opened().length === 0,
+    });
+    expect(result).toEqual({ enforced: true });
+    expect(opened()).toEqual(["v4"]);
+  });
+
+  test("nft: whether it may open is asked once the backend is known", async () => {
+    const documents: string[] = [];
+    let stopped = false;
+    const nft = new LinuxLink(
+      ok,
+      ok,
+      async (_args, doc) => {
+        documents.push(doc);
+        return done;
+      },
+      undefined,
+      async () => {
+        stopped = true;
+        return { kind: "nft" };
+      },
+      () => true,
+      all,
+      () => {},
+    );
+    await nft.syncFilter("wave0", [rule], { mayOpen: () => !stopped });
+    expect(documents).toEqual([nftFilterRuleset("wave0", [rule])]);
+  });
 });
 
 describe("holding forwarding, with iptables", () => {

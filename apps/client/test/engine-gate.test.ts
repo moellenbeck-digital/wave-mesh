@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { FilterRule, Netmap } from "@wave/proto";
 import { holdUntilShut, Tunnel } from "../src/engine.ts";
 import type { FilterResult, LinkBackend } from "../src/link.ts";
+import { LinuxLink } from "../src/link-linux.ts";
+import type { IptablesNetfilter, IptablesTool } from "../src/netfilter.ts";
 import type { Profile } from "../src/state.ts";
 import type { SetDeviceRequest } from "../src/wgctl.ts";
 
@@ -49,6 +51,8 @@ function harness(
     stopWaitMs?: number;
     peerWriteMs?: number;
     write?: () => void | Promise<void>;
+    /** Instead of the link of this harness, whose gate and events then stay empty. */
+    link?: LinkBackend;
   } = {},
 ) {
   const events: string[] = [];
@@ -58,7 +62,7 @@ function harness(
   const linked: string[] = [];
   /** What the link has done to the gate last: a filter that holds opens it, a hold or a refusal shuts it. */
   const gate = { open: false, opened: 0 };
-  const link = {
+  const fake = {
     syncFilter: async (_iface: string, wanted: FilterRule[] | null, how?: { keepShut?: boolean }) => {
       const answer = await answers();
       const kept = how?.keepShut ? " kept shut" : "";
@@ -85,6 +89,7 @@ function harness(
     },
     revertDns: async () => void linked.push("revert dns"),
   } as unknown as LinkBackend;
+  const link = options.link ?? fake;
   const wg = {
     getDevice: async () => {
       await options.read?.();
@@ -132,7 +137,7 @@ function harness(
       options.stopWaitMs,
       options.peerWriteMs,
     );
-  return { tunnel: make(), make, events, logged, linked, peers, gate };
+  return { tunnel: make(), make, link, events, logged, linked, peers, gate };
 }
 
 const until = async (condition: () => boolean) => {
@@ -909,6 +914,107 @@ describe("@t172 the successor of a tunnel that finishes late", () => {
   });
 });
 
+/** @t172 One test for each place that asks who owns the interface by now. */
+describe("@t172 the interface changes hands while the old tunnel is at it", () => {
+  /** The first write of the old tunnel fails; the hold that follows hangs while `up` makes a new one. */
+  test("a successor that came while a failure was shutting the gate writes over it", async () => {
+    const { waiting, release } = latch();
+    let holds = 0;
+    let writes = 0;
+    const { tunnel, make, gate, peers } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      stopWaitMs: 20,
+      hold: async () => {
+        if (++holds === 1) await waiting;
+        return null;
+      },
+      write: () => {
+        if (++writes === 1) throw new Error("wireguard-go hung up");
+      },
+    });
+    const applying = tunnel.apply(netmapWith(rules(80)));
+    applying.catch(() => {});
+    await until(() => holds === 1);
+    await tunnel.stop();
+    const fresh = make();
+    await fresh.apply(netmapWith(rules(443), 2));
+    expect(gate.open).toBe(true);
+    release();
+    await expect(applying).rejects.toThrow("hung up");
+    await until(() => gate.open);
+    expect([...peers]).toEqual(["peer-key"]);
+    await fresh.stop();
+  });
+
+  /** A tunnel that is being stopped and cannot shut the gate, so it removes the peers. */
+  async function removingAll(at: "read" | "write") {
+    const { waiting, release } = latch();
+    let stopping = false;
+    let held = false;
+    const hang = async (here: "read" | "write") => {
+      if (here !== at || !stopping || held) return;
+      held = true;
+      await waiting;
+    };
+    const made = harness(() => ({ enforced: true }), 60_000, undefined, {
+      hold: () => (stopping ? "xtables lock" : null),
+      read: () => hang("read"),
+      write: () => hang("write"),
+    });
+    await made.tunnel.apply(netmapWith(rules(80)));
+    stopping = true;
+    const stopped = made.tunnel.stop();
+    await until(() => held);
+    const fresh = made.make();
+    await fresh.apply(netmapWith(rules(443), 2));
+    const before = made.events.length;
+    release();
+    await stopped;
+    await Bun.sleep(30);
+    return { ...made, fresh, after: made.events.slice(before) };
+  }
+
+  test("removing all peers leaves the device of a successor alone", async () => {
+    const { fresh, after, peers } = await removingAll("read");
+    expect(after).not.toContain("peers 0");
+    expect([...peers]).toEqual(["peer-key"]);
+    await fresh.stop();
+  });
+
+  test("a removal of all peers that lands on a successor is written over", async () => {
+    const { fresh, after, peers } = await removingAll("write");
+    // It did land: the write was under way before there was a successor.
+    expect(after[0]).toBe("peers 0");
+    expect([...peers]).toEqual(["peer-key"]);
+    await fresh.stop();
+  });
+
+  test("a stopped tunnel writes nothing to a device that has a successor", async () => {
+    const { waiting, release } = latch();
+    let reading = false;
+    const { tunnel, make, events, peers } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      stopWaitMs: 20,
+      read: async () => {
+        if (reading) return;
+        reading = true;
+        await waiting;
+      },
+    });
+    // Its netmap names none of the successor's peers: written, it would take them away.
+    const applying = tunnel.apply(netmapWith(rules(80), 1, ["old-key"]));
+    await until(() => reading);
+    await tunnel.stop();
+    const fresh = make();
+    await fresh.apply(netmapWith(rules(443), 2));
+    const before = events.length;
+    release();
+    await applying;
+    await Bun.sleep(30);
+    expect(events.slice(before)).not.toContain("peers 0");
+    expect([...peers]).toEqual(["peer-key"]);
+    await fresh.stop();
+  });
+});
+
 /** @t172 N-1: nothing opens the gate while WireGuard holds what a netmap takes away. */
 describe("@t172 what a netmap takes away", () => {
   test("is written before the filter", async () => {
@@ -943,9 +1049,9 @@ describe("@t172 what a netmap takes away", () => {
     await tunnel.stop();
   });
 
-  test("where the gate cannot be shut, the filter is written as ever", async () => {
+  test("where the gate cannot be shut, the filter is written but opens nothing", async () => {
     let failures = 0;
-    const { tunnel, events } = harness(() => ({ enforced: true }), 60_000, undefined, {
+    const { tunnel, events, logged, gate } = harness(() => ({ enforced: true }), 60_000, undefined, {
       hold: () => "xtables lock",
       write: () => {
         if (failures-- > 0) throw new Error("wireguard-go hung up");
@@ -954,8 +1060,55 @@ describe("@t172 what a netmap takes away", () => {
     await tunnel.apply(netmapWith(rules(80)));
     // The removal fails, and so does the removal of all peers that follows.
     failures = 2;
+    const opened = gate.opened;
     await expect(tunnel.apply(netmapWith(rules(443), 2, []))).rejects.toThrow("hung up");
-    expect(events.at(-1)).toBe("filter 443 true");
+    expect(events.at(-1)).toBe("filter 443 true kept shut");
+    expect(gate.opened).toBe(opened);
+    // It was open before and may be still: the log does not claim otherwise.
+    expect(logged).toContain(
+      "policy written: 1 rule(s); forwarding from the tunnel could not be shut and may be open, " +
+        "although the peers are not written",
+    );
+    expect(logged.some((line) => line.includes("is not opened until"))).toBe(false);
+    await tunnel.stop();
+  });
+
+  // The gate holds from holdUntilShut(), but the tunnel does not know it: the
+  // first netmap finds a peer of an earlier run and can neither take it away
+  // nor shut again.
+  test("at the start, behind the gate shut before the tunnel, a peer left over keeps it shut", async () => {
+    let holds = 0;
+    const { tunnel, link, events, gate, peers } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      hold: () => (++holds === 1 ? null : "xtables lock"),
+      write: () => {
+        throw new Error("wireguard-go hung up");
+      },
+    });
+    peers.add("gone-key");
+    await holdUntilShut(link, "wave0", () => {});
+    await expect(tunnel.apply(netmapWith(rules(443)))).rejects.toThrow("hung up");
+    expect(events).toEqual(["hold", "hold", "filter 443 true kept shut"]);
+    expect(gate.open).toBe(false);
+    expect(gate.opened).toBe(0);
+    expect([...peers]).toEqual(["gone-key"]);
+    await tunnel.stop();
+  });
+
+  // The filter written behind the gate is not the one that opens it: the retry
+  // has to write it again, although nothing about the rules has changed.
+  test("after one failed removal the next try writes the filter again and opens", async () => {
+    let failures = 0;
+    const { tunnel, events, gate } = harness(() => ({ enforced: true }), 5, undefined, {
+      write: () => {
+        if (failures-- > 0) throw new Error("wireguard-go hung up");
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80)));
+    failures = 1;
+    await expect(tunnel.apply(netmapWith(rules(443), 2, []))).rejects.toThrow("hung up");
+    expect(gate.open).toBe(false);
+    await until(() => gate.open);
+    expect(events.slice(-3)).toEqual(["filter 443 true kept shut", "peers 0", "filter 443 true"]);
     await tunnel.stop();
   });
 
@@ -996,6 +1149,109 @@ describe("@t172 what a netmap takes away", () => {
     const removed = events.indexOf("peers 0");
     expect(removed).toBeGreaterThan(0);
     expect(events.slice(removed + 1).find((event) => event !== "hold")).toBe("filter 80 true");
+    await tunnel.stop();
+  });
+});
+
+/** @t172 The same engine on the real Linux link, with iptables tools that keep their chains. */
+describe("@t172 the gate on a Linux link with iptables", () => {
+  const GATE = "WAVE-GATE-wave0";
+
+  function linux(options: { rules?: () => Promise<void>; refuseShut?: (family: string) => boolean } = {}) {
+    /** What was done to the gate, per family, in order. */
+    const gate: string[] = [];
+    const tool = (family: "v4" | "v6"): IptablesTool => {
+      let shut = false;
+      return {
+        name: family,
+        run: async () => ({
+          code: 0,
+          stdout: shut ? `-N ${GATE}\n-A FORWARD -i wave0 -j ${GATE}\n` : "",
+          stderr: "",
+        }),
+        restore: async (_args, document) => {
+          if (document.includes(`-A ${GATE} -j DROP`)) {
+            if (options.refuseShut?.(family)) {
+              return { code: 4, stdout: "", stderr: "Another app is currently holding the xtables lock." };
+            }
+            shut = true;
+            gate.push(`${family} shut`);
+          } else if (document.includes(`-X ${GATE}`)) {
+            shut = false;
+            gate.push(`${family} open`);
+          } else if (family === "v4") await options.rules?.();
+          return { code: 0, stdout: "", stderr: "" };
+        },
+      };
+    };
+    const netfilter: IptablesNetfilter = { kind: "iptables", v4: tool("v4"), v6: tool("v6") };
+    const done = async () => ({ code: 0, stdout: "", stderr: "" });
+    const link = new LinuxLink(
+      done,
+      done,
+      done,
+      undefined,
+      async () => netfilter,
+      () => true,
+      () => true,
+      () => {},
+    );
+    return { link, gate };
+  }
+
+  test("opens both families once the netmap is in", async () => {
+    const { link, gate } = linux();
+    const { tunnel } = harness(() => ({ enforced: true }), 60_000, undefined, { link });
+    await holdUntilShut(link, "wave0", () => {});
+    await tunnel.apply(netmapWith(rules(80)));
+    expect(gate).toEqual(["v4 shut", "v6 shut", "v4 open", "v6 open"]);
+    await tunnel.stop();
+  });
+
+  test("a stop while the rules are written: no opening of the gate begins after it", async () => {
+    const { waiting, release } = latch();
+    let writing = false;
+    const { link, gate } = linux({
+      rules: async () => {
+        writing = true;
+        await waiting;
+      },
+    });
+    const { tunnel, logged } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      link,
+      stopWaitMs: 20,
+    });
+    await holdUntilShut(link, "wave0", () => {});
+    const applying = tunnel.apply(netmapWith(rules(80)));
+    await until(() => writing);
+    await tunnel.stop();
+    release();
+    await applying;
+    await Bun.sleep(30);
+    expect(gate.filter((entry) => entry.endsWith("open"))).toEqual([]);
+    // Written all the same, and not called enforced.
+    expect(logged).toContain("policy written: 1 rule(s); the tunnel is being stopped");
+    expect(logged.some((line) => line.startsWith("policy enforced"))).toBe(false);
+  });
+
+  // IPv6 cannot be locked, IPv4 holds from the start: writing the IPv4 rules
+  // must not open it while the peer to be removed is still there.
+  test("where one family refuses to be shut, the other is not opened", async () => {
+    let locked = false;
+    const { link, gate } = linux({ refuseShut: (family) => locked && family === "v6" });
+    const { tunnel, peers } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      link,
+      write: () => {
+        throw new Error("wireguard-go hung up");
+      },
+    });
+    peers.add("gone-key");
+    await holdUntilShut(link, "wave0", () => {});
+    locked = true;
+    await expect(tunnel.apply(netmapWith(rules(443)))).rejects.toThrow("hung up");
+    expect(gate.filter((entry) => entry.endsWith("open"))).toEqual([]);
+    expect([...peers]).toEqual(["gone-key"]);
+    locked = false;
     await tunnel.stop();
   });
 });
