@@ -109,6 +109,37 @@ const link = (
 
 const GATED = "-N WAVE-GATE-wave0\n-A FORWARD -i wave0 -j WAVE-GATE-wave0\n";
 
+/** @t172 For a netmap whose removals did not reach WireGuard: the policy goes in, the gate stays. */
+describe("a filter written without opening the gate", () => {
+  test("nft: the document does not touch the gate", async () => {
+    const documents: string[] = [];
+    const nft = new LinuxLink(
+      ok,
+      ok,
+      async (_args, doc) => {
+        documents.push(doc);
+        return done;
+      },
+      undefined,
+      async () => ({ kind: "nft" }),
+      () => true,
+      all,
+      () => {},
+    );
+    expect(await nft.syncFilter("wave0", [rule], { keepShut: true })).toEqual({ enforced: true });
+    expect(documents).toEqual([nftFilterRuleset("wave0", [rule])]);
+  });
+
+  test("iptables: the policy is written and the gate chain is left standing", async () => {
+    const { netfilter, written } = iptables({ listing: GATED });
+    expect(await link(netfilter).syncFilter("wave0", [rule], { keepShut: true })).toEqual({
+      enforced: true,
+    });
+    expect(written.some((entry) => entry.doc.includes("WAVE-ACL-wave0"))).toBe(true);
+    expect(written.some((entry) => entry.doc.includes("WAVE-GATE-wave0"))).toBe(false);
+  });
+});
+
 describe("holding forwarding, with iptables", () => {
   test("shuts both families before anything else is known", async () => {
     const { netfilter, written } = iptables();
@@ -140,9 +171,43 @@ describe("holding forwarding, with iptables", () => {
     expect(logged[0]).toContain("what is DNATed to this machine itself is not");
   });
 
+  /**
+   * The nftables flavour ends a commit the kernel refused with exit code 4, the
+   * code of a held lock too. These are its words (1.8.9): the reason is on the
+   * second line.
+   */
+  const refusedByKernel = (reason: string, command = "iptables-nft-restore") =>
+    `${command} v1.8.9 (nf_tables): \nline 8: RULE_INSERT failed (${reason}): rule in chain INPUT\n`;
+
+  test.each(["No such file or directory", "Operation not supported", "Invalid argument"])(
+    "a kernel refusal with exit code 4 (%s) still gets the forward drop",
+    async (reason) => {
+      const written: string[] = [];
+      const tool: IptablesTool = {
+        name: "iptables",
+        run: async () => done,
+        restore: async (_args, doc) => {
+          if (doc.includes("conntrack")) return failed(refusedByKernel(reason), 4);
+          written.push(doc);
+          return done;
+        },
+      };
+      const logged: string[] = [];
+      const held = link({ kind: "iptables", v4: tool, v6: null }, all, ok, (line) => logged.push(line));
+      expect(await held.holdForwarding("wave0")).toBeNull();
+      expect(written).toHaveLength(1);
+      expect(written[0]).toContain("-I FORWARD 1 -i wave0");
+      expect(written[0]).not.toContain("-I INPUT");
+      // What the kernel said is in the line, not only the tool's name before it.
+      expect(logged[0]).toContain(`RULE_INSERT failed (${reason})`);
+    },
+  );
+
   // The next write would succeed -- and, without its INPUT half, delete the drop that stands.
   test.each([
     [4, "Another app is currently holding the xtables lock."],
+    [4, refusedByKernel("Cannot allocate memory")],
+    [4, refusedByKernel("Device or resource busy")],
     [4, "Warning: Extension conntrack revision 0 not supported, missing kernel module?"],
     [1, "iptables-restore: line 8 failed: Memory allocation problem."],
     [1, "iptables-restore: line 8 failed: Invalid argument."],

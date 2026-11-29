@@ -6,6 +6,19 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+### Fehlerbehebungen
+
+- **Sperre aus dem Tunnel: Lücken beim Anhalten, bei `down` und `up` und beim Entfernen von Peers geschlossen
+  (#172):** Beim Anhalten sperrt der Daemon ein zweites Mal, bevor er endet, wenn eine Netzkarte noch geschrieben
+  wurde, und entfernt alle Peers, wenn er nicht sperren kann. Eine laufende Netzkarte schreibt danach keine neuen
+  Peers mehr. Was ein angehaltener Tunnel verspätet schreibt, schreibt sein Nachfolger neu. Peers und Adressen, die
+  eine Netzkarte wegnimmt, werden vor dem Filter entfernt. Eine Ablehnung von `iptables-nft` durch den Kernel gilt
+  nicht mehr als vorübergehend, und ein WireGuard, das nicht antwortet, hält den Daemon höchstens 10 Sekunden je
+  Aufruf auf.
+- **Längere Zeit zum Anhalten:** `stop_grace_period` des Daemons auf der Synology steht auf 750 s (vorher 360 s), die
+  systemd-Unit bekommt `TimeoutStopSec=750`. Normal endet der Daemon sofort. Bestehende Linux-Installationen bekommen
+  den Wert erst mit erneutem `sudo wave install`.
+
 ---
 
 ## 🔬 Development v0.19.0-develop.1 (29.11.2026)

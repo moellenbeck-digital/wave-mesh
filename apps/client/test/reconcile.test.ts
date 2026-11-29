@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { generateKeyPair } from "@wave/crypto";
 import { Netmap, Peer } from "@wave/proto";
-import { desiredRoutes, KEEPALIVE_SECONDS, planDeviceUpdate } from "../src/reconcile.ts";
+import { desiredRoutes, KEEPALIVE_SECONDS, planDeviceUpdate, planTakeaway } from "../src/reconcile.ts";
 import type { WgDeviceState } from "../src/wgctl.ts";
 
 const local = { privateKey: generateKeyPair("x25519").privateKey, listenPort: 41641 };
@@ -116,5 +116,31 @@ describe("planDeviceUpdate", () => {
 describe("desiredRoutes", () => {
   test("covers every address of every peer", () => {
     expect(desiredRoutes(netmap([peer()]))).toEqual(["100.64.0.2/32", "fd7a:1:2::2/128"]);
+  });
+});
+
+/** @t172 What a netmap takes away can be written before its filter. */
+describe("planTakeaway", () => {
+  test("is nothing where the netmap only adds or keeps", () => {
+    expect(planTakeaway(empty, netmap([peer()]))).toBeNull();
+    expect(planTakeaway(configured(), netmap([peer()]))).toBeNull();
+  });
+
+  test("removes a peer the netmap no longer names", () => {
+    expect(planTakeaway(configured(), netmap([]))).toEqual({ upsert: [], remove: [peerKey] });
+  });
+
+  test("narrows the addresses of a peer that stays, and grants none", () => {
+    const moved = peer({ allowedIps: ["100.64.0.2/32", "100.64.0.9/32"] });
+    expect(planTakeaway(configured(), netmap([moved]))).toEqual({
+      remove: [],
+      upsert: [{ publicKey: peerKey, allowedIps: ["100.64.0.2/32"], persistentKeepalive: KEEPALIVE_SECONDS }],
+    });
+  });
+
+  test("does not take another spelling of an address for a removal", () => {
+    const spelled = configured({ allowedIps: ["100.64.0.2/32", "fd7a:1:2::2/128"] });
+    const long = peer({ allowedIps: ["100.64.0.2/32", "FD7A:0001:0002::0002/128"] });
+    expect(planTakeaway(spelled, netmap([long]))).toBeNull();
   });
 });

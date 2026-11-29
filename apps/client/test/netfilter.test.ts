@@ -344,3 +344,30 @@ describe("the iptables-restore document", () => {
     expect(seen[0]?.input).toContain(":WAVE-X - [0:0]");
   });
 });
+
+/** @t172 S1: the nftables flavour ends a refused commit with exit code 4, like a held lock. */
+describe("a commit the kernel refused", () => {
+  const said = (reason: string) => ({
+    code: 4,
+    stdout: "",
+    stderr: `iptables-restore v1.8.9 (nf_tables): \nline 3: RULE_INSERT failed (${reason}): rule in chain INPUT\n`,
+  });
+
+  test.each(["No such file or directory", "Operation not supported", "Invalid argument"])(
+    "%s says what this kernel cannot do",
+    (reason) => {
+      expect(isTransient(said(reason))).toBe(false);
+    },
+  );
+
+  test.each([
+    "Cannot allocate memory",
+    "Device or resource busy",
+    "No buffer space available",
+    "Interrupted system call",
+    "Resource temporarily unavailable",
+    "File exists",
+  ])("%s may pass", (reason) => {
+    expect(isTransient(said(reason))).toBe(true);
+  });
+});
