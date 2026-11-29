@@ -2007,7 +2007,9 @@ Was daran festliegt:
     wird** nur durch ein gelungenes `syncFilter()`, je IP-Familie; „keine
     Policy“ aus einer signierten Netzkarte ist dabei ein Ergebnis wie jedes
     andere. Mit nft sind Policy und Öffnen ein Dokument. Mit `keepShut`
-    schreibt `syncFilter()` die Policy und lässt die Sperre, wie sie ist.
+    schreibt `syncFilter()` die Policy und lässt die Sperre, wie sie ist; die
+    Engine nennt sie dann nicht „enforced“ und meldet dem Server erst nach dem
+    Öffnen.
   - **Die alte Policy-Kette bleibt**, bis eine neue sie ersetzt: sie schränkt
     nur ein, und sie zu entfernen öffnete die eigenen Ports.
   - **Wiederholt wird ohne neue Netzkarte** (5 s bis 60 s). Nach einem Fehlschlag
@@ -2036,14 +2038,23 @@ Was daran festliegt:
     höchstens 10 s** auf sie und sperrt wieder, bevor `stop()` zurückkehrt —
     danach darf der Prozess enden. Wird sie auch dann nicht fertig, steht das
     im Log; ein noch laufender Werkzeugaufruf kann die Sperre wieder öffnen.
-    Der Daemon hält alle Tunnel **gleichzeitig** an. Ungünstigster Fall bei
-    gehaltener xtables-Sperre sind 100 s, deshalb `stop_grace_period: 120s` in
-    `deploy/synology` (`stop-budget.test.ts` hält beides zusammen).
-  - **Nach `stop()` schreibt eine Netzkarte nichts mehr** — keine Peers, keine
-    Adressen, kein DNS; gefragt wird nach jedem Warten. Der Tunnel, der ein
+    **Lässt sich dabei nicht sperren, gehen alle Peers** — sie sind dann die
+    letzte Sperre vor einem `wireguard-go`, das den Daemon überlebt.
+    Der Daemon hält alle Tunnel **gleichzeitig** an, in `stop()` wie in
+    `down()`. Ungünstigster Fall bei gehaltener xtables-Sperre und hängendem
+    UAPI sind 140 s (zweimal 10 s warten, 40 s sperren, 20 s Peers entfernen),
+    deshalb `stop_grace_period: 150s` in `deploy/synology` und
+    `TimeoutStopSec=150` in der systemd-Unit (`stop-budget.test.ts` hält beides
+    mit den Konstanten zusammen).
+  - **Nach `stop()` öffnet eine Netzkarte nichts und fügt nichts hinzu** — keine
+    neuen Peers, keine Adressen, kein DNS; gefragt wird nach jedem Warten.
+    **Wegnehmen** (Takeaway, alle Peers ohne Sperre) unterbleibt erst, wenn ein
+    Nachfolger das Interface hat, nicht schon beim Anhalten. Der Tunnel, der ein
     Interface zuletzt übernommen hat, ist sein Eigentümer (`owners`): ein
     verspätetes Nachsperren eines früheren wird verworfen, und der Nachfolger
-    schreibt Filter und Peers neu.
+    sperrt, vergisst `filterApplied` und schreibt Filter und Peers neu — alles
+    in **einem** Platz seiner Warteschlange, sonst erklärte ein gerade
+    laufender Schreibvorgang das Überschriebene wieder für installiert.
   - **Die eigenen Ports des Geräts sind nicht Teil davon.** Für sie gilt weiter
     „policy NOT enforced“ und die Netzkarte.
   - Filter und Peers werden nacheinander und immer mit der neuesten Netzkarte
