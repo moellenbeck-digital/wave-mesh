@@ -16,6 +16,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
   Peers mehr. Was ein angehaltener Tunnel verspätet schreibt, schreibt sein Nachfolger neu. Peers und Adressen, die
   eine Netzkarte wegnimmt, werden vor dem Filter entfernt. Eine Ablehnung von `iptables-nft` durch den Kernel gilt
   nicht mehr als vorübergehend.
+- **Anhalten bei gehaltener iptables-Sperre (#172):** Der Daemon versucht bis zu 204 s je Tunnel, die Sperre zu
+  setzen, und entfernt ab dem ersten Fehlschlag die Peers. Bisher gab er nach einem Versuch auf und endete mit offener
+  Weiterleitung.
+- **`down` und `up` kurz hintereinander (#177):** Ein Beenden während `wave down` wartet auf dessen Sperre. Der alte
+  Tunnel entfernt kein Interface mehr, das ein neuer übernommen hat, und was er verspätet an Adressen, Routen oder DNS
+  setzt, schreibt der neue erneut. Ein verspätet ankommendes Schreiben der Peers wird abgewartet oder überschrieben.
+- **Kernel ohne conntrack-Match:** Die Sperre gilt nicht mehr als gesetzt, wenn eine `nat`-Regel auf die Maschine
+  selbst führt oder `nat` nicht lesbar ist. Verschiedene Schreibweisen derselben IPv6-Adresse gelten als gleich.
 - **Längere Zeit zum Anhalten:** `stop_grace_period` des Daemons auf der Synology steht auf 654 s (vorher 360 s), die
   systemd-Unit bekommt `TimeoutStopSec=654`. Normal endet der Daemon sofort. Bestehende Linux-Installationen bekommen
   den Wert erst mit erneutem `sudo wave install`.
