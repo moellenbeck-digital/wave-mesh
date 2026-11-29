@@ -392,6 +392,13 @@ export function windowsTrayTaskXml(binary: string, user: string): string {
   });
 }
 
+/**
+ * How long a service manager gives the daemon to stop before it kills it. A
+ * daemon killed while it is still shutting forwarding leaves the gate open; see
+ * stop-time.test.ts for the sum.
+ */
+export const STOP_TIMEOUT_SECONDS = 654;
+
 export function systemdService(binary: string, group = "wave", socketUser?: string): string {
   const owner = socketUser ? `\nEnvironment=WAVE_SOCKET_USER=${socketUser}` : "";
   return `# Written by \`wave install\`.
@@ -407,6 +414,7 @@ Environment=WAVE_SOCKET_GROUP=${group}${owner}
 ExecStart=${binary} daemon
 Restart=always
 RestartSec=2
+TimeoutStopSec=${STOP_TIMEOUT_SECONDS}
 RuntimeDirectory=wave
 StateDirectory=wave
 

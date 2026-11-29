@@ -2014,7 +2014,10 @@ Was daran festliegt:
   Änderung, und ein Fehlschlag wird mit der nächsten Netzkarte wiederholt.
 - **Der Filter kommt vor dem WireGuard-Update**, in `Tunnel.apply()` wie in
   `applyNetmap()`: es gibt keinen Moment, in dem ein neuer Peer senden kann und
-  seine Ports noch offen sind.
+  seine Ports noch offen sind. In `Tunnel` geht nur eines davor: was die
+  Netzkarte **wegnimmt** (`planTakeaway()`: entfallene Peers und Adressen).
+  Der Filter öffnet unter Linux die Sperre, deshalb wird das vorher geschrieben.
+  Scheitert es, öffnet dieser Filter nichts (siehe unten, `keepShut`).
 - **Unter Linux wird nichts weitergeleitet, bevor die Policy hält**
   (`forward-gate.ts`). Der Daemon sperrt je Interface: `-i <iface> -j DROP` in
   `filter`/`FORWARD` (Kette `WAVE-GATE-<iface>`) beziehungsweise eine Tabelle
@@ -2046,15 +2049,42 @@ Was daran festliegt:
     jedem anderen Fehler wird nichts geschrieben: ein zweiter Versuch ohne
     `INPUT` löschte beim nächsten Gelingen den Drop, der schon steht.
   - **Das Anhalten wartet höchstens 10 s** auf eine Netzkarte, die noch
-    geschrieben wird (`STOP_WAIT_MS`), sperrt dann und sperrt noch einmal, falls
-    sie doch fertig wird. Deshalb `stop_grace_period: 30s` in
-    `deploy/synology`.
+    geschrieben wird (`STOP_WAIT_MS`), und sperrt dann. War sie nicht fertig,
+    wartet es noch einmal höchstens 10 s und sperrt erneut, **bevor** `stop()`
+    zurückkehrt: danach kann der Prozess enden. Lässt sich nicht sperren,
+    entfernt es alle Peers. Ein zweites `stop()` ist derselbe. Deshalb
+    `stop_grace_period: 654s` in `deploy/synology` und `TimeoutStopSec` in der
+    systemd-Unit (`STOP_TIMEOUT_SECONDS`); `stop-time.test.ts` rechnet beides
+    aus den Konstanten.
+  - **Nach `stop()` schreibt eine laufende Netzkarte nur noch, was sie
+    wegnimmt** – keinen Filter, keinen neuen Peer, keine Adressen, Routen oder
+    DNS-Einstellung, die noch nicht begonnen sind. Ein schon begonnenes
+    `syncFilter()` schreibt seine Regeln zu Ende, **beginnt aber kein Öffnen
+    mehr** (`FilterOptions.mayOpen`, mit iptables je Familie direkt vor
+    `openIptablesGate()`, mit nft vor dem Dokument gefragt). Ein Öffnen, das
+    schon läuft, fängt das zweite Sperren ab.
+  - **Ein Interface hat einen Eigentümer** (`gateOwners`), den zuletzt gebauten
+    Tunnel, solange er läuft. Der alte fasst dann Sperre, Gerät und DNS nicht
+    mehr an. Was von ihm doch noch ankommt (ein Aufruf, der schon lief),
+    schreibt der neue mit seiner Netzkarte neu (`writeOver()`); hat er noch
+    keine, sperrt er.
   - **Die eigenen Ports des Geräts sind nicht Teil davon.** Für sie gilt weiter
     „policy NOT enforced“ und die Netzkarte.
   - Filter und Peers werden nacheinander und immer mit der neuesten Netzkarte
-    geschrieben (`Tunnel.inTurn()`). Scheitert das Schreiben der Peers, nachdem
-    der Filter die Sperre geöffnet hat, wird wieder gesperrt und beides neu
-    geschrieben (`holdBack()`): WireGuard hat dann noch die Peers von vorher.
+    geschrieben (`Tunnel.inTurn()`). Scheitert das Schreiben der Peers, wird
+    wieder gesperrt und beides neu geschrieben (`holdBack()`): WireGuard hat dann
+    noch die Peers von vorher. Solange gesperrt ist, kommen die Peers zuerst; ein
+    Sperren, das dazwischen scheitert, öffnet nichts und ändert daran nichts.
+    Scheitert schon das Wegnehmen, wird neu zu sperren versucht und der
+    Port-Filter geschrieben, **ohne zu öffnen** (`keepShut`) – immer, auch wenn
+    das Sperren scheitert: die Sperre vom Start (`holdUntilShut()`), von der die
+    Engine nichts weiß, oder die der anderen IP-Familie kann noch halten. Er
+    heißt dann nicht „policy enforced“.
+  - **Was dabei offen bleiben kann:** eine Sperre, die schon offen war und sich
+    nicht wieder schließen lässt. Dann entfernt `holdBack()` alle Peers;
+    scheitert auch das, hält WireGuard die entfallenen bis zu einem gelungenen
+    Versuch, und das Log nennt die Weiterleitung nicht gesperrt.
+  - **Jeder UAPI-Aufruf endet nach 2 s** (`UAPI_TIMEOUT_MS`).
   - **Ob eine Maschine weiterleitet**, fragt `systemForwards` je Familie bei
     `all`, `default` und dem Interface selbst. Wo nichts weitergeleitet wird,
     wird eine nicht geschriebene Sperre gemeldet, nicht abgewartet.

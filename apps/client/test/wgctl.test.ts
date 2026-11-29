@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { keyToHex } from "@wave/crypto";
-import { buildSetRequest, defaultSocketPath, parseDeviceState, parseErrno } from "../src/wgctl.ts";
+import {
+  buildSetRequest,
+  defaultSocketPath,
+  parseDeviceState,
+  parseErrno,
+  uapiExchange,
+} from "../src/wgctl.ts";
 
 const KEY = "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=";
 const PRIVATE = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=";
@@ -114,5 +124,36 @@ describe("defaultSocketPath", () => {
     expect(defaultSocketPath("wave0", "win32")).toBe(
       "\\\\.\\pipe\\ProtectedPrefix\\Administrators\\WireGuard\\wave0",
     );
+  });
+});
+
+describe("@t172 uapiExchange", () => {
+  // A call that never returns would hold up every later netmap.
+  test("gives up on a wireguard-go that does not answer", async () => {
+    const path =
+      process.platform === "win32"
+        ? "\\\\.\\pipe\\wave-uapi-silent"
+        : join(await mkdtemp(join(tmpdir(), "wave-uapi-")), "wg.sock");
+    const open: Socket[] = [];
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      open.push(socket);
+    });
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    // A watchdog of its own: without the timeout the call never returns, the
+    // test runner's limit would skip `finally`, and the open server would keep
+    // the whole run alive.
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const stuck = new Promise<never>((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error("still waiting for an answer after 2 s")), 2_000);
+    });
+    try {
+      const call = uapiExchange(path, "get=1\n\n", 30);
+      await expect(Promise.race([call, stuck])).rejects.toThrow("did not answer in time");
+    } finally {
+      clearTimeout(watchdog);
+      for (const socket of open) socket.destroy();
+      server.close();
+    }
   });
 });

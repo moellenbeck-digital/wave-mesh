@@ -44,8 +44,12 @@ services:
     #   +20 s  iptables und ip6tables erkennen, falls noch nicht bekannt
     #   +80 s  Sperre setzen: 2 Familien × 4 Aufrufe × 10 s -- Lesen und
     #          Schreiben, auf Kerneln ohne conntrack (DSM 7) noch einmal
-    #   = 110 s; für bis zu 3 Tunnel 330 s, dazu 30 s für DNS und Sockets.
-    stop_grace_period: 360s
+    #    +4 s  gelingt das nicht: Peers entfernen, 2 Aufrufe an WireGuard × 2 s
+    #   +94 s  war die Netzkarte nicht fertig: noch einmal 10 s warten, dann
+    #          erneut sperren (80 s) und Peers entfernen (4 s)
+    #   = 208 s; für bis zu 3 Tunnel 624 s, dazu 30 s für DNS und Sockets.
+    # Normal endet der Daemon sofort.
+    stop_grace_period: 654s
     network_mode: "service:net"
     depends_on: [net]
     cap_add: [NET_ADMIN, NET_RAW]

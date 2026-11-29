@@ -6,9 +6,19 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
-- iOS-Bedienungstest: Schalter werden vor dem Tippen vollständig zwischen Navigations- und Tab-Leiste gescrollt. So trifft der Test bei zwei Waves nicht versehentlich „Trennen“. Die Prüfungen für unabhängiges Pausieren bleiben erhalten.
+### Fehlerbehebungen
 
+- iOS-Bedienungstest: Schalter werden vor dem Tippen vollständig zwischen Navigations- und Tab-Leiste gescrollt. So trifft der Test bei zwei Waves nicht versehentlich „Trennen“. Die Prüfungen für unabhängiges Pausieren bleiben erhalten.
 - iOS-Einreichung: Apples aktueller Status `READY_FOR_DISTRIBUTION` wird als bereits veröffentlicht erkannt. Update-Texte werden dadurch auch nach der Freigabe von 0.18.1 gesetzt.
+- **Sperre aus dem Tunnel: Lücken beim Anhalten, bei `down` und `up` und beim Entfernen von Peers geschlossen
+  (#172):** Beim Anhalten sperrt der Daemon ein zweites Mal, bevor er endet, wenn eine Netzkarte noch geschrieben
+  wurde, und entfernt alle Peers, wenn er nicht sperren kann. Eine laufende Netzkarte schreibt danach keine neuen
+  Peers mehr. Was ein angehaltener Tunnel verspätet schreibt, schreibt sein Nachfolger neu. Peers und Adressen, die
+  eine Netzkarte wegnimmt, werden vor dem Filter entfernt. Eine Ablehnung von `iptables-nft` durch den Kernel gilt
+  nicht mehr als vorübergehend.
+- **Längere Zeit zum Anhalten:** `stop_grace_period` des Daemons auf der Synology steht auf 654 s (vorher 360 s), die
+  systemd-Unit bekommt `TimeoutStopSec=654`. Normal endet der Daemon sofort. Bestehende Linux-Installationen bekommen
+  den Wert erst mit erneutem `sudo wave install`.
 
 ---
 

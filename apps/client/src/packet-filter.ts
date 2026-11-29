@@ -200,9 +200,10 @@ const said = (error: unknown): string => (error instanceof Error ? error.message
  * policy must not read as an enforced one.
  *
  * The forwarding gate follows each family on its own: opened once that
- * family's rules are in, shut when they are refused. A family without any tool
- * has no gate to shut; it is reported as before, and only an unanswered
- * question about the tool counts as "could not be shut".
+ * family's rules are in (unless `keepShut`, or `mayOpen` says no by then),
+ * shut when they are refused. A family without any tool has no gate to shut; it
+ * is reported as before, and only an unanswered question about the tool counts
+ * as "could not be shut".
  */
 export async function syncIptablesFilter(
   netfilter: IptablesNetfilter,
@@ -211,6 +212,8 @@ export async function syncIptablesFilter(
   hasIpv6: () => boolean = ipv6Present,
   forwards: Forwards = systemForwards,
   log: (message: string) => void = console.log,
+  keepShut = false,
+  mayOpen: () => boolean = () => true,
 ): Promise<FilterResult> {
   const problems: string[] = [];
   let held = false;
@@ -246,6 +249,8 @@ export async function syncIptablesFilter(
       }
       continue;
     }
+    // Asked per family and last of all: the rules above take their time.
+    if (keepShut || !mayOpen()) continue;
     try {
       await openIptablesGate(tool, iface);
     } catch (error) {

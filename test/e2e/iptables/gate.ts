@@ -351,7 +351,7 @@ async function daemonRounds(variant: Variant) {
       syncRoutes: async () => ({ added: [], removed: [] }),
     } as unknown as LinuxLink;
     const tunnel = new Tunnel(
-      { interfaceName: "wave0", nodeKey: { privateKey: "key" } } as unknown as Profile,
+      { interfaceName: "wave0", nodeKey: { privateKey: "key" }, localServices: [] } as unknown as Profile,
       {
         getDevice: async () => ({ privateKey: "key", listenPort: 1, peers: [] }),
         setDevice: async () => {},

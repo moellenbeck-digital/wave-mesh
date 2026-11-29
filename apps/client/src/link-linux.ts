@@ -16,6 +16,7 @@ import {
   type DnsResult,
   type DnsSettings,
   diffAddresses,
+  type FilterOptions,
   type FilterResult,
   firstLine,
   type InputRunner,
@@ -133,7 +134,11 @@ export class LinuxLink implements LinkBackend {
   }
 
   /** Whatever is on the interface is replaced whole; see packet-filter.ts. */
-  async syncFilter(iface: string, rules: FilterRule[] | null): Promise<FilterResult> {
+  async syncFilter(
+    iface: string,
+    rules: FilterRule[] | null,
+    { keepShut = false, mayOpen = () => true }: FilterOptions = {},
+  ): Promise<FilterResult> {
     let backend: Netfilter;
     try {
       backend = await this.netfilter();
@@ -146,7 +151,16 @@ export class LinuxLink implements LinkBackend {
         : { enforced: false, reason: error instanceof Error ? error.message : String(error) };
     }
     if (backend.kind === "iptables") {
-      return syncIptablesFilter(backend, iface, rules, this.hasIpv6, this.forwards, this.log);
+      return syncIptablesFilter(
+        backend,
+        iface,
+        rules,
+        this.hasIpv6,
+        this.forwards,
+        this.log,
+        keepShut,
+        mayOpen,
+      );
     }
     if (backend.kind === "none") {
       if (backend.transient && this.forwardsAny(iface)) {
@@ -156,7 +170,8 @@ export class LinuxLink implements LinkBackend {
       return rules === null ? { enforced: true } : { enforced: false, reason: backend.reason };
     }
     // One document: the gate opens in the commit that installs the policy.
-    const result = await this.nft(["-f", "-"], nftFilterRuleset(iface, rules) + nftGate(iface, false));
+    const opening = keepShut || !mayOpen() ? "" : nftGate(iface, false);
+    const result = await this.nft(["-f", "-"], nftFilterRuleset(iface, rules) + opening);
     if (result.code === 0) return { enforced: true };
     // Without nft there is no table an earlier policy could have left, so
     // "no policy" is already true -- and saying otherwise would have the

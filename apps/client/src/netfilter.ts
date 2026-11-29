@@ -105,9 +105,26 @@ const TRANSIENT =
  */
 const NO_NF_TABLES = /could not fetch rule set generation id/i;
 
+/**
+ * And one more: the nftables flavour ends a commit the kernel refused with exit
+ * code 4 as well. A rule it will not take for want of such a thing here will
+ * not be taken next time either. Other errors of a commit stay transient, and
+ * so does a commit that names one of these *and* one of the words above.
+ */
+const RULE_REFUSED =
+  /\brule_(?:insert|append) failed \((?:no such file or directory|operation not supported|invalid argument)\)/i;
+
 /** A failure that says nothing about what this machine can do: the next try may well work. */
 export const isTransient = (result: CommandResult): boolean =>
-  TRANSIENT.test(result.stderr) || (result.code === 4 && !NO_NF_TABLES.test(result.stderr));
+  TRANSIENT.test(result.stderr) ||
+  (result.code === 4 && !NO_NF_TABLES.test(result.stderr) && !RULE_REFUSED.test(result.stderr));
+
+/** A tool's complaint in one line. The nftables flavour puts the reason under its own name. */
+export function complaint(stderr: string): string {
+  const [first = "", second] = stderr.trim().split("\n");
+  const name = first.trimEnd();
+  return name.endsWith(":") && second ? firstLine(`${name} ${second.trim()}`) : firstLine(first);
+}
 
 /**
  * The distribution's own `iptables` first: where it works, it is the one the
@@ -275,14 +292,14 @@ export async function syncChains(tool: IptablesTool, table: string, chains: Chai
   const listing = await tool.run(["-t", table, "-S"]);
   if (listing.code !== 0) {
     if (chains.every((spec) => spec.rules === null) && NO_TABLE.test(listing.stderr)) return;
-    throw new ToolError(`${tool.name} cannot read the ${table} table: ${firstLine(listing.stderr)}`, listing);
+    throw new ToolError(`${tool.name} cannot read the ${table} table: ${complaint(listing.stderr)}`, listing);
   }
   const document = restoreDocument(table, listing.stdout, chains);
   if (!document) return;
   const result = await tool.restore(["--noflush"], document);
   if (result.code !== 0) {
     throw new ToolError(
-      `${tool.name}-restore refused the ${table} rules: ${firstLine(result.stderr)}`,
+      `${tool.name}-restore refused the ${table} rules: ${complaint(result.stderr)}`,
       result,
     );
   }
