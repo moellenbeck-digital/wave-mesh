@@ -19,11 +19,19 @@ test("an unresponsive UAPI cannot leave status collection pending forever", asyn
     });
   });
   await new Promise<void>((resolve) => server.listen(path, resolve));
+  // Its own guard: without the timeout this would hang, and `finally` never run.
+  let guard: ReturnType<typeof setTimeout> | undefined;
+  const hung = new Promise<never>((_, reject) => {
+    guard = setTimeout(() => reject(new Error("the exchange never ended")), 2_000);
+  });
   try {
-    await expect(uapiExchange(path, "get=1\n\n", 30)).rejects.toThrow("did not answer in time");
+    await expect(Promise.race([uapiExchange(path, "get=1\n\n", 30), hung])).rejects.toThrow(
+      "did not answer in time",
+    );
     await closed.promise;
     expect(sockets.size).toBe(0);
   } finally {
+    clearTimeout(guard);
     for (const socket of sockets) socket.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(dir, { recursive: true, force: true });

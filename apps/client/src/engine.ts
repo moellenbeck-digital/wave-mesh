@@ -660,6 +660,8 @@ export class Tunnel {
   private linking: Promise<unknown> = Promise.resolve();
   /** And so are the names. */
   private resolving: Promise<unknown> = Promise.resolve();
+  /** The newest netmap's addresses, routes, names or local services are not all set. */
+  private unfinished = false;
   /** What the last removal of all peers failed with, so a retry does not repeat it. */
   private removalSaid?: string;
   /** Which start made this tunnel; see {@link removeInterface}. */
@@ -755,6 +757,7 @@ export class Tunnel {
     // The interface may be a newer tunnel's by then.
     if (this.stopped) return result;
     this.netmap = netmap;
+    this.unfinished = true;
     this.syncRelay(netmap);
     try {
       await this.magic.setPeers(
@@ -780,14 +783,20 @@ export class Tunnel {
     result.peersUpserted = update.upsert.length;
     result.peersRemoved = removed + update.remove.length;
 
+    await this.setUpBehindPeers(netmap, result);
+
+    return result;
+  }
+
+  /** What a netmap asks for once the filter and the peers are written. */
+  private async setUpBehindPeers(netmap: Netmap, result?: ApplyResult): Promise<void> {
     await this.inLinkTurn(() => this.syncInterface(netmap, result));
     // After the addresses exist: the resolver binds to one of them.
     await this.inResolverTurn(async () => {
       if (!this.stopped) await this.syncDns(netmap);
     });
     await this.updateLocalServices(this.state.localServices);
-
-    return result;
+    if (netmap === this.netmap) this.unfinished = false;
   }
 
   /** The interface up, with the netmap's addresses and routes. */
@@ -1111,7 +1120,14 @@ export class Tunnel {
     }
     this.filterRetry = setTimeout(() => {
       this.filterRetry = undefined;
-      this.writeAgain(() => this.configureDevice());
+      this.writeAgain(async () => {
+        await this.configureDevice();
+        // A netmap that failed before the peers were in never got further.
+        if (!this.unfinished || this.stopped) return;
+        void this.setUpBehindPeers(this.netmap as Netmap).catch((error) => {
+          this.log(`netmap retry failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      });
     }, this.filterRetryDelay);
     this.filterRetryDelay = Math.min(this.filterRetryDelay * 2, FILTER_RETRY_MAX_MS);
   }

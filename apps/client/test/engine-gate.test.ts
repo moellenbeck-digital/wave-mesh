@@ -1702,3 +1702,99 @@ describe("a tunnel that has been stopped sets nothing up", () => {
     await tunnel.stop();
   });
 });
+
+/** Review of #176, listed on #177: the remaining checks, and what a retry catches up on. */
+describe("a stopped tunnel retries and reads nothing", () => {
+  test("a netmap stopped before the device is touched does not read it", async () => {
+    const hung = latch();
+    let asked = false;
+    let reads = 0;
+    const { tunnel } = harness(
+      () => ({ enforced: true }),
+      60_000,
+      async () => {
+        asked = true;
+        await hung.waiting;
+      },
+      { read: () => void reads++ },
+    );
+    const applying = tunnel.apply(netmapWith(rules(80)));
+    await until(() => asked);
+    await tunnel.stop();
+    const before = reads;
+    hung.release();
+    await applying;
+    expect(reads).toBe(before);
+  });
+
+  test("a takeaway that fails after the stop writes no filter and sets no retry", async () => {
+    const hung = latch();
+    let writing = false;
+    let fail = false;
+    const { tunnel, events } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      stopWaitMs: 10,
+      write: async () => {
+        if (!fail) return;
+        writing = true;
+        await hung.waiting;
+        throw new Error("wireguard-go hung up");
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80)));
+    fail = true;
+    const applying = tunnel.apply(netmapWith(rules(443), 2, []));
+    applying.catch(() => {});
+    await until(() => writing);
+    await tunnel.stop();
+    fail = false;
+    hung.release();
+    await expect(applying).rejects.toThrow("hung up");
+    await Bun.sleep(20);
+    expect(events.filter((event) => event.startsWith("filter 443"))).toEqual([]);
+    expect((tunnel as unknown as { filterRetry?: unknown }).filterRetry).toBeUndefined();
+  });
+
+  test("a writing over that waited for its turn does nothing once stopped", async () => {
+    const hung = latch();
+    let holds = 0;
+    const { tunnel } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      stopWaitMs: 10,
+      hold: () => {
+        holds++;
+        return null;
+      },
+    });
+    // Something else holds the turn; no netmap yet, so a writing over would shut.
+    Object.assign(tunnel as object, { configuring: hung.waiting });
+    (tunnel as unknown as { writeOver: () => void }).writeOver();
+    await tunnel.stop();
+    const before = holds;
+    hung.release();
+    await Bun.sleep(20);
+    // One more: the stop shutting again behind what finished late. Not two.
+    expect(holds).toBe(before + 1);
+  });
+
+  test("a retry that gets the peers in sets up what the netmap never reached", async () => {
+    let failures = 1;
+    const reconciled: number[] = [];
+    const { tunnel, linked } = harness(() => ({ enforced: true }), 5, undefined, {
+      write: () => {
+        if (failures-- > 0) throw new Error("wireguard-go hung up");
+      },
+    });
+    Object.assign(tunnel, {
+      localListeners: {
+        policy: () => {},
+        reconcile: async (_mappings: unknown, netmap: Netmap) => void reconciled.push(netmap.version),
+        close: async () => {},
+      },
+    });
+    await expect(tunnel.apply(netmapWith(rules(80)))).rejects.toThrow("hung up");
+    expect(linked).toEqual([]);
+    await until(() => reconciled.length === 1);
+    expect(linked).toEqual(["up", "addresses", "routes"]);
+    expect(reconciled).toEqual([1]);
+    await tunnel.stop();
+  });
+});

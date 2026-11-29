@@ -2102,6 +2102,9 @@ Was daran festliegt:
     hat. Läuft die Entfernung bereits, wartet der neue Start sie ab und sperrt
     danach neu — `link.remove()` nimmt die Sperre mit. Auf macOS ist der Schlüssel
     der gewünschte Name, nicht das `utun`.
+  - **Ein Wiederholversuch holt nach, was die Netzkarte nicht erreicht hat**:
+    scheiterte sie vor oder an den Peers, setzt er danach Adressen, Routen,
+    Namen und lokale Dienste.
   - **Ein aufgegebenes Schreiben der Peers ist nicht vergessen.** Nach
     `PEER_WRITE_MS` beginnt es kein `set` mehr; ein schon begonnenes wird beim
     Anhalten abgewartet (`allWritten()`), und kommt es im laufenden Betrieb an,
