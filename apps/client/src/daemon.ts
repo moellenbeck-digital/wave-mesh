@@ -26,7 +26,7 @@ import {
 } from "@wave/ipc";
 import { ControlClient } from "./api.ts";
 import { certPaths, dueCertificates, issueCertificate, namesOf } from "./certs.ts";
-import { up as bringUp, type EngineOptions, type Tunnel } from "./engine.ts";
+import { up as bringUp, type EngineOptions, removeInterface, type Tunnel } from "./engine.ts";
 import {
   chooseCertificate,
   ExposeListeners,
@@ -95,6 +95,12 @@ export interface DaemonOptions extends Omit<EngineOptions, "controlUrl"> {
 }
 
 const isPipe = (path: string): boolean => path.startsWith("\\\\");
+
+/**
+ * How long a stopping daemon waits for the removal of an interface `down` has
+ * under way, once its gate is dealt with. Out of the reserve in the stop budget.
+ */
+const REMOVAL_WAIT_MS = 5_000;
 
 /** How often the daemon looks for a certificate that has reached its date. */
 const RENEWAL_CHECK_MS = 60 * 60 * 1000;
@@ -197,6 +203,8 @@ export class Daemon {
   private renewals?: ReturnType<typeof setInterval>;
   private exposing?: ReturnType<typeof setInterval>;
   private reconciling: Promise<void> | null = null;
+  /** Tunnels being stopped, `down`'s too: {@link stop} waits for them. */
+  private readonly ending = new Set<{ stopped: Promise<void>; removed: Promise<void> }>();
   private readingStatus?: Promise<Status>;
   private publishing?: Promise<void>;
   private publishAgain = false;
@@ -529,9 +537,22 @@ export class Daemon {
     void this.publish();
   }
 
-  private async stopTunnel(tunnel: Tunnel): Promise<void> {
-    await tunnel.stop();
-    await (this.options.link ?? platformLink()).remove(tunnel.linkName).catch(() => {});
+  /** Stops a tunnel and takes its interface away, where that is still its own. */
+  private stopTunnel(tunnel: Tunnel): Promise<void> {
+    const stopped = tunnel.stop();
+    const removed = stopped.then(() =>
+      removeInterface(
+        this.options.link ?? platformLink(),
+        tunnel.linkName,
+        { interfaceName: tunnel.state?.interfaceName ?? tunnel.linkName, tunnel },
+        this.log,
+      ).catch(() => {}),
+    );
+    const ending = { stopped, removed };
+    this.ending.add(ending);
+    const done = () => void this.ending.delete(ending);
+    removed.then(done, done);
+    return removed;
   }
 
   async down(wanted?: string): Promise<Notice | null> {
@@ -1403,5 +1424,27 @@ export class Daemon {
     for (const runtime of this.runtimes.values()) runtime.cancel?.abort();
     for (const runtime of this.runtimes.values()) await runtime.expose?.close();
     for (const runtime of this.runtimes.values()) await runtime.tunnel?.stop();
+    await this.awaitEnding();
+  }
+
+  /**
+   * A tunnel `down` is still stopping is no longer in its runtime, and the
+   * process must not end before its gate is shut. The removal of its interface
+   * is given a moment more, not waited for without end: the gate is what counts,
+   * and the time a service manager gives is reckoned from the stops.
+   */
+  private async awaitEnding(): Promise<void> {
+    // A set walked while it grows is walked to its end: `down` may still add to it.
+    for (const { stopped } of this.ending) {
+      await stopped.catch((error) => this.log(`a tunnel did not stop cleanly: ${error}`));
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled([...this.ending].map((ending) => ending.removed)),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, REMOVAL_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
   }
 }

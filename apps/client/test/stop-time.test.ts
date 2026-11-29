@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { STOP_WAIT_MS } from "../src/engine.ts";
+import { STOP_DEADLINE_MS, STOP_WAIT_MS } from "../src/engine.ts";
 import { STOP_TIMEOUT_SECONDS, systemdService } from "../src/install.ts";
 import { XTABLES_WAIT_SECONDS } from "../src/netfilter.ts";
 import { UAPI_TIMEOUT_MS } from "../src/wgctl.ts";
@@ -15,21 +15,21 @@ const TUNNELS = 3;
 /** What is left for the DNS revert, the sockets and the container runtime. */
 const RESERVE_S = 30;
 
-// Per family: list, then write; on a kernel without conntrack both again.
-const gate = 2 * 4 * XTABLES_WAIT_SECONDS;
 // Where the gate cannot be shut: the device is read and the peers are removed.
 const removal = (2 * UAPI_TIMEOUT_MS) / 1000;
 
 const perTunnel = {
-  // A netmap that is still being written.
-  netmap: STOP_WAIT_MS / 1000,
-  // iptables and ip6tables not remembered yet: one call each waits for the lock.
-  detect: 2 * XTABLES_WAIT_SECONDS,
-  gate,
+  // Everything a stop tries, each try cut off where the deadline passes.
+  deadline: STOP_DEADLINE_MS / 1000,
+  // One removal of the peers may begin just before it, and runs to its end.
   removal,
-  // The netmap was not in time: waited for once more, then all of it again.
-  again: STOP_WAIT_MS / 1000 + gate + removal,
 };
+
+/** What has to fit into the deadline for the retry to be worth anything. */
+// Per family: list, then write; on a kernel without conntrack both again.
+const gate = 2 * 4 * XTABLES_WAIT_SECONDS;
+// iptables and ip6tables not remembered yet: one call each waits for the lock.
+const detect = 2 * XTABLES_WAIT_SECONDS;
 const worstCaseS = Object.values(perTunnel).reduce((a, b) => a + b, 0) * TUNNELS + RESERVE_S;
 
 const compose = readFileSync(new URL("../../../deploy/synology/docker-compose.yml", import.meta.url), "utf8");
@@ -45,8 +45,14 @@ const service = (name: string): string => {
 
 describe("@t172 stopping the daemon in deploy/synology", () => {
   test("the worst case adds up as the compose file says", () => {
-    expect(perTunnel).toEqual({ netmap: 10, detect: 20, gate: 80, removal: 4, again: 94 });
+    expect(perTunnel).toEqual({ deadline: 204, removal: 4 });
     expect(worstCaseS).toBe(654);
+  });
+
+  // A netmap that hangs, and a whole second try at the gate after a first one
+  // that waited the lock out on every call.
+  test("the deadline holds two full tries at the gate", () => {
+    expect(STOP_DEADLINE_MS / 1000).toBeGreaterThanOrEqual(STOP_WAIT_MS / 1000 + detect + 2 * gate);
   });
 
   test("stop_grace_period covers the worst case", () => {

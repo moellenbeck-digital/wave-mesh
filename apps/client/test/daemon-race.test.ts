@@ -13,6 +13,9 @@ const attempts: string[] = [];
 let release: (() => void) | null = null;
 /** What a test makes the next `up` do instead of waiting for approval. */
 let script: ((options: UpOptions) => Promise<void>) | null = null;
+/** What the tunnels of a test answer besides: how they stop, whether a newer one has the interface. */
+let stopOf: (() => Promise<void>) | null = null;
+let superseded = false;
 
 interface UpOptions {
   controlUrl: string;
@@ -52,7 +55,8 @@ mock.module("../src/engine.ts", () => ({
       linkName: "wave0",
       currentNetmap: () => undefined,
       snapshot: async () => undefined,
-      stop: async () => {},
+      stop: () => stopOf?.() ?? Promise.resolve(),
+      superseded: () => superseded,
     };
   },
 }));
@@ -205,6 +209,70 @@ describe("a control server that cannot be reached", () => {
       expect(signal?.aborted).toBe(true);
     } finally {
       script = null;
+    }
+  });
+
+  /** A stop that ends only when released; asked twice, it is one stop, as in a tunnel. */
+  function slowStop() {
+    let release: (() => void) | undefined;
+    let stop: Promise<void> | undefined;
+    stopOf = () => {
+      stop ??= new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return stop;
+    };
+    return { release: () => release?.(), asked: () => release !== undefined };
+  }
+
+  // A signal while `down` is still at it: the tunnel has left its runtime, and
+  // the process must not end before its gate is shut.
+  test("stopping the daemon waits for a stop `down` has under way", async () => {
+    const daemon = await daemonWith("http://one.example");
+    script = async () => {};
+    const slow = slowStop();
+    try {
+      await daemon.up();
+      const ending = daemon.down();
+      for (let i = 0; i < 200 && !slow.asked(); i++) await Bun.sleep(5);
+      expect(slow.asked()).toBe(true);
+      let stopped = false;
+      const stopping = daemon.stop().then(() => {
+        stopped = true;
+      });
+      await Bun.sleep(30);
+      expect(stopped).toBe(false);
+      slow.release();
+      await Promise.all([ending, stopping]);
+      expect(stopped).toBe(true);
+    } finally {
+      script = null;
+      stopOf = null;
+    }
+  });
+
+  test("`down` leaves the interface where a newer tunnel has it", async () => {
+    const statePath = join(await mkdtemp(join(tmpdir(), "wave-taken-")), "state.json");
+    await ensureProfile(statePath, "http://one.example");
+    const removed: string[] = [];
+    const daemon = new Daemon({
+      statePath,
+      log: () => {},
+      link: { remove: async (name: string) => void removed.push(name) } as never,
+    });
+    script = async () => {};
+    try {
+      await daemon.up();
+      superseded = true;
+      await daemon.down();
+      expect(removed).toEqual([]);
+      superseded = false;
+      await daemon.up();
+      await daemon.down();
+      expect(removed).toEqual(["wave0"]);
+    } finally {
+      script = null;
+      superseded = false;
     }
   });
 
