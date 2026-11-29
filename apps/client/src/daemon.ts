@@ -193,6 +193,8 @@ export class Daemon {
   private renewals?: ReturnType<typeof setInterval>;
   private exposing?: ReturnType<typeof setInterval>;
   private reconciling: Promise<void> | null = null;
+  /** Tunnels being stopped, `down`'s too: {@link stop} waits for them. */
+  private readonly ending = new Set<Promise<void>>();
 
   constructor(private readonly options: DaemonOptions) {}
 
@@ -494,9 +496,15 @@ export class Daemon {
     void this.publish();
   }
 
-  private async stopTunnel(tunnel: Tunnel): Promise<void> {
-    await tunnel.stop();
-    await (this.options.link ?? platformLink()).remove(tunnel.linkName).catch(() => {});
+  private stopTunnel(tunnel: Tunnel): Promise<void> {
+    const ending = (async () => {
+      await tunnel.stop();
+      await (this.options.link ?? platformLink()).remove(tunnel.linkName).catch(() => {});
+    })();
+    this.ending.add(ending);
+    const done = () => void this.ending.delete(ending);
+    ending.then(done, done);
+    return ending;
   }
 
   async down(wanted?: string): Promise<Notice | null> {
@@ -1271,10 +1279,13 @@ export class Daemon {
     for (const runtime of this.runtimes.values()) runtime.cancel?.abort();
     for (const runtime of this.runtimes.values()) await runtime.expose?.close();
     // All at once: one that hangs must not use up the time the others have to
-    // shut their gates before this process is killed.
-    const stopped = await Promise.allSettled(
-      [...this.runtimes.values()].map((runtime) => runtime.tunnel?.stop()),
-    );
+    // shut their gates before this process is killed. A tunnel `down` is still
+    // stopping is no longer in its runtime, and the process must not end before
+    // its gate is shut either.
+    const stopped = await Promise.allSettled([
+      ...[...this.runtimes.values()].map((runtime) => runtime.tunnel?.stop()),
+      ...this.ending,
+    ]);
     for (const outcome of stopped) {
       if (outcome.status === "rejected") this.log(`a tunnel did not stop cleanly: ${outcome.reason}`);
     }

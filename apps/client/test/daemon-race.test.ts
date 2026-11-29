@@ -242,6 +242,40 @@ describe("a control server that cannot be reached", () => {
     }
   });
 
+  // A signal while `down` is still at it: the tunnel has left its runtime, and
+  // the process must not end before its gate is shut.
+  test("stopping the daemon waits for a stop `down` has under way", async () => {
+    const daemon = await daemonWith("http://one.example");
+    let release: (() => void) | undefined;
+    let stop: Promise<void> | undefined;
+    script = async () => {};
+    // As a tunnel does it: asked twice, it is one stop.
+    stopOf = () => {
+      stop ??= new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return stop;
+    };
+    try {
+      await daemon.up();
+      const ending = daemon.down();
+      for (let i = 0; i < 200 && !release; i++) await Bun.sleep(5);
+      expect(release).toBeDefined();
+      let stopped = false;
+      const stopping = daemon.stop().then(() => {
+        stopped = true;
+      });
+      await Bun.sleep(30);
+      expect(stopped).toBe(false);
+      release?.();
+      await Promise.all([ending, stopping]);
+      expect(stopped).toBe(true);
+    } finally {
+      script = null;
+      stopOf = null;
+    }
+  });
+
   test("does not hold up the waves at servers that are up", async () => {
     const daemon = await daemonWith("http://down.example", "http://fine.example");
     script = async (options) => {
