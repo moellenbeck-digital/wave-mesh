@@ -54,15 +54,20 @@ export const spawnWithInputFile =
     const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
-    const dir = await mkdtemp(join(tmpdir(), "wave-"));
-    const path = join(dir, "input");
+    let dir: string | undefined;
     try {
+      dir = await mkdtemp(join(tmpdir(), "wave-"));
+      const path = join(dir, "input");
       await writeFile(path, input, { mode: 0o600 });
       return await spawnRunner(binary)(args.map((arg) => (arg === "-" ? path : arg)));
     } catch (error) {
-      return { code: 127, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
+      // 127 means the tool is not there, and only that: a full disk must not
+      // read as "no filter on this machine".
+      const missing = (error as { code?: string }).code === "ENOENT" && dir !== undefined;
+      const stderr = error instanceof Error ? error.message : String(error);
+      return { code: missing ? 127 : 1, stdout: "", stderr };
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   };
 
@@ -75,6 +80,13 @@ export interface FilterResult {
   enforced: boolean;
   /** Why not, when not. */
   reason?: string;
+  /**
+   * Only where the filter failed and forwarding is at stake (Linux), and a
+   * reason to try again. "held": nothing is forwarded from the interface until
+   * the filter is in. "open": that could not be assured either, so the tunnel
+   * must not be given any peer.
+   */
+  forwarding?: "held" | "open";
 }
 
 /** The first line of a tool's complaint, short enough for a log line. */
@@ -119,6 +131,14 @@ export interface LinkBackend {
    * the wave has given up.
    */
   syncRoutes(iface: string, desired: string[]): Promise<{ added: string[]; removed: string[] }>;
+  /**
+   * Shuts forwarding from the interface until {@link syncFilter} succeeds
+   * (forward-gate.ts); the interface need not exist yet. Returns null when
+   * nothing can be forwarded from it unjudged -- shut, or this machine neither
+   * forwards nor filters -- and otherwise why, for the caller to try again.
+   * Never throws. Absent where wave forwards nothing (macOS, Windows).
+   */
+  holdForwarding?(iface: string): Promise<string | null>;
   /** Tears the interface down; a missing interface is not an error. */
   remove(iface: string): Promise<void>;
   /**
@@ -144,7 +164,8 @@ export interface LinkBackend {
   revertDns(iface: string, dns: DnsSettings): Promise<void>;
   /**
    * Lets in over this interface only what the wave's policy names (M7, stage
-   * two), or everything again with `rules` null. Never throws: a filter that
+   * two), or everything again with `rules` null. Success opens what
+   * {@link holdForwarding} shut; a failure shuts it. Never throws: a filter that
    * cannot be installed must not take the tunnel down, it has to be said --
    * who may reach the device is still limited by the netmap.
    */

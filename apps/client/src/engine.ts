@@ -13,14 +13,14 @@ import { ControlClient, verifyNetmap } from "./api.ts";
 import { ControlSocket, type ControlSocketOptions } from "./control-socket.ts";
 import { dnsFingerprint, planDns } from "./dns-plan.ts";
 import { findTool } from "./install.ts";
-import { type DnsSettings, interfaceIndex, type LinkBackend } from "./link.ts";
+import { type DnsSettings, type FilterResult, interfaceIndex, type LinkBackend } from "./link.ts";
 import { nameFilePath, pidFilePath, RUN_DIR } from "./link-darwin.ts";
 import { platformLink } from "./link-platform.ts";
 import { pidFilePath as windowsPidFilePath, runDir as windowsRunDir } from "./link-windows.ts";
 import { desiredAddresses, desiredRoutes, planDeviceUpdate } from "./reconcile.ts";
 import { type RetryOptions, retrying, sleep } from "./retry.ts";
 import { ensureProfile, type Profile, profileKey, updateProfile } from "./state.ts";
-import { defaultSocketPath, uapiReady, WgControl } from "./wgctl.ts";
+import { defaultSocketPath, type SetDeviceRequest, uapiReady, WgControl } from "./wgctl.ts";
 import { findWireguardGo, missingMessage } from "./wireguard-go.ts";
 
 /** 1280 is the largest size that survives any path, relays included. */
@@ -30,6 +30,12 @@ const STUN_REFRESH_MS = 60_000;
 /** How long to wait for a path before trying a fresh source port. */
 const REBIND_INTERVAL_MS = 10_000;
 const MAX_REBINDS = 3;
+/** A filter that failed while forwarding is at stake is tried again, netmap or not. */
+const FILTER_RETRY_MS = 5_000;
+const FILTER_RETRY_MAX_MS = 60_000;
+/** The first and the longest wait for the forwarding gate before a tunnel is made. */
+const HOLD_RETRY_MS = 1_000;
+const HOLD_RETRY_MAX_MS = 30_000;
 
 export interface EngineOptions {
   statePath: string;
@@ -71,6 +77,11 @@ export interface EngineOptions {
    * than "failed".
    */
   onControlWait?: (wait: ControlWait | null) => void;
+  /**
+   * Forwarding from the interface cannot be shut yet, so nothing is brought up
+   * and the next try is waiting; null once it is shut.
+   */
+  onForwardingWait?: (reason: string | null) => void;
   /** Passed to the control socket; see ControlSocketOptions (D13). */
   hello?: ControlSocketOptions["hello"];
   onUpdate?: ControlSocketOptions["onUpdate"];
@@ -542,6 +553,11 @@ export class Tunnel {
   /** What the link was last told, so a change is seen and exactly that is taken back. */
   private dnsApplied?: DnsSettings;
   private dnsFingerprint = "";
+  /** The filter and the peers are written one netmap at a time, in order. */
+  private configuring: Promise<unknown> = Promise.resolve();
+  private filterRetry?: ReturnType<typeof setTimeout>;
+  private filterRetryDelay: number;
+  private stopped = false;
 
   constructor(
     readonly state: Profile,
@@ -556,7 +572,10 @@ export class Tunnel {
     readonly linkName: string = state.interfaceName,
     private readonly link: LinkBackend = platformLink(),
     private readonly dnsEnabled: boolean = true,
-  ) {}
+    private readonly filterRetryMs: number = FILTER_RETRY_MS,
+  ) {
+    this.filterRetryDelay = filterRetryMs;
+  }
 
   currentNetmap(): Netmap | undefined {
     return this.netmap;
@@ -573,13 +592,18 @@ export class Tunnel {
   async apply(netmap: Netmap): Promise<ApplyResult> {
     this.netmap = netmap;
     this.syncRelay(netmap);
-    await this.magic.setPeers(
-      netmap.peers.map((peer) => ({
-        nodeKey: peer.nodeKey,
-        discoKey: peer.discoKey,
-        candidates: peer.candidates.map((candidate) => ({ ip: candidate.ip, port: candidate.port })),
-      })),
-    );
+    try {
+      await this.magic.setPeers(
+        netmap.peers.map((peer) => ({
+          nodeKey: peer.nodeKey,
+          discoKey: peer.discoKey,
+          candidates: peer.candidates.map((candidate) => ({ ip: candidate.ip, port: candidate.port })),
+        })),
+      );
+    } catch (error) {
+      await this.holdForUnapplied(netmap);
+      throw error;
+    }
 
     // Punching comes before the WireGuard and routing work: every millisecond
     // spent here widens the gap between the two sides starting to punch, and
@@ -587,21 +611,7 @@ export class Tunnel {
     if (netmap.self.candidates.length > 0) this.magic.enableProbing();
     for (const [nodeId, candidates] of [...this.pendingHints]) this.punch(nodeId, candidates);
 
-    // Before WireGuard learns a new peer, so there is no moment in which it can
-    // send and the ports it may use are not yet in place.
-    await this.syncFilter(netmap);
-
-    const current = await this.wg.getDevice();
-    const update = planDeviceUpdate(
-      current,
-      netmap,
-      { privateKey: this.state.nodeKey.privateKey, listenPort: this.wireguardPort },
-      (peer) => {
-        const endpoint = this.magic.endpointForWireguard(peer.nodeKey);
-        return endpoint ? formatEndpoint(endpoint) : undefined;
-      },
-    );
-    await this.wg.setDevice(update);
+    const { update, peers } = await this.inTurn(() => this.configureDevice());
 
     await this.link.setUp(this.linkName, this.mtu);
     const addresses = await this.link.syncAddresses(this.linkName, desiredAddresses(netmap));
@@ -611,7 +621,7 @@ export class Tunnel {
 
     return {
       version: netmap.version,
-      peers: netmap.peers.length,
+      peers,
       peersUpserted: update.upsert.length,
       peersRemoved: update.remove.length,
       addressesAdded: addresses.added,
@@ -621,25 +631,104 @@ export class Tunnel {
   }
 
   /**
+   * A netmap that failed before its filter was reached: if it changes the
+   * policy, the old one must not go on deciding what is forwarded.
+   */
+  private async holdForUnapplied(netmap: Netmap): Promise<void> {
+    await this.inTurn(async () => {
+      if (JSON.stringify(netmap.packetFilter ?? null) === this.filterApplied) return;
+      this.filterApplied = undefined;
+      await this.link.holdForwarding?.(this.linkName);
+      this.retryFilter(true);
+    });
+  }
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.configuring.then(work);
+    this.configuring = next.catch(() => {});
+    return next;
+  }
+
+  /**
+   * The filter, then the peers -- before WireGuard learns a new peer, so there
+   * is no moment in which it can send and the ports it may use are not yet in
+   * place. Always the newest netmap: one that waited for its turn must not put
+   * an older policy back.
+   *
+   * Where the filter failed *and* forwarding could not be shut, WireGuard gets
+   * no peer at all: that is the one gate left.
+   */
+  private async configureDevice() {
+    // A netmap or a retry that arrives while the tunnel is being stopped must
+    // not open the gate that stop() has just shut.
+    if (this.stopped) return { update: { upsert: [], remove: [] } as SetDeviceRequest, peers: 0 };
+    const netmap = this.netmap as Netmap;
+    const result = await this.syncFilter(netmap);
+    const allowed = result?.forwarding === "open" ? { ...netmap, peers: [] } : netmap;
+    if (allowed !== netmap) {
+      this.log("no peers are configured: forwarding from the tunnel cannot be shut and the policy is not in");
+    }
+    this.retryFilter(Boolean(result?.forwarding));
+
+    const current = await this.wg.getDevice();
+    const update = planDeviceUpdate(
+      current,
+      allowed,
+      { privateKey: this.state.nodeKey.privateKey, listenPort: this.wireguardPort },
+      (peer) => {
+        const endpoint = this.magic.endpointForWireguard(peer.nodeKey);
+        return endpoint ? formatEndpoint(endpoint) : undefined;
+      },
+    );
+    await this.wg.setDevice(update);
+    return { update, peers: allowed.peers.length };
+  }
+
+  /** The next netmap may be hours away; a filter that holds something up does not wait for it. */
+  private retryFilter(needed: boolean): void {
+    if (this.filterRetry) clearTimeout(this.filterRetry);
+    this.filterRetry = undefined;
+    if (!needed || this.stopped) {
+      this.filterRetryDelay = this.filterRetryMs;
+      return;
+    }
+    this.filterRetry = setTimeout(() => {
+      this.filterRetry = undefined;
+      if (this.stopped) return;
+      void this.inTurn(() => this.configureDevice()).catch((error) => {
+        this.log(`policy retry failed: ${error instanceof Error ? error.message : String(error)}`);
+        this.retryFilter(true);
+      });
+    }, this.filterRetryDelay);
+    this.filterRetryDelay = Math.min(this.filterRetryDelay * 2, FILTER_RETRY_MAX_MS);
+  }
+
+  /**
    * The port half of the wave's policy (M7). Said once per change, because the
    * one thing worse than a filter that could not be installed is one that
    * silently was not: who may reach this device is still limited by the
    * netmap, but which ports and which direction is then not.
    */
-  private async syncFilter(netmap: Netmap): Promise<void> {
+  private async syncFilter(netmap: Netmap): Promise<FilterResult | null> {
     const rules = netmap.packetFilter ?? null;
     const wanted = JSON.stringify(rules);
-    if (wanted === this.filterApplied) return;
+    if (wanted === this.filterApplied) return null;
     const result = await this.link.syncFilter(this.linkName, rules);
     // Remembered only once it holds: a filter that failed is tried again with
-    // the next netmap rather than taken for done.
-    if (result.enforced) this.filterApplied = wanted;
+    // the next netmap rather than taken for done. Forgotten on a failure --
+    // going back to the last good policy has to be applied again, because the
+    // failure shut the forwarding gate.
+    this.filterApplied = result.enforced ? wanted : undefined;
+    const held =
+      result.forwarding === "held" ? "; what cannot be filtered is not forwarded from the tunnel" : "";
     const said =
       rules === null
-        ? NO_POLICY
+        ? result.forwarding
+          ? `the filter could not be cleared (${result.reason})${held}`
+          : NO_POLICY
         : result.enforced
           ? `policy enforced: ${rules.length} rule(s) let traffic in`
-          : `policy NOT enforced here (${result.reason}); peers are limited by the netmap, ports are not`;
+          : `policy NOT enforced here (${result.reason}); peers are limited by the netmap, ports are not${held}`;
     if (said !== this.filterSaid) {
       this.log(said);
       // Only under a policy: without one there is nothing to enforce, and the
@@ -651,6 +740,7 @@ export class Tunnel {
       }
     }
     this.filterSaid = said;
+    return result;
   }
 
   /**
@@ -943,6 +1033,14 @@ export class Tunnel {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
+    this.retryFilter(false);
+    // A netmap still being written would open the gate again behind our back.
+    await this.configuring;
+    // Whatever outlives this process -- a wireguard-go that forked away -- must
+    // not keep forwarding until a daemon has applied a policy again.
+    const problem = await this.link.holdForwarding?.(this.linkName);
+    if (problem) this.log(`forwarding from ${this.linkName} could not be shut: ${problem}`);
     if (this.stunTimer) clearInterval(this.stunTimer);
     if (this.rebindTimer) clearInterval(this.rebindTimer);
     if (this.dns) {
@@ -1070,6 +1168,34 @@ export interface Started {
   tunnel?: Tunnel;
 }
 
+/**
+ * Shuts forwarding from the interface before anything can come through it, and
+ * does not go on without: an earlier run may have left the interface up with
+ * its peers, and a connector beside us forwards as soon as there are addresses.
+ * Tried for as long as it takes, or until `signal` says stop.
+ */
+export async function holdUntilShut(
+  link: LinkBackend,
+  iface: string,
+  log: (message: string) => void,
+  options: Pick<EngineOptions, "signal" | "onForwardingWait" | "minBackoffMs" | "maxBackoffMs"> = {},
+): Promise<void> {
+  let delay = options.minBackoffMs ?? HOLD_RETRY_MS;
+  let last: string | undefined;
+  for (;;) {
+    const problem = await link.holdForwarding?.(iface);
+    if (!problem) break;
+    if (problem !== last) {
+      log(`forwarding from ${iface} cannot be shut yet, so it is not brought up (${problem}); trying again`);
+    }
+    last = problem;
+    options.onForwardingWait?.(problem);
+    await sleep(delay, options.signal);
+    delay = Math.min(delay * 2, options.maxBackoffMs ?? HOLD_RETRY_MAX_MS);
+  }
+  if (last !== undefined) options.onForwardingWait?.(null);
+}
+
 /** Enrols, starts the tunnel and keeps it in sync until stopped. */
 export async function up(options: EngineOptions): Promise<Tunnel> {
   const log = options.log ?? noop;
@@ -1081,6 +1207,8 @@ export async function up(options: EngineOptions): Promise<Tunnel> {
     // would bring up the first one's keys.
     key: options.profileKey,
   });
+  // Before enrolment, which may wait for a control server without end.
+  await holdUntilShut(link, initial.interfaceName, log, options);
   const { state, netmap } = await enrol(
     initial,
     options.statePath,

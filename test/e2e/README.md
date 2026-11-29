@@ -209,6 +209,18 @@ xtables-Sperre, zweimal anwenden ändert in `iptables-save` nichts, Dienstports 
 Backend an, alles andere nicht, die Policy in `mangle` wie in `filter`, ein IPv6-Backend
 hin und zurück, und nach dem Anhalten stehen nur noch die fremden Regeln und die Sperre da.
 
+Danach fährt in einem frischen Container `iptables/gate.ts`: die echte Engine
+(`holdUntilShut`, `Tunnel.apply`, `Tunnel.stop`) auf dem echten `LinuxLink`, der Connector
+leitet vom ersten Schritt an weiter, gezählt wird am Backend. Null Pakete beim frischen Start
+vor der ersten Policy, nach einer vom Kernel abgelehnten Policy, bei angehaltenem, neu
+gestartetem und abgestürztem Daemon; danach genau das Erlaubte. Kontrolle ohne Sperre,
+beide Tabellen, eine länger gehaltene xtables-Sperre und `wave-connector guard`.
+Dasselbe mit echtem nft:
+
+```bash
+test/e2e/docker/run.sh fail-closed-nft.sh
+```
+
 ```bash
 ./test/e2e/iptables.sh          # braucht Docker und `bun install`
 ```
@@ -220,7 +232,8 @@ Dienste und ein zweites Gerät. Anmeldung mit Pre-Auth-Key, Dienste aus `WAVE_SE
 Abruf durch Tunnel, Connector und Caddy, ein fremdes Ziel hinter dem Netzraum (das zweite
 Gerät routet es selbst in seinen Tunnel: kein SYN, auch ohne laufenden Connector; ohne die
 Sperre kommt eines an), eine gehaltene xtables-Sperre, eine Policy, die der Connector mit
-iptables-legacy durchsetzt, Neustarts und Abräumen. Der Kernel ist der des Docker-Hosts: ein Lauf hier
+iptables-legacy durchsetzt, Neustarts (die Sperre des Daemons steht, solange er keine
+Netzkarte hat) und Abräumen. Der Kernel ist der des Docker-Hosts: ein Lauf hier
 ersetzt keinen auf dem NAS.
 
 ```bash

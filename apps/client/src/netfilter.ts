@@ -51,7 +51,11 @@ export interface IptablesNetfilter {
   v6Transient?: boolean;
 }
 
-export type Netfilter = { kind: "nft" } | IptablesNetfilter | { kind: "none"; reason: string };
+export type Netfilter =
+  | { kind: "nft" }
+  | IptablesNetfilter
+  /** `transient`: the question went unanswered, which says nothing about this machine. */
+  | { kind: "none"; reason: string; transient?: boolean };
 
 /** A binary that is not there is an answer (127), not an exception. */
 const quietRunner = (binary: string): CommandRunner => {
@@ -152,6 +156,7 @@ export async function detectNetfilter(
         mode === "auto"
           ? `neither nft nor iptables is usable (nft: ${nftSaid}; ${v4.problem})`
           : `iptables is not usable (${v4.problem})`,
+      ...(v4.transient ? { transient: true } : {}),
     };
   }
   const v6 = await usable(probes.ip6tables);

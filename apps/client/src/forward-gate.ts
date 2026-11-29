@@ -1,0 +1,112 @@
+/**
+ * The daemon's half of failing closed: nothing is forwarded from a tunnel until
+ * a netmap's policy holds on it.
+ *
+ * The port filter (packet-filter.ts) arrives with the first netmap and can fail
+ * to apply; a connector's DNAT is written by another process that knows nothing
+ * of either. So between a start and the first policy -- and after a refused one
+ * -- a packet from the tunnel to a service address would be rewritten and passed
+ * on with nobody having judged it. This gate is what stands there instead.
+ *
+ * **In the filter table, on FORWARD, naming only the interface.** DNAT happens
+ * in nat/PREROUTING, before this: a rewritten packet is a forwarded packet like
+ * any other and the drop meets it whatever address it carries by then. It needs
+ * no address (none is known before the first netmap), no conntrack match and no
+ * table a small kernel may lack. A backend on this very machine is the one case
+ * that leads to INPUT instead; there only what was DNATed is dropped, so the
+ * device's own ports stay the policy's business.
+ *
+ * Shut is the presence of the chain, open is its absence: a machine under a
+ * policy that holds looks exactly as it did before. It is separate from the
+ * connector's guard, which says *where* forwarding may lead; this says *when*.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { type ChainSpec, type IptablesTool, syncChains } from "./netfilter.ts";
+
+export type Family = "ip" | "ip6";
+
+export const gateTableName = (iface: string): string => `wave-gate-${iface}`;
+export const gateChainName = (iface: string): string => `WAVE-GATE-${iface}`;
+
+/** Whether this machine would pass a packet of this family from one interface on to another. */
+export type Forwards = (family: Family) => boolean;
+
+export const systemForwards: Forwards = (family) => {
+  if (family === "ip6" && !existsSync("/proc/net/if_inet6")) return false;
+  // `default` is what an interface made from now on starts with.
+  return ["all", "default"].some((scope) => {
+    try {
+      const path = `/proc/sys/net/${family === "ip" ? "ipv4" : "ipv6"}/conf/${scope}/forwarding`;
+      return readFileSync(path, "utf8").trim() !== "0";
+    } catch {
+      // Not readable is not "off".
+      return true;
+    }
+  });
+};
+
+const checkedName = (iface: string): string => {
+  if (!/^[\w.-]{1,15}$/.test(iface)) throw new Error(`not an interface name: ${JSON.stringify(iface)}`);
+  return iface;
+};
+
+/**
+ * The gate as part of an `nft -f` document: shut, or taken away. Appended to
+ * the policy's document it opens in the same commit that installs the policy.
+ */
+export function nftGate(iface: string, shut: boolean, dnatInput = true): string {
+  const table = `inet ${gateTableName(checkedName(iface))}`;
+  const lines = [`table ${table} {}`, `delete table ${table}`];
+  if (shut) {
+    lines.push(
+      `table ${table} {`,
+      "  chain forward {",
+      "    type filter hook forward priority filter; policy accept;",
+      `    iifname "${iface}" drop`,
+      "  }",
+      ...(dnatInput
+        ? [
+            "  chain input {",
+            "    type filter hook input priority filter; policy accept;",
+            `    iifname "${iface}" ct status dnat ct direction original drop`,
+            "  }",
+          ]
+        : []),
+      "}",
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function iptablesGateChain(iface: string, shut: boolean, dnatInput = true): ChainSpec {
+  const match = `-i ${checkedName(iface)}`;
+  return {
+    chain: gateChainName(iface),
+    hooks: [
+      { from: "FORWARD", match },
+      ...(dnatInput
+        ? [{ from: "INPUT", match: `${match} -m conntrack --ctstate DNAT --ctdir ORIGINAL` }]
+        : []),
+    ],
+    rules: shut ? ["-j DROP"] : null,
+  };
+}
+
+/**
+ * Shuts one family's gate, in one commit. A kernel that cannot match on
+ * conntrack still gets the FORWARD drop. Throws when not even that holds.
+ */
+export async function shutIptablesGate(tool: IptablesTool, iface: string): Promise<void> {
+  try {
+    await syncChains(tool, "filter", [iptablesGateChain(iface, true)]);
+  } catch (first) {
+    try {
+      await syncChains(tool, "filter", [iptablesGateChain(iface, true, false)]);
+    } catch {
+      throw first;
+    }
+  }
+}
+
+export const openIptablesGate = (tool: IptablesTool, iface: string): Promise<void> =>
+  syncChains(tool, "filter", [iptablesGateChain(iface, false)]);

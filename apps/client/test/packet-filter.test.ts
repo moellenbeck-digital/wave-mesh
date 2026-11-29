@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import type { FilterRule } from "@wave/proto";
+import { nftGate } from "../src/forward-gate.ts";
 import { spawnWithInputFile, unenforcedFilter } from "../src/link.ts";
 import { DarwinLink } from "../src/link-darwin.ts";
 import { LinuxLink } from "../src/link-linux.ts";
@@ -92,7 +93,9 @@ describe("installing it", () => {
     );
     expect(await link.syncFilter("wave0", [nas])).toEqual({ enforced: true });
     expect(seen[0]?.args).toEqual(["-f", "-"]);
-    expect(seen[0]?.input).toBe(nftFilterRuleset("wave0", [nas]));
+    // The policy and the opening of the forwarding gate, in one commit.
+    expect(seen[0]?.input).toBe(nftFilterRuleset("wave0", [nas]) + nftGate("wave0", false));
+    expect(seen).toHaveLength(1);
   });
 
   test("says why when it cannot, and does not throw", async () => {
@@ -216,6 +219,7 @@ describe("installing it with iptables", () => {
       undefined,
       async () => netfilter,
       () => ipv6,
+      () => true,
     );
 
   const both = (v4: IptablesTool, v6: IptablesTool | null): IptablesNetfilter => ({
@@ -258,8 +262,12 @@ describe("installing it with iptables", () => {
       enforced: false,
       reason:
         "IPv4 is not filtered: iptables-legacy cannot read the mangle table: Another app is currently holding the xtables lock.",
+      forwarding: "held",
     });
-    expect(v4.written).toEqual([]);
+    // No policy chain anywhere; only the gate that shuts forwarding.
+    expect(v4.written).toHaveLength(1);
+    expect(v4.written[0]).toStartWith("*filter\n:WAVE-GATE-wave0 ");
+    expect(v4.written[0]).not.toContain("WAVE-ACL");
   });
 
   test("IPv6 that cannot be filtered is not an enforced policy", async () => {
@@ -281,9 +289,12 @@ describe("installing it with iptables", () => {
     const v6 = fake("ip6tables-legacy");
     const result = await linkWith(both(v4.tool, v6.tool)).syncFilter("wave0", [nas]);
     expect(result.enforced).toBe(false);
+    // The gate is refused by the same tool: forwarding is open, and the caller has to know.
     expect(result.reason).toBe(
-      "IPv4 is not filtered: iptables-legacy-restore refused the mangle rules: iptables-restore: line 4 failed",
+      "IPv4 is not filtered: iptables-legacy-restore refused the mangle rules: iptables-restore: line 4 failed; " +
+        "IPv4 forwarding could not be shut: iptables-legacy-restore refused the filter rules: iptables-restore: line 4 failed",
     );
+    expect(result.forwarding).toBe("open");
   });
 
   test("no policy removes the chain it finds", async () => {

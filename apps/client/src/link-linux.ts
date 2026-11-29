@@ -1,6 +1,7 @@
 /** The iproute2 backend. */
 
 import type { FilterRule } from "@wave/proto";
+import { type Forwards, nftGate, shutIptablesGate, systemForwards } from "./forward-gate.ts";
 import { type HostFirewallBlock, linuxHostFirewall } from "./host-firewall.ts";
 import {
   type CommandRunner,
@@ -47,10 +48,55 @@ export class LinuxLink implements LinkBackend {
       spawnRunner(binary, { LC_ALL: "C", LANG: "C" }),
     private readonly netfilter: () => Promise<Netfilter> = netfilterSelector(),
     private readonly hasIpv6: () => boolean = ipv6Present,
+    private readonly forwards: Forwards = systemForwards,
   ) {}
 
   async hostFirewall(iface: string, port: number): Promise<HostFirewallBlock | null> {
     return linuxHostFirewall(this.tool, iface, port).catch(() => null);
+  }
+
+  private forwardsAny(): boolean {
+    return this.forwards("ip") || this.forwards("ip6");
+  }
+
+  /** The nft gate shut; a kernel that cannot match the DNAT status still gets the forward drop. */
+  private async shutNftGate(iface: string) {
+    const first = await this.nft(["-f", "-"], nftGate(iface, true));
+    if (first.code === 0 || first.code === 127) return first;
+    const second = await this.nft(["-f", "-"], nftGate(iface, true, false));
+    return second.code === 0 ? second : first;
+  }
+
+  async holdForwarding(iface: string): Promise<string | null> {
+    try {
+      const backend = await this.netfilter();
+      if (backend.kind === "none") {
+        return backend.transient && this.forwardsAny() ? backend.reason : null;
+      }
+      if (backend.kind === "nft") {
+        const result = await this.shutNftGate(iface);
+        // Without nft there is nothing here that could forward by rule either.
+        if (result.code === 0 || result.code === 127 || !this.forwardsAny()) return null;
+        return `nft refused the gate: ${firstLine(result.stderr)}`;
+      }
+      const problems: string[] = [];
+      for (const [fam, tool] of [
+        ["ip", backend.v4],
+        ["ip6", backend.v6],
+      ] as const) {
+        try {
+          if (tool) await shutIptablesGate(tool, iface);
+          else if (backend.v6Transient && this.forwards(fam)) {
+            problems.push(backend.v6Problem ?? "ip6tables is not usable");
+          }
+        } catch (error) {
+          if (this.forwards(fam)) problems.push(error instanceof Error ? error.message : String(error));
+        }
+      }
+      return problems.length > 0 ? problems.join("; ") : null;
+    } catch (error) {
+      return this.forwardsAny() ? (error instanceof Error ? error.message : String(error)) : null;
+    }
   }
 
   /** Whatever is on the interface is replaced whole; see packet-filter.ts. */
@@ -60,25 +106,35 @@ export class LinuxLink implements LinkBackend {
       backend = await this.netfilter();
     } catch (error) {
       // A WAVE_NETFILTER nobody understands: the tunnel stays, and it is said.
+      // The gate was never open then: the same error kept holdForwarding waiting
+      // wherever this machine forwards.
       return rules === null
         ? { enforced: true }
         : { enforced: false, reason: error instanceof Error ? error.message : String(error) };
     }
-    if (backend.kind === "iptables") return syncIptablesFilter(backend, iface, rules, this.hasIpv6);
+    if (backend.kind === "iptables") {
+      return syncIptablesFilter(backend, iface, rules, this.hasIpv6, this.forwards);
+    }
     if (backend.kind === "none") {
+      if (backend.transient && this.forwardsAny()) {
+        return { enforced: false, reason: backend.reason, forwarding: "open" };
+      }
       // Nothing usable, so nothing an earlier policy could have left behind.
       return rules === null ? { enforced: true } : { enforced: false, reason: backend.reason };
     }
-    const result = await this.nft(["-f", "-"], nftFilterRuleset(iface, rules));
+    // One document: the gate opens in the commit that installs the policy.
+    const result = await this.nft(["-f", "-"], nftFilterRuleset(iface, rules) + nftGate(iface, false));
     if (result.code === 0) return { enforced: true };
     // Without nft there is no table an earlier policy could have left, so
     // "no policy" is already true -- and saying otherwise would have the
     // engine try again with every netmap on every machine without nftables.
     if (rules === null && result.code === 127) return { enforced: true };
+    if (result.code === 127) return { enforced: false, reason: "nft is not installed" };
+    const shut = await this.shutNftGate(iface);
     return {
       enforced: false,
-      reason:
-        result.code === 127 ? "nft is not installed" : `nft refused the rules: ${firstLine(result.stderr)}`,
+      reason: `nft refused the rules: ${firstLine(result.stderr)}`,
+      forwarding: shut.code === 0 || !this.forwardsAny() ? "held" : "open",
     };
   }
 
@@ -177,12 +233,15 @@ export class LinuxLink implements LinkBackend {
   }
 
   async remove(iface: string): Promise<void> {
-    // The table is not part of the interface and would outlive it. Harmless
-    // -- it matches a name that no longer exists -- but a leftover all the same.
-    await this.syncFilter(iface, null);
+    // Shut before anything is taken away: as long as the interface is there,
+    // removing its policy must not open it. If the deletion fails, both stay.
+    await this.holdForwarding(iface);
     const result = await this.run(["link", "del", "dev", iface]);
     if (result.code !== 0 && !result.stderr.includes("Cannot find device")) {
       throw new Error(`ip link del ${iface} failed: ${result.stderr.trim()}`);
     }
+    // Neither table is part of the interface and both would outlive it. Harmless
+    // -- they match a name that no longer exists -- but leftovers all the same.
+    await this.syncFilter(iface, null);
   }
 }

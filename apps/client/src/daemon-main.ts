@@ -72,6 +72,10 @@ export async function runDaemon(values: DaemonArgs): Promise<void> {
     socketUser: process.env.WAVE_SOCKET_USER || undefined,
   });
 
+  // First of all: until a netmap's policy is in, nothing an earlier run left
+  // behind is forwarded.
+  await daemon.shutForwarding();
+
   const path = await daemon.listen();
   console.log(`wave daemon listening on ${path}`);
 

@@ -274,6 +274,15 @@ if (import.meta.main) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   }
+  // `wave-connector guard`: only the drop, and only where there is none, then
+  // exit. For whoever has to shut a fresh network namespace before the tunnel
+  // exists (deploy/synology starts the daemon behind it).
+  if (process.argv[2] === "guard") {
+    await guardFirst({ ...forwarder, guard: forwarder.ensureGuard });
+    console.log(`forwarding with ${forwarder.name}: the drop for ${guard} is in place`);
+    if (problem) console.error(problem);
+    process.exit(problem ? 1 : 0);
+  }
   clearOnStop(forwarder);
   // Before the configuration is even read: a connector that refuses to start
   // must not leave the way open either.

@@ -30,6 +30,11 @@ export interface Forwarder {
   name: string;
   /** Drops what would be forwarded from the tunnel. First, before any apply. */
   guard(): Promise<void>;
+  /**
+   * The same, only where no drop is in place yet: for whoever starts beside a
+   * connector (`wave-connector guard`) and must not take its paths away.
+   */
+  ensureGuard(): Promise<void>;
   /** The rules as text: what is compared to see whether anything changed. */
   render(rules: ConnectorRules): string;
   apply(ruleset: string, rules: ConnectorRules): Promise<void>;
@@ -67,16 +72,34 @@ function inTurn() {
   };
 }
 
+/** Whether the connector's forward chain is there -- guard or ruleset, both end in the drop. */
+export async function nftGuardPresent(): Promise<boolean> {
+  const child = Bun.spawn(["nft", "list", "chain", "inet", "wave-connector", "forward"], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  return (await child.exited) === 0;
+}
+
 export function nftForwarder(
-  options: { guard?: string; load?: (ruleset: string) => Promise<void> } = {},
+  options: {
+    guard?: string;
+    load?: (ruleset: string) => Promise<void>;
+    present?: () => Promise<boolean>;
+  } = {},
 ): Forwarder {
   const load = options.load ?? applyWithNft;
+  const present = options.present ?? nftGuardPresent;
   const guard = options.guard ?? GUARD_ALL;
   let covered = guardedInterfaces(guard);
   const turn = inTurn();
   return {
     name: "nft",
     guard: () => turn.run(() => load(nftGuardRuleset(covered))),
+    ensureGuard: () =>
+      turn.run(async () => {
+        if (!(await present())) await load(nftGuardRuleset(covered));
+      }),
     render: nftRuleset,
     apply: (ruleset, rules) =>
       turn.run(async () => {
@@ -208,16 +231,32 @@ export function iptablesForwarder(
       { chain: IPTABLES_CHAINS.reject, hooks: [], rules: null },
     ]);
 
-  const shutBoth = async () => {
+  /** Whether the jump and the drop for every covered interface are already there. */
+  const inPlace = async (tool: IptablesTool): Promise<boolean> => {
+    const listing = await tool.run(["-t", "filter", "-S"]);
+    if (listing.code !== 0) return false;
+    const lines = new Set(listing.stdout.split("\n").map((line) => line.trim()));
+    const chain = IPTABLES_CHAINS.forward;
+    return (
+      lines.has(`-A FORWARD -j ${chain}`) &&
+      covered.every((entry) => lines.has(`-A ${chain} -i ${entry} -j DROP`))
+    );
+  };
+
+  const shutBoth = async (one: (tool: IptablesTool) => Promise<void> = shut) => {
     // IPv4 first and on its own: whatever IPv6 says, this half is shut.
-    await shut(found.v4);
+    await one(found.v4);
     const v6 = await toolForV6();
     if (!v6) return withoutV6(found.v6Problem ?? "ip6tables is not usable");
     try {
-      await shut(v6);
+      await one(v6);
     } catch (error) {
       withoutV6(said(error));
     }
+  };
+
+  const shutUnlessInPlace = async (tool: IptablesTool) => {
+    if (!(await inPlace(tool))) await shut(tool);
   };
 
   const apply = async (rules: ConnectorRules) => {
@@ -270,7 +309,8 @@ export function iptablesForwarder(
   const turn = inTurn();
   return {
     name: `iptables (${netfilter.v4.name})`,
-    guard: () => turn.run(shutBoth),
+    guard: () => turn.run(() => shutBoth()),
+    ensureGuard: () => turn.run(() => shutBoth(shutUnlessInPlace)),
     render: (rules) => JSON.stringify({ v4: iptablesTables(rules, "ip"), v6: iptablesTables(rules, "ip6") }),
     apply: (_ruleset, rules) => turn.run(() => apply(rules)),
     clear: () => turn.last(clear),

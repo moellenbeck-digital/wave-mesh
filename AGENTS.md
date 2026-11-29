@@ -42,6 +42,7 @@ cd apps/web && bun run typecheck   # eigener Lauf: DOM und JSX, nicht Bun
 ./test/e2e/acl.sh            # eine Policy: Peers über die Netzkarte, Ports über nftables
 ./test/e2e/billing.sh        # Abrechnungs-API: Wave anlegen, pausieren, fortsetzen, Plätze, Löschen
 ./test/e2e/iptables.sh       # Connector-Regeln und Portfilter mit echtem iptables-legacy (Docker)
+./test/e2e/docker/run.sh fail-closed-nft.sh  # nichts weitergeleitet vor der Policy, mit echtem nft
 ./test/e2e/synology.sh       # deploy/synology als ganzer Stapel mit Control-Server und zweitem Gerät (Docker)
 
 ./test/e2e/mobile-core.sh    # der Go-Kern an einem echten TUN: zwei Waves, ein Interface
@@ -1990,6 +1991,33 @@ Was daran festliegt:
 - **Der Filter kommt vor dem WireGuard-Update**, in `Tunnel.apply()` wie in
   `applyNetmap()`: es gibt keinen Moment, in dem ein neuer Peer senden kann und
   seine Ports noch offen sind.
+- **Unter Linux wird nichts weitergeleitet, bevor die Policy hält**
+  (`forward-gate.ts`). Der Daemon sperrt je Interface: `-i <iface> -j DROP` in
+  `filter`/`FORWARD` (Kette `WAVE-GATE-<iface>`) beziehungsweise eine Tabelle
+  `wave-gate-<iface>`, dazu in `INPUT` nur das DNATete (Backend auf derselben
+  Maschine). `FORWARD` liegt hinter dem DNAT, die Sperre braucht deshalb weder
+  Adressen noch `mangle`. Gesperrt heißt Kette da, offen heißt Kette weg.
+  - **Gesperrt wird** beim Start des Daemons für alle angemeldeten Waves, vor
+    der Anmeldung und damit vor `wireguard-go`, beim Anhalten, vor dem
+    Entfernen des Interfaces und bei jedem Fehler beim Anwenden. **Geöffnet
+    wird** nur durch ein gelungenes `syncFilter()`, je IP-Familie; „keine
+    Policy“ aus einer signierten Netzkarte ist dabei ein Ergebnis wie jedes
+    andere. Mit nft sind Policy und Öffnen ein Dokument.
+  - **Die alte Policy-Kette bleibt**, bis eine neue sie ersetzt: sie schränkt
+    nur ein, und sie zu entfernen öffnete die eigenen Ports.
+  - **Wiederholt wird ohne neue Netzkarte** (5 s bis 60 s). Nach einem Fehlschlag
+    ist auch die vorige, gelungene Policy neu anzuwenden (`filterApplied` wird
+    vergessen), sonst bliebe die Sperre für immer.
+  - **Lässt sich nicht sperren**, obwohl die Maschine weiterleitet und ein
+    Filterwerkzeug da ist (Sperrdatei, abgelehnter Commit), kommt der Tunnel
+    nicht hoch (`holdUntilShut()`, Notice `waiting-for-filter`); im laufenden
+    Betrieb bekommt WireGuard dann keinen Peer. Ohne jedes Werkzeug wird nichts
+    zurückgehalten: dort schreibt auch kein Connector ein DNAT, und ein Tunnel
+    ohne `nft` bleibt wie bisher ein Tunnel.
+  - **Die eigenen Ports des Geräts sind nicht Teil davon.** Für sie gilt weiter
+    „policy NOT enforced“ und die Netzkarte.
+  - Filter und Peers werden nacheinander und immer mit der neuesten Netzkarte
+    geschrieben (`Tunnel.inTurn()`).
 - **Der Punch-Hinweis geht nur an die, die sich begegnen dürfen.** Er trägt die
   Kandidaten des Absenders, also genau die Adressen, die eine Netzkarte vor
   einem ausgeschlossenen Gerät verbirgt.
@@ -2284,8 +2312,11 @@ im Ordner). Was daran festliegt:
   versucht, bis es steht. Die Freigaben davor nennen die **Adresse des
   Backends**, nicht nur den Port, gelten also nur für den Weg des DNAT. Ein
   abgelehnter Commit lässt die Sperre stehen; beim Anhalten wird erst
-  geschlossen, dann das DNAT entfernt, und die Sperre bleibt. Bevor der
-  Connector in einem Netzraum zum ersten Mal lief, gibt es sie nicht.
+  geschlossen, dann das DNAT entfernt, und die Sperre bleibt. `wave-connector
+  guard` setzt sie nur dort, wo sie fehlt, und endet — `deploy/synology` startet
+  den Daemon dahinter, in einem frischen Netzraum gibt es also keinen Tunnel
+  ohne sie. Im Cluster gilt das nicht: dort deckt bis zum ersten Lauf des
+  Connectors nur die Sperre des Daemons, bis zu dessen erster Policy.
 - **Jeder iptables-Aufruf wartet auf die Sperrdatei** (`-w 10`, in
   `iptablesTool()`, `-restore` eingeschlossen): Daemon und Connector schreiben
   beide. Nur „Table does not exist“ weicht von `mangle` auf `filter` aus; ein

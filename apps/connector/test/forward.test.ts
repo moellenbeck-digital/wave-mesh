@@ -211,6 +211,7 @@ describe("the guard", () => {
         guard: async () => {
           if (++attempts < 3) throw new Error("lock");
         },
+        ensureGuard: async () => {},
         render: () => "",
         apply: async () => {},
         clear: async () => {},
@@ -319,6 +320,7 @@ describe("taking it out again", () => {
       {
         name: "iptables",
         guard: async () => {},
+        ensureGuard: async () => {},
         render: () => "",
         apply: async () => {},
         clear: async () => {
@@ -343,5 +345,52 @@ describe("taking it out again", () => {
     expect(() => forwarderFor({ kind: "none", reason: "neither nft nor iptables is usable" })).toThrow(
       "neither nft nor iptables",
     );
+  });
+});
+
+describe("the guard for whoever starts beside a connector", () => {
+  const present = [
+    "-N WAVE-CONN-FWD",
+    "-A FORWARD -j WAVE-CONN-FWD",
+    "-A WAVE-CONN-FWD -d 10.43.0.80/32 -i wave0 -p tcp -m tcp --dport 80 -j RETURN",
+    "-A WAVE-CONN-FWD -i wave+ -j DROP",
+  ].join("\n");
+
+  test("iptables: puts the drop in where there is none", async () => {
+    const { netfilter, commits, documents } = setup({ listing: "" });
+    await iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) }).ensureGuard();
+    expect(commits).toEqual(["iptables-legacy *filter", "ip6tables-legacy *filter"]);
+    expect(forwardRules(documents[0] ?? "")).toEqual(ONLY_THE_DROP);
+  });
+
+  test("iptables: leaves a running connector's paths alone", async () => {
+    const { netfilter, commits } = setup({ listing: present });
+    await iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) }).ensureGuard();
+    expect(commits).toEqual([]);
+  });
+
+  test("iptables: a chain nothing leads into is no guard", async () => {
+    const { netfilter, commits } = setup({ listing: present.replace("-A FORWARD -j WAVE-CONN-FWD\n", "") });
+    await iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) }).ensureGuard();
+    expect(commits).toHaveLength(2);
+  });
+
+  test("iptables: a refusal is an error, not a start without the drop", async () => {
+    const { netfilter } = setup({ listing: "", refuse: () => true });
+    const forwarder = iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) });
+    await expect(forwarder.ensureGuard()).rejects.toThrow("refused the filter rules");
+  });
+
+  test("nft: only where the table is missing", async () => {
+    const loaded: string[] = [];
+    let there = false;
+    const forwarder = nftForwarder({
+      load: async (ruleset) => void loaded.push(ruleset),
+      present: async () => there,
+    });
+    await forwarder.ensureGuard();
+    there = true;
+    await forwarder.ensureGuard();
+    expect(loaded).toEqual([nftGuardRuleset(["wave+"])]);
   });
 });

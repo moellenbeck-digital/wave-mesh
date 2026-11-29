@@ -3,7 +3,8 @@
 # deploy/synology end to end, as it would run on the NAS but on this Docker
 # host's kernel: the image, the compose file, login with a pre-auth key, the
 # static service list, forwarding through Caddy to stand-in services, the drop
-# for everything else (before the first sync and after the connector stops), a
+# for everything else (before the connector ran at all, before the first sync and
+# after it stops), the daemon's forwarding gate across its restart, a
 # policy enforced with iptables-legacy on the connector, a held xtables lock, and
 # a clean stop. A second device in the wave does the asking.
 #
@@ -98,6 +99,10 @@ only_the_drop() {
 
 step "the NAS stack, not yet in the wave"
 write_env "$(auth_key)"
+# A fresh network namespace with the connector never started: the daemon's
+# command puts the drop in before there is any tunnel.
+compose up -d --no-deps net daemon >"$work/up.log" 2>&1 || { tail -30 "$work/up.log"; fail "the daemon did not start"; }
+until_ok "daemon alone, fresh namespace: the drop is in, nothing else" only_the_drop
 compose up -d --no-deps net daemon connector >"$work/up.log" 2>&1 || { tail -30 "$work/up.log"; fail "the stack did not start"; }
 until_ok "connector forwards with iptables-legacy" connector_says 'forwarding with iptables \(iptables-legacy\)'
 until_ok "before the first sync: the drop is in, nothing else" only_the_drop
@@ -216,8 +221,24 @@ step "restarts leave one set of rules"
 compose restart connector >/dev/null 2>&1
 until_ok "ha answers after a connector restart" answers ha "$ha" stub-ha
 [[ $(rules | grep -c '^-A PREROUTING -j WAVE-CONN-PRE') == 1 ]] || fail "not exactly one jump: $(rules)"
-compose restart daemon >/dev/null 2>&1
+gated() { rules | grep -qx -- '-A WAVE-GATE-wave0 -j DROP'; }
+ungated() { local all; all=$(rules) && ! grep -q 'WAVE-GATE' <<<"$all"; }
+ungated || fail "a gate under a policy that holds: $(rules)"
+compose stop daemon >/dev/null 2>&1
+gated || fail "no forwarding gate after the daemon stopped: $(rules)"
+ok "daemon stopped: forwarding from wave0 is shut"
+# Without a control server the daemon gets no netmap: it has to wait shut.
+compose pause control >/dev/null 2>&1
+compose start daemon >/dev/null 2>&1
+sleep 5
+gated || fail "the gate went without a netmap: $(rules)"
+rules | grep -q 'j WAVE-CONN-PRE' || fail "the daemon's restart took the connector's paths away: $(rules)"
+ok "daemon restarted, no netmap yet: shut, the connector's paths kept"
+# Paused, not stopped: its database lives in memory.
+compose unpause control >/dev/null 2>&1
 until_ok "ha answers after a daemon restart" answers ha "$ha" stub-ha
+ungated || fail "the gate stayed after the policy was applied: $(rules)"
+ok "the first netmap's policy opened it"
 [[ $(rules | grep -c 'j WAVE-ACL-wave0') == 1 ]] || fail "not exactly one policy jump: $(rules)"
 ok "one jump each"
 
@@ -228,9 +249,9 @@ ok "only the drop is left of the connector"
 compose exec -T daemon wave down >"$work/down.log" 2>&1 || fail "wave down: $(cat "$work/down.log")"
 policy_gone() {
   local all
-  all=$(saved) && ! grep -q 'WAVE-ACL' <<<"$all"
+  all=$(saved) && ! grep -qE 'WAVE-(ACL|GATE)' <<<"$all"
 }
-until_ok "wave down takes the policy chain out too" policy_gone
+until_ok "wave down takes the policy chain and the gate out too" policy_gone
 compose exec -T daemon sh -c 'ip link show wave0' >/dev/null 2>&1 && fail "wave0 is still there"
 ok "wave0 is gone"
 

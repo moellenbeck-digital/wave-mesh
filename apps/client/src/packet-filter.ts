@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import type { FilterPorts, FilterRule } from "@wave/proto";
+import { type Forwards, openIptablesGate, shutIptablesGate, systemForwards } from "./forward-gate.ts";
 import { type FilterResult, firstLine } from "./link.ts";
 import {
   type ChainSpec,
@@ -28,7 +29,9 @@ import {
  *
  * Written as a whole table that is created, deleted and written again, the
  * same opening the connector uses: applying it twice is applying it once, and a
- * daemon that restarts cannot know what it left behind.
+ * daemon that restarts cannot know what it left behind. Until it is in, and
+ * whenever it is refused, forwarding from the interface is shut
+ * (forward-gate.ts).
  */
 export function tableName(iface: string): string {
   return `wave-acl-${iface}`;
@@ -188,25 +191,37 @@ async function syncFamily(
   }
 }
 
+const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 /**
  * Installs or removes the policy with iptables, one family at a time. Never
  * throws. A family that cannot be filtered is reported as not enforced, with
  * the family named -- even though the other one holds, because a half-open
  * policy must not read as an enforced one.
+ *
+ * The forwarding gate follows each family on its own: opened once that
+ * family's rules are in, shut when they are refused. A family without any tool
+ * has no gate to shut; it is reported as before, and only an unanswered
+ * question about the tool counts as "could not be shut".
  */
 export async function syncIptablesFilter(
   netfilter: IptablesNetfilter,
   iface: string,
   rules: FilterRule[] | null,
   hasIpv6: () => boolean = ipv6Present,
+  forwards: Forwards = systemForwards,
 ): Promise<FilterResult> {
   const problems: string[] = [];
+  let held = false;
+  let open = false;
   for (const [fam, label, tool] of [
     ["ip", "IPv4", netfilter.v4],
     ["ip6", "IPv6", netfilter.v6],
   ] as const) {
     if (!tool) {
-      if (rules !== null && hasIpv6()) {
+      const unanswered = Boolean(netfilter.v6Transient) && forwards(fam);
+      if (unanswered) open = true;
+      if (unanswered || (rules !== null && hasIpv6())) {
         problems.push(`${label} is not filtered: ${netfilter.v6Problem ?? "ip6tables is not usable"}`);
       }
       continue;
@@ -214,10 +229,28 @@ export async function syncIptablesFilter(
     try {
       await syncFamily(tool, iface, rules, fam);
     } catch (error) {
-      problems.push(`${label} is not filtered: ${error instanceof Error ? error.message : String(error)}`);
+      problems.push(`${label} is not filtered: ${said(error)}`);
+      try {
+        await shutIptablesGate(tool, iface);
+        held = true;
+      } catch (gate) {
+        if (forwards(fam)) {
+          open = true;
+          problems.push(`${label} forwarding could not be shut: ${said(gate)}`);
+        } else held = true;
+      }
+      continue;
+    }
+    try {
+      await openIptablesGate(tool, iface);
+    } catch (error) {
+      held = true;
+      problems.push(`${label} forwarding stays shut: ${said(error)}`);
     }
   }
-  return problems.length === 0 ? { enforced: true } : { enforced: false, reason: problems.join("; ") };
+  if (problems.length === 0) return { enforced: true };
+  const forwarding = open ? "open" : held ? "held" : undefined;
+  return { enforced: false, reason: problems.join("; "), ...(forwarding ? { forwarding } : {}) };
 }
 
 /**

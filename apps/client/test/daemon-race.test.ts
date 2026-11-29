@@ -17,6 +17,7 @@ let script: ((options: UpOptions) => Promise<void>) | null = null;
 interface UpOptions {
   controlUrl: string;
   signal?: AbortSignal;
+  onForwardingWait?: (reason: string | null) => void;
   onControlWait?: (wait: { reason: string; delayMs: number; cause?: "clock-skew" } | null) => void;
 }
 
@@ -276,5 +277,60 @@ describe("a control server that cannot be reached", () => {
     } finally {
       script = null;
     }
+  });
+});
+
+/**
+ * Forwarding that cannot be shut holds a tunnel back (engine.ts). Waiting for
+ * that is not a failure either, and `up` must not stand in line for it.
+ */
+describe("forwarding that cannot be shut yet", () => {
+  test("is shown while the wave stays starting, and goes once it is shut", async () => {
+    const statePath = join(await mkdtemp(join(tmpdir(), "wave-hold-")), "state.json");
+    await ensureProfile(statePath, "http://held.example");
+    const daemon = new Daemon({ statePath, log: () => {}, link: { remove: async () => {} } as never });
+    let report: UpOptions["onForwardingWait"];
+    script = async (options) => {
+      report = options.onForwardingWait;
+      options.onForwardingWait?.("xtables lock");
+      await new Promise<void>((_, reject) => {
+        options.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    };
+    try {
+      await daemon.up();
+      const waiting = (await daemon.status()).profiles[0];
+      expect(waiting?.state).toBe("starting");
+      expect(waiting?.notice).toEqual({ code: "waiting-for-filter", params: { reason: "xtables lock" } });
+      expect(noticeText(waiting?.notice as never, "de")).toContain("noch nicht sperren");
+      report?.(null);
+      expect((await daemon.status()).profiles[0]?.notice ?? null).toBeNull();
+    } finally {
+      await daemon.down();
+      script = null;
+    }
+  });
+
+  test("at the daemon's start every enrolled wave's interface is shut, before any comes up", async () => {
+    const statePath = join(await mkdtemp(join(tmpdir(), "wave-shut-")), "state.json");
+    await ensureProfile(statePath, "http://one.example");
+    await ensureProfile(statePath, "http://two.example");
+    const shut: string[] = [];
+    const said: string[] = [];
+    const daemon = new Daemon({
+      statePath,
+      log: (line) => said.push(line),
+      link: {
+        holdForwarding: async (iface: string) => {
+          shut.push(iface);
+          return iface === "wave1" ? "lock" : null;
+        },
+      } as never,
+    });
+    const before = attempts.length;
+    await daemon.shutForwarding();
+    expect(shut).toEqual(["wave0", "wave1"]);
+    expect(attempts).toHaveLength(before);
+    expect(said).toEqual(["forwarding from wave1 could not be shut: lock"]);
   });
 });
