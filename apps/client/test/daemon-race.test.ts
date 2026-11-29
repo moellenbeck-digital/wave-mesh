@@ -13,6 +13,8 @@ const attempts: string[] = [];
 let release: (() => void) | null = null;
 /** What a test makes the next `up` do instead of waiting for approval. */
 let script: ((options: UpOptions) => Promise<void>) | null = null;
+/** What stopping one of the stand-in tunnels takes. */
+let stopOf: ((controlUrl: string) => Promise<void>) | null = null;
 
 interface UpOptions {
   controlUrl: string;
@@ -52,7 +54,9 @@ mock.module("../src/engine.ts", () => ({
       linkName: "wave0",
       currentNetmap: () => undefined,
       snapshot: async () => undefined,
-      stop: async () => {},
+      stop: async () => {
+        await stopOf?.(options.controlUrl);
+      },
     };
   },
 }));
@@ -205,6 +209,36 @@ describe("a control server that cannot be reached", () => {
       expect(signal?.aborted).toBe(true);
     } finally {
       script = null;
+    }
+  });
+
+  test("`down` stops every tunnel at once: one that hangs does not delay the others", async () => {
+    const daemon = await daemonWith("http://one.example", "http://two.example");
+    const asked: string[] = [];
+    const held: (() => void)[] = [];
+    script = async () => {};
+    stopOf = (url) => {
+      asked.push(url);
+      return new Promise<void>((resolve) => held.push(resolve));
+    };
+    try {
+      await daemon.up();
+      let done = false;
+      const ending = daemon.down().then(() => {
+        done = true;
+      });
+      for (let i = 0; i < 200 && asked.length < 2; i++) await Bun.sleep(5);
+      expect(asked.sort()).toEqual(["http://one.example", "http://two.example"]);
+      expect(done).toBe(false);
+      for (const release of held) release();
+      await ending;
+      expect((await daemon.status()).profiles.map((profile) => profile.state)).toEqual([
+        "stopped",
+        "stopped",
+      ]);
+    } finally {
+      script = null;
+      stopOf = null;
     }
   });
 

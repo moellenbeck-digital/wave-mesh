@@ -510,6 +510,7 @@ export class Daemon {
       }
       matched = new Set(found.map((p) => profileKey(p)));
     }
+    const ending: Promise<void>[] = [];
     for (const runtime of this.runtimes.values()) {
       if (matched && !matched.has(profileKey(runtime.profile))) continue;
       const tunnel = runtime.tunnel;
@@ -523,10 +524,18 @@ export class Daemon {
         runtime.message = null;
         runtime.notice = null;
       }
-      if (tunnel) await this.stopTunnel(tunnel);
-      // The proxy answers on the tunnel's address, so it goes with the tunnel.
-      await runtime.expose?.close();
-      runtime.expose = undefined;
+      ending.push(
+        (async () => {
+          if (tunnel) await this.stopTunnel(tunnel);
+          // The proxy answers on the tunnel's address, so it goes with the tunnel.
+          await runtime.expose?.close();
+          runtime.expose = undefined;
+        })(),
+      );
+    }
+    // All at once, as in stop(): an update runs this first and does not wait long.
+    for (const outcome of await Promise.allSettled(ending)) {
+      if (outcome.status === "rejected") this.log(`a tunnel did not stop cleanly: ${outcome.reason}`);
     }
     await this.publish();
     return null;
