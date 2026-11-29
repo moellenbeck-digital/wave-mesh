@@ -66,7 +66,6 @@ jobs:
           version: 2.39.0
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          ASC_KEY_ID: X345H3WN8D
           ASC_ISSUER_ID: op://ru5ydmxogt5ckmkebfezdzh5fa/cumkhcjndrtnrqjlptpriqize4/apple_api_issuer_id
           ASC_KEY_P8: op://ru5ydmxogt5ckmkebfezdzh5fa/rdfyjxc23ppiw7rv2btwlbgbiy/AuthKey_X345H3WN8D.p8
 
@@ -74,7 +73,8 @@ jobs:
       # release notes are free text.
       - name: ${{ inputs.dry_run && 'Check the submission' || 'Submit the build for review' }}
         env:
-          ASC_KEY_ID: ${{ steps.secrets.outputs.ASC_KEY_ID }}
+          # The public key ID is literal; 1Password only outputs op:// references.
+          ASC_KEY_ID: X345H3WN8D
           ASC_ISSUER_ID: ${{ steps.secrets.outputs.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ steps.secrets.outputs.ASC_KEY_P8 }}
           BUILD_NUMBER: ${{ inputs.build_number }}
