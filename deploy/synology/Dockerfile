@@ -45,6 +45,8 @@ COPY packages packages
 COPY apps/client apps/client
 COPY apps/connector apps/connector
 COPY apps/tray apps/tray
+# The tray, compiled in with every other role, imports the product colours.
+COPY design/product-colors.json design/
 # "baseline" on x86: the Celerons in these NAS models have no AVX2. No --minify
 # and no --sourcemap, and x11 stays outside, as in scripts/build-clients.sh.
 RUN case "$TARGETARCH" in \
