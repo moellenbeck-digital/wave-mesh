@@ -676,12 +676,12 @@ export class Tunnel {
    * shut, the peers go. Called in turn only; never throws.
    */
   private async holdBack(shut: string, unshut: string): Promise<void> {
-    // After a stop the gate is stop()'s business, and the device may be a later
-    // tunnel's: a failure that comes in late touches neither.
-    if (this.stopped) return;
+    // A later tunnel's gate and device are not this one's to touch. A stopped
+    // tunnel without a successor goes on: nobody else would take its peers away.
+    if (this.successor()) return;
     this.filterApplied = undefined;
     const problem = await this.link.holdForwarding?.(this.linkName);
-    if (this.stopped) return;
+    if (this.successor()) return;
     // Before the peers: whatever happens to them, it is tried again.
     this.retryFilter(true);
     if (!problem) {
@@ -695,9 +695,17 @@ export class Tunnel {
     this.log(
       `forwarding from ${this.linkName} could not be shut (${problem}) and ${unshut}; removing all peers`,
     );
+    await this.removePeers();
+  }
+
+  /**
+   * The one gate left where forwarding cannot be shut. Not on a device that is a
+   * later tunnel's by now. Never throws.
+   */
+  private async removePeers(): Promise<void> {
     try {
       const current = await this.wg.getDevice();
-      if (this.stopped) return;
+      if (this.successor()) return;
       await this.wg.setDevice({ upsert: [], remove: current.peers.map((peer) => peer.publicKey) });
     } catch (error) {
       this.log(`the peers could not be removed: ${error instanceof Error ? error.message : String(error)}`);
@@ -724,16 +732,17 @@ export class Tunnel {
    * no peer at all: that is the one gate left.
    */
   private async configureDevice() {
-    // A netmap or a retry under way when the tunnel is stopped writes nothing
-    // more: it would open the gate stop() shuts, or put its peers on a device
-    // that is a later tunnel's by then. Asked again after every wait.
+    // A netmap or a retry under way when the tunnel is stopped opens nothing and
+    // adds nothing more: it would undo the gate stop() shuts, or put its peers on
+    // a device that is a later tunnel's by then. Taking away goes on for as long
+    // as no later tunnel has the interface. Asked again after every wait.
     const nothing = { update: { upsert: [], remove: [] } as SetDeviceRequest, peers: 0, removed: 0 };
     if (this.stopped) return nothing;
     const netmap = this.netmap as Netmap;
     let removed = 0;
     try {
       const takeaway = planTakeaway(await this.wg.getDevice(), netmap);
-      if (takeaway && !this.stopped) {
+      if (takeaway && !this.successor()) {
         await this.wg.setDevice(takeaway);
         removed = takeaway.remove.length;
       }
@@ -790,10 +799,25 @@ export class Tunnel {
     this.filterRetryDelay = Math.min(this.filterRetryDelay * 2, FILTER_RETRY_MAX_MS);
   }
 
-  /** The newest netmap once more, in its turn. */
-  private writeAgain(): void {
+  /**
+   * The newest netmap once more, in its turn.
+   *
+   * `overwritten`: an earlier tunnel may have written to the interface, over
+   * what is remembered as installed. The gate is shut and the memory dropped in
+   * the same turn as the writing, so that a write under way now cannot call it
+   * installed again afterwards.
+   */
+  private writeAgain(overwritten = false): void {
     if (this.stopped) return;
-    void this.inTurn(() => this.configureDevice()).catch((error) => {
+    void this.inTurn(async () => {
+      if (overwritten && !this.stopped) {
+        await this.holdBack(
+          "an earlier tunnel may have written over this one, so the policy is not taken as applied",
+          "the policy may not be in",
+        );
+      }
+      return this.configureDevice();
+    }).catch((error) => {
       this.log(`policy retry failed: ${error instanceof Error ? error.message : String(error)}`);
       // A failed write of the peers has asked for the next one already.
       if (!this.filterRetry) this.retryFilter(true);
@@ -818,19 +842,24 @@ export class Tunnel {
     this.filterApplied = result.enforced ? wanted : undefined;
     const held =
       result.forwarding === "held" ? "; what cannot be filtered is not forwarded from the tunnel" : "";
+    // Written behind a gate that is left as it is: the policy does not decide
+    // yet what is forwarded, so it is not called enforced.
+    const waiting = keepShut && result.enforced && Boolean(this.link.holdForwarding);
     const said =
       rules === null
         ? result.forwarding
           ? `the filter could not be cleared (${result.reason})${held}`
           : NO_POLICY
-        : result.enforced
-          ? `policy enforced: ${rules.length} rule(s) let traffic in`
-          : `policy NOT enforced here (${result.reason}); peers are limited by the netmap, ports are not${held}`;
+        : waiting
+          ? `policy written: ${rules.length} rule(s); forwarding from the tunnel is not opened until the peers are written`
+          : result.enforced
+            ? `policy enforced: ${rules.length} rule(s) let traffic in`
+            : `policy NOT enforced here (${result.reason}); peers are limited by the netmap, ports are not${held}`;
     if (said !== this.filterSaid) {
       this.log(said);
       // Only under a policy: without one there is nothing to enforce, and the
-      // server shows nothing either way.
-      if (rules !== null) {
+      // server shows nothing either way. One that waits is reported once open.
+      if (rules !== null && !waiting) {
         this.control?.reportFilter(
           result.enforced ? { enforced: true } : { enforced: false, reason: result.reason },
         );
@@ -1143,11 +1172,14 @@ export class Tunnel {
 
   /**
    * Whatever outlives this process -- a wireguard-go that forked away -- must
-   * not keep forwarding until a daemon has applied a policy again.
+   * not keep forwarding until a daemon has applied a policy again. Where the
+   * gate cannot be shut, it is left without peers instead.
    */
   private async shutOnStop(): Promise<void> {
     const problem = await this.link.holdForwarding?.(this.linkName);
-    if (problem) this.log(`forwarding from ${this.linkName} could not be shut: ${problem}`);
+    if (!problem || this.successor()) return;
+    this.log(`forwarding from ${this.linkName} could not be shut (${problem}); removing all peers`);
+    await this.removePeers();
   }
 
   /** The running tunnel that has taken this one's interface since, if any. */
@@ -1165,9 +1197,7 @@ export class Tunnel {
     if (!this.successor()) await this.shutOnStop();
     // Asked again: one may have taken the interface while the gate was being shut.
     const next = this.successor();
-    if (!next?.netmap) return;
-    next.filterApplied = undefined;
-    next.writeAgain();
+    if (next?.netmap) next.writeAgain(true);
   }
 
   /** Asked twice -- a second signal, say -- it is the same stop. */
