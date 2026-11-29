@@ -57,6 +57,10 @@ const texts = (paints: Paint[]): string[] =>
   paints.flatMap((paint) => (paint.kind === "text" ? [paint.text] : []));
 
 describe("the card's shape", () => {
+  test("a pending or disconnected connection cannot be toggled", () => {
+    const layout = lay(view({ connections: [{ ...connection("one", true), busy: true }] }));
+    expect(layout.hits.some((hit) => hit.action.kind === "toggle")).toBe(false);
+  });
   test("grows by a row for each connection and each machine", () => {
     const one = lay(view());
     const more = lay(view({ connections: [connection("one", true), connection("two", false)] }));

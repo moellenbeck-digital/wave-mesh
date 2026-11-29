@@ -8,7 +8,7 @@ enum LoginFailure {
     static func describe(_ message: String, address: String) -> String {
         let text = message.lowercased()
         if text.contains("x509") || text.contains("certificate") {
-            return String(localized: "No wave-mesh control server answers at \(address); its certificate belongs to another service. Enter the address of your control server, not the domain of your wave.")
+            return String(localized: "No wavemesh control server answers at \(address); its certificate belongs to another service. Enter the address of your control server, not the domain of your wave.")
         }
         if text.contains("no such host") {
             return String(localized: "The address \(address) does not exist. Check how your control server's address is spelled.")
@@ -19,7 +19,7 @@ enum LoginFailure {
             return String(localized: "No server answers at \(address). Check the address and this device's connection.")
         }
         if text.contains("/v1/machine/register failed: 404") || text.contains("/v1/machine/register failed: 405") {
-            return String(localized: "\(address) is not a wave-mesh control server.")
+            return String(localized: "\(address) is not a wavemesh control server.")
         }
         if text.contains("is not a control server address") {
             return String(localized: "\(address) is not a valid address.")

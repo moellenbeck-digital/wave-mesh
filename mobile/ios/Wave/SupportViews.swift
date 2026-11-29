@@ -29,7 +29,7 @@ struct LogView: View {
         ScrollView {
             if lines.isEmpty {
                 Text("The log is empty.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color("ProductMuted"))
                     .frame(maxWidth: .infinity)
                     .padding()
             } else {
@@ -53,7 +53,7 @@ struct LogView: View {
         .safeAreaInset(edge: .bottom) {
             Text("The log stays on this device until you share it.")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color("ProductMuted"))
                 .padding(8)
                 .frame(maxWidth: .infinity)
                 .background(.bar)

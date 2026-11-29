@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./product-colors.css";
 
 /*
  * The palette, the type scale and the component classes are taken from
@@ -13,8 +14,6 @@
   --color-ink: #1a1a1a;
   --color-navy: #0f2744;
   --color-slate: #7c8b9a;
-  --color-accent: #0f6e6e;
-  --color-accent-strong: #0b5757;
   /* Navy at 8% -- every rule and divider on the page is this colour. */
   --color-line: #0f274414;
 }
@@ -178,8 +177,8 @@
 /* Der Akzent, nicht Grün: die Palette hat kein zweites Signal. */
 @utility wc-alert-success {
   color: var(--color-accent-strong);
-  background-color: #0f6e6e0f;
-  border: 1px solid #0f6e6e26;
+  background-color: color-mix(in srgb, var(--color-accent), transparent 94%);
+  border: 1px solid color-mix(in srgb, var(--color-accent), transparent 85%);
   border-radius: 0.5rem;
   padding: 0.75rem 1rem;
   font-size: 0.875rem;

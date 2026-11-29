@@ -1,7 +1,7 @@
 import { CString, type Pointer } from "bun:ffi";
 import { describe, expect, test } from "bun:test";
 import type { Id } from "../src/objc.ts";
-import type { TrayWindow } from "../src/window.ts";
+import type { MacosWindow } from "../src/window-macos.ts";
 import type { WindowView } from "../src/window-view.ts";
 
 /**
@@ -58,6 +58,7 @@ async function measure(services: number): Promise<Record<"area" | "triangle" | "
   // One card per process: its handler is a class registered under a fixed name.
   card ??= new MacosWindow({ onToggle: () => {}, onOpen: (url) => opened.push(url) });
   card.update(cardView(services));
+  card.prepare();
 
   const content = objc.msg((card as unknown as { window: Id }).window, "contentView");
   objc.msg(content, "layoutSubtreeIfNeeded");
@@ -71,7 +72,7 @@ async function measure(services: number): Promise<Record<"area" | "triangle" | "
   };
 }
 
-let card: TrayWindow | undefined;
+let card: MacosWindow | undefined;
 const opened: string[] = [];
 
 function collect(
@@ -169,6 +170,7 @@ async function connectionsCard(servers: string[]) {
   const { MacosWindow } = await import("../src/window-macos.ts");
   card ??= new MacosWindow({ onToggle: () => {}, onOpen: (url) => opened.push(url) });
   card.update({ ...cardView(0), connections: servers.map(connectionRow) });
+  card.prepare();
 
   const content = objc.msg((card as unknown as { window: Id }).window, "contentView");
   objc.msg(content, "layoutSubtreeIfNeeded");
@@ -210,5 +212,76 @@ describe.if(process.platform === "darwin")("@t80 the server on a connection row"
     expect(step).toBeGreaterThan(0);
     expect(three.height - two.height).toBe(step);
     expect(two.toggles.map((toggle) => toggle.tag)).toEqual([TAG.toggle, TAG.toggle + 1]);
+  });
+});
+
+/** Inspect actual native identities: a model-only test missed the repeated allocations. */
+function nativeRows() {
+  if (!card) throw new Error("card not initialized");
+  return card as unknown as {
+    machineViews: Array<{ key: string; view: Id }>;
+    connectionViews: Array<{ key: string; view: Id }>;
+    expanded: Set<string>;
+    onTag: (tag: number) => void;
+  };
+}
+
+describe.if(process.platform === "darwin")("incremental native rendering", () => {
+  test("identical snapshots and RTT changes retain the native rows", async () => {
+    await measure(2);
+    const before = nativeRows().machineViews[0]?.view;
+    card?.update(cardView(2));
+    card?.prepare();
+    expect(nativeRows().machineViews[0]?.view).toBe(before);
+    const changed = cardView(2);
+    for (const row of changed.machines) row.path = "relay · 80 ms";
+    card?.update(changed);
+    card?.prepare();
+    expect(nativeRows().machineViews[0]?.view).toBe(before);
+  });
+
+  test("a hidden card keeps the latest snapshot without constructing controls", async () => {
+    await measure(0);
+    const before = nativeRows().machineViews[0]?.view;
+    card?.update(cardView(3));
+    expect(nativeRows().machineViews[0]?.view).toBe(before);
+    card?.prepare();
+    expect(nativeRows().machineViews[0]?.view).not.toBe(before);
+  });
+
+  test("inserting a machine retains the others and rebinds disclosure actions", async () => {
+    await measure(2);
+    const before = nativeRows().machineViews[0]?.view;
+    const view = cardView(2);
+    const first = view.machines[0];
+    if (!first) throw new Error("missing fixture");
+    view.machines.unshift({ ...first, key: "other", hostname: "other", services: [] });
+    card?.update(view);
+    card?.prepare();
+    expect(nativeRows().machineViews[1]?.view).toBe(before);
+    nativeRows().onTag(TAG.expand + 1);
+    card?.prepare();
+    expect(nativeRows().expanded.has("cluster")).toBe(true);
+    expect(nativeRows().expanded.has("other")).toBe(false);
+    const service = nativeRows().machineViews.find((row) => row.key === "service:service-0");
+    expect(service).toBeDefined();
+    nativeRows().onTag(TAG.open);
+    expect(opened.at(-1)).toBe("https://svc0.wave.example");
+    nativeRows().expanded.clear();
+  });
+
+  test("a busy connection has a disabled native switch", async () => {
+    const objc = await import("../src/objc.ts");
+    await connectionsCard(["https://control.example"]);
+    const view = {
+      ...cardView(0),
+      connections: [{ ...connectionRow("https://control.example", 0), busy: true }],
+    };
+    card?.update(view);
+    card?.prepare();
+    const row = nativeRows().connectionViews[0];
+    if (!row) throw new Error("missing connection");
+    const toggle = objc.msgInt(row.view, "viewWithTag:", TAG.toggle);
+    expect(Number(objc.msg(toggle, "isEnabled"))).toBe(0);
   });
 });

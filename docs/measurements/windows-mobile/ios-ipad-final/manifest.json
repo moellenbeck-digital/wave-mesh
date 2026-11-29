@@ -1,0 +1,35 @@
+[
+  {
+    "attachments": [
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "6C1F7877-5DCC-407F-A39E-4F575BDC3375",
+        "deviceName": "iPad Pro 13-inch (M5)",
+        "exportedFileName": "A5B17B2A-77B8-4878-841D-59C7958ECE62.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "diagnostics_0_20D3167F-DEF9-40EE-877A-B47655A50F84.png",
+        "timestamp": 1795952351.755
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "6C1F7877-5DCC-407F-A39E-4F575BDC3375",
+        "deviceName": "iPad Pro 13-inch (M5)",
+        "exportedFileName": "C154B39F-20AA-43F6-83AA-3E0738F3B862.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "devices_0_34908CCE-2AB9-4824-BC88-83290E27B293.png",
+        "timestamp": 1795952347.361
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "6C1F7877-5DCC-407F-A39E-4F575BDC3375",
+        "deviceName": "iPad Pro 13-inch (M5)",
+        "exportedFileName": "FCFE47E5-AC2A-4A2E-B9FC-F3BEF3F02889.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "service details_0_E67AD6D8-E449-4C3F-B93D-9F269E8CDCA7.png",
+        "timestamp": 1795952342.28
+      }
+    ],
+    "testIdentifier": "WaveUITests/testTaskNavigationSearchAndServiceDetails()",
+    "testIdentifierURL": "test://com.apple.xcode/Wave/WaveUITests/WaveUITests/testTaskNavigationSearchAndServiceDetails"
+  }
+]

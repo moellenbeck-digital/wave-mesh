@@ -1,4 +1,21 @@
-# wave-mesh
+# wavemesh
+
+## Verbindlicher Produktname und Wortmarke (29.11.2026)
+
+Der Produktname lautet **wavemesh**, immer klein und zusammengeschrieben, ohne
+Leerzeichen oder Bindestrich — auch in App-Titeln, Fließtext, PDFs und Videos,
+auf Deutsch und Englisch. Die Wortmarke zeigt **wave schwarz (`#000000`)** und
+direkt anschließend **mesh türkis (`#1ea08f`, `brand` aus
+`design/product-colors.json`)**. Beide Teile verwenden Space Grotesk in gleicher
+Größe und Stärke. Ergänzende Benutzerfreigabe: Auf dunklen Flächen ist `wave`
+weiß (`#ffffff`), auf hellen schwarz. `mesh` bleibt immer Produkt-Türkis.
+Beide Wortmarken haben einen transparenten Hintergrund, ohne weiße Trägerfläche,
+Rahmen oder Schatten. Nach der tatsächlichen Hintergrundfläche auswählen.
+Diese Regel ersetzt ausdrücklich die vorherige Vorgabe einer hellen Trägerfläche;
+gewöhnlicher UI-Text folgt weiterhin den semantischen Textfarben. Details stehen
+unter „Wortmarke“ in `DESIGN.md`. Diese Benutzerfestlegung ersetzt ältere Angaben
+zu „wave-mesh“/„Wave Mesh“ und Navy/Petrol als Wortmarke. Bestehende technische
+Kennungen (Domains, Repository-/Paketnamen, CLI) bleiben unverändert.
 
 Selbst hostbares Mesh-VPN auf WireGuard-Basis. Architektur und Meilensteine
 stehen in [`docs/PLAN.md`](docs/PLAN.md) (Entscheidungen D1–D15, Roadmap M0–M15).
@@ -37,6 +54,7 @@ cd apps/web && bun run typecheck   # eigener Lauf: DOM und JSX, nicht Bun
 ./test/e2e/two-waves.sh      # ein Gerät in zwei Waves gleichzeitig
 ./test/e2e/same-server.sh    # ... in zwei Waves am selben Server
 ./test/e2e/shared-pier.sh    # der geteilte Pier: zwei Waves, ein Pier, SNI zum richtigen Gerät
+./test/e2e/local-services.sh # private Loopback-Dienste: WireGuard, Userspace-ACL, Neustart, Entfernen
 ./test/e2e/nat-traversal.sh  # Hole Punching durch zwei NATs
 ./test/e2e/relay-fallback.sh # symmetrisches NAT → Relay
 ./test/e2e/acl.sh            # eine Policy: Peers über die Netzkarte, Ports über nftables
@@ -125,8 +143,10 @@ Browsers. Wer was sehen darf, entscheidet damit nur eine Stelle.
 
 Gestalterisch folgt die Oberfläche <https://wavecenter.org/de>: dieselbe Palette
 (`#fffdf8` Papier, `#0f2744` Navy, `#7c8b9a` Slate), Space Grotesk und Inter,
-dieselben `wc-*`-Komponenten. Eigen ist nur der Akzent — dort Gold, hier Petrol
-`#0f6e6e`. Die Tokens stehen in `apps/web/src/app/globals.css`; wer dort etwas
+dieselben `wc-*`-Komponenten. Eigen ist nur der Akzent — dort Gold, hier
+Türkis `#1ea08f` als Produktfarbe, mit dunklerer Textvariante `#077366` auf hellen Flächen.
+Die gemeinsame Quelle ist `design/product-colors.json`; `bun run design:generate`
+erzeugt mobile Ressourcen und Web-Akzent-Tokens. Die Tokens stehen in `apps/web/src/app/globals.css`; wer dort etwas
 hinzufügt, das keine Seite trägt, lässt es besser weg. Farben, Typografie,
 Komponenten und Regeln für Web und Tray sind in `DESIGN.md` zusammengefasst —
 wer dort oder an den Tokens etwas ändert, zieht das andere nach.
@@ -2097,6 +2117,24 @@ Windows-Tray: benannt, nicht verschwiegen.
 
 ## Dienste im Wave (Kubernetes)
 
+**Private lokale Dienste** werden daneben vom Daemon mit `wave serve` verwaltet:
+`wave serve app http://localhost:3000`, `wave serve --list`,
+`wave serve --remove app` (jeweils optional `--control <Profil>`).
+`/v1/local-services` ersetzt ausschließlich die Menge mit `source=local`;
+`/v1/services` ausschließlich `source=connector` (Migration 0028).
+Die getrennte Route ist absichtlich nicht bloß ein neues Request-Feld: alte
+Server müssen mit 404 ablehnen, statt das Feld zu ignorieren und den Operator
+zu überschreiben. Namen können nicht zwischen den Verwaltungsbereichen
+übernommen werden.
+
+`LocalServiceListeners` bindet Port 80 an die IPv4-/IPv6-Dienstadressen und
+verbindet nur zu Loopback-Zielen. Die signierte Peer- und Portpolicy wird
+zusätzlich im Userspace geprüft, auch auf Plattformen ohne Kernel-Filter;
+Policy-Entzug beendet offene Streams. Der Browserzugang ist HTTP im
+verschlüsselten Wave, kein HTTPS-Sicherheitskontext. Netzkarte und fertige URLs
+verwenden unverändert die bestehenden Dienstverträge. Test:
+`test/e2e/docker/run.sh local-services.sh`.
+
 **Ein Dienst ist eine Adresse, kein Knoten.** Das ist der Kern von D11: Ein
 Ingress hat keine Schlüssel, und zwanzig davon wären zwanzig WireGuard-Peers in
 einem Pod. Stattdessen meldet sich je Cluster **ein Connector** als ganz
@@ -3094,11 +3132,12 @@ Schlüssel `disclosureAccepted.v1` eine neue Nummer.
     der Tunnel in diesem Prozess läuft (`runHere`); hält ihn der Daemon, hört
     bloß die Anzeige auf. Deshalb nimmt `renderStatus()` den Hinweis als
     Argument, und ein einzeln gedruckter Stand bekommt gar keinen.
-  - **`status` schaut auf seiner eigenen Verbindung zu, `up` braucht eine
-    zweite.** Der Client reicht jede Nachricht an den Watcher *und* an die
-    älteste offene Anfrage; wer nach dem `watch` noch etwas fragt, bekommt den
-    nächsten geschobenen Status als Antwort darauf. `status` fragt danach
-    nichts mehr, also genügt eine.
+  - **Watch und Befehle haben getrennte Sockets.** `DaemonClient.watch()`
+    öffnet selbst eine zweite Verbindung; ein Push kann dadurch nie eine
+    Befehlsantwort ersetzen. Befehle derselben Verbindung laufen nacheinander.
+    Nach einem Timeout wird die Verbindung geschlossen, damit eine verspätete
+    Antwort nicht die nächste Anfrage beantwortet. Lange UI-Aktionen nutzen
+    eigene Befehlsverbindungen und halten die Statusabfrage nicht auf.
 - **Nicht punchen, bevor die eigenen Kandidaten veröffentlicht sind.** Sonst
   trifft das erste Paket das fremde NAT als unaufgeforderter Fluss; Linux legt
   dafür einen Conntrack-Eintrag an, der genau das Tupel belegt, das die
@@ -3372,7 +3411,31 @@ Und `TPM_RETURNCMD` meldet die gewählte Id oder **0 für „abgebrochen"** — 
 geht nur auf, weil kein Menüeintrag die Id 0 trägt (`Ids` in `view.ts` beginnt
 bei 1). Ein Test hält das fest, damit es beim nächsten Eintrag nicht kippt.
 
-**Das Fenster hinter dem Icon.** Ein Klick aufs Icon öffnet es und tut sonst
+**macOS: ein dauerhaftes Hauptfenster, ein kompaktes Statusmenü (29.11.2026).**
+`management-macos.ts` ist der einzige im Mac-Tray instanziierte Fenster-Host.
+Das Icon öffnet mit beiden Maustasten das Statusmenü: Wave-Verbindungen,
+„Wave Mesh öffnen…“, Einstellungen und Beenden. Es enthält keine zweite
+Geräteliste. Linux und Windows verwenden weiterhin die bisherige Tray-Karte.
+Die folgenden Kartenregeln beschreiben diese Hosts und den weiter vorhandenen
+Mac-Kartenrenderer; sie verlangen nicht, ihn zusätzlich zum Hauptfenster zu öffnen.
+
+Im Hauptfenster führen vier Sidebar-Einträge zu Geräte & Dienste, Freigaben
+dieses Macs, Diagnose und Einstellungen. Der Beitritt ist eine Aktion;
+Verlassen und Browserverwaltung stehen unter Verbindungsdetails. Einstellungen
+sind geräteweit und blenden die Wave-Auswahl aus. Dienste zeigen die vom Daemon
+fertig gelieferten URLs mit Öffnen/Kopieren; die Geräteansicht klappt Dienste
+auf. Suche filtert lokal. Der Pfad beschreibt den Tunnel, keine HTTP-Gesundheit.
+
+Private und öffentliche Freigaben behalten getrennte Entwürfe pro Profil-ID.
+Öffentliches Publizieren führt erst über eine Prüfung von Ziel, Wave, Name und
+Port. Ändert sich eine Eingabe danach, braucht es eine neue Bestätigung.
+Status-Pushes fragen keinen Pier ab: das könnte eine gemeinsame Zone anlegen.
+Die Pier-Konfiguration wird ausdrücklich geladen. Native Felder, Suchbegriff
+und aufgeklappte Geräte bleiben über Pushes erhalten; Pfadänderungen ändern nur
+Statusbeschriftungen. Ein `flippedDocumentView` hält kurze Scrollinhalte oben.
+Rückmeldungen werden dem Bereich zugeordnet, der die Aktion gestartet hat.
+
+**Das bisherige Fenster hinter dem Icon (Linux/Windows).** Ein Klick aufs Icon öffnet es und tut sonst
 nichts; verbunden und getrennt wird auf den Schaltern darin, wo sichtbar ist,
 welcher Wave gemeint ist. Ein dbusmenu kann das nicht darstellen — es kennt
 Beschriftungen und Trenner, keine Zeilen mit eigenen Bedienelementen —, also ist
@@ -3961,3 +4024,37 @@ hier, von einem Tag — nirgends sonst und aus keinem Quellbaum.
 - Dokumentation und Antworten auf Deutsch, Code und Commit-Messages auf Englisch.
 - Kommentare erklären, **warum** etwas so ist — das Was steht im Code.
 - Vor jedem Commit: `bun run check`, `bun run typecheck`, `bun test`.
+
+### Windows-/Mobiloberflächen seit 29.11.2026 (lokaler Teststand)
+
+`management-win32.ts` ist das persistente Windows-Verwaltungsfenster;
+`management-desktop.ts` enthält seine unabhängig von HWND testbare Darstellung.
+Die vorhandene Named-Pipe-/Task-Architektur bleibt bestehen. Native Windows-
+Abnahme steht aus; Cross-Builds sind kein Nachweis für Narrator, DPI oder Tunnel.
+`preview-management-win32.ts` startet eine isolierte 100-Geräte-/300-Dienste-Fixture.
+Die Mac-Navigation bleibt erhalten. Die zuvor eingefrorenen Farben wurden am
+29.11.2026 auf ausdrücklichen Benutzerwunsch durch Max’ Anthrazit-/Türkis-Palette
+für macOS, Windows, iOS und Android ersetzt. Die Veröffentlichungsprüfung
+liegt gemeinsam im `ManagementController` und bindet Profil und Eingaben.
+
+Mobil gibt es Dienste, Geräte, Diagnose und Einstellungen mit adaptiver Navigation.
+`WaveNavigation.kt` hält die Android-Navigation, SwiftUI bleibt in `WaveView.swift`.
+Großschrift/Dunkelmodus und offene Hardwareprüfungen sind in
+`docs/WINDOWS-MOBILE-UI-UMSETZUNG.md` dokumentiert. Kein mobiles Hosting und keine
+neue Fernsteuerungs-API. Androids Core-Build setzt 16-KB-ELF-Ausrichtung; der echte
+16-KB-Gerätelauf bleibt ausstehend. Testpakete liegen lokal unter
+`dist/platform-preview/2026-11-29/`, ohne Store-Upload oder Produktionsfreigabe.
+
+
+### Verbindliche Produktfarben (29.11.2026)
+
+`design/product-colors.json` ist die gemeinsame Farbquelle. Keine neuen Hexwerte
+in Plattform-Views. Desktop importiert `product-colors.ts`; `bun run design:generate`
+erzeugt iOS-Farbassets und App-Icon, Android `ProductColors.kt` und Markenfarbe
+sowie den Web-Akzent. `bun run design:check` erkennt veraltete Ressourcen und ist
+Teil der Tray-Tests. Nach einer Änderung auch `bun run icon` für die Web-Icons.
+
+Türkis bedeutet Aktion/Auswahl, Grün Verbindung, Amber Hinweis, Rot Fehler.
+Ein Verbindungssignal ist keine Bestätigung, dass eine Anwendung oder Anmeldung
+funktioniert. Helle und dunkle mobile Varianten folgen dem System; auf Windows
+haben hohe Kontraste Vorrang. `DESIGN.md` enthält Rollen und Kontrastregeln.

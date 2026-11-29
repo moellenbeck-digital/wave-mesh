@@ -1,0 +1,68 @@
+[
+  {
+    "attachments": [
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "CAD0EF3D-42DC-4380-BD63-6587A2F52748.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "empty search_0_80C7F4EA-E09F-4E8B-9CFA-A2E2303097EF.png",
+        "timestamp": 1795952810.788
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "8002ED99-1B34-40CF-91DC-CD7B5E6C9380.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "services_0_247ACC1C-8567-4F0D-99AB-967B835F0225.png",
+        "timestamp": 1795952806.364
+      }
+    ],
+    "testIdentifier": "WaveUITests/testDirectorySearchShowsEmptyResults()",
+    "testIdentifierURL": "test://com.apple.xcode/Wave/WaveUITests/WaveUITests/testDirectorySearchShowsEmptyResults"
+  },
+  {
+    "attachments": [
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "0A78182C-F8F7-47A7-932E-BC495FB9B937.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "settings_0_83BF2924-CE2A-4C3D-9D55-2FC74441D17C.png",
+        "timestamp": 1795952864.275
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "912A8DED-0EA1-4509-A5FB-FDF938723933.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "diagnostics_0_FB4C15C6-F480-48F1-B419-5087AC9123B2.png",
+        "timestamp": 1795952850.674
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "8EA6C54B-50B2-453E-86C9-D6E2C202AEAD.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "devices_0_D1AF4F6A-A39D-4B7F-8A76-97DD0858BD90.png",
+        "timestamp": 1795952842.8
+      },
+      {
+        "configurationName": "Test Scheme Action",
+        "deviceId": "7E7071BF-A7E2-4CB8-AC22-4B0E612731C2",
+        "deviceName": "iPhone 17 Pro",
+        "exportedFileName": "1497B611-4692-4A78-ABC1-31D78A25B910.png",
+        "isAssociatedWithFailure": false,
+        "suggestedHumanReadableName": "service details_0_622FD9BD-2A1A-46B0-8B6A-679D56F41C3C.png",
+        "timestamp": 1795952838.668
+      }
+    ],
+    "testIdentifier": "WaveUITests/testTaskNavigationSearchAndServiceDetails()",
+    "testIdentifierURL": "test://com.apple.xcode/Wave/WaveUITests/WaveUITests/testTaskNavigationSearchAndServiceDetails"
+  }
+]

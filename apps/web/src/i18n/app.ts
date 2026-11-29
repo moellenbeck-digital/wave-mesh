@@ -16,7 +16,7 @@ const en = {
   signOut: "Sign out",
   signOutHelp: "How do I sign out completely?",
   language: "Language",
-  footerTagline: "wave-mesh — a self-hosted mesh VPN built on WireGuard.",
+  footerTagline: "wavemesh — a self-hosted mesh VPN built on WireGuard.",
   footerSigned: "Netmaps are delivered signed.",
   toOverview: "Back to overview",
 
@@ -170,7 +170,7 @@ const en = {
   expiredText:
     "The link was only valid for a short while, so that an intercepted link cannot let a stranger's device into the network.",
   expiredRetry: "Start the sign-in on the device again:",
-  expiredRetryApp: "In the wave-mesh app on a phone or tablet: tap Log in again.",
+  expiredRetryApp: "In the wavemesh app on a phone or tablet: tap Log in again.",
 
   // ---- invitations ----
   goneTitle: "This invitation is no longer valid",
@@ -231,9 +231,9 @@ const en = {
       ? `The subscription for this wave has ended. It is paused and will be deleted on ${new Intl.DateTimeFormat("en-GB", { dateStyle: "long" }).format(new Date(deleteAfter))}.`
       : "The subscription for this wave has ended. It is paused and will be deleted soon.",
   addPhone: "Add a phone",
-  addPhoneCode: "QR code that opens the wave-mesh app with this server",
+  addPhoneCode: "QR code that opens the wavemesh app with this server",
   addPhoneHint:
-    "Scan it with the iPhone camera: the wave-mesh app opens with this server filled in. Approve the device here afterwards, as always.",
+    "Scan it with the iPhone camera: the wavemesh app opens with this server filled in. Approve the device here afterwards, as always.",
   addPhoneManual: "Or type this address into the app:",
   peopleTitle: "People",
   cleanupTitle: "Clean up",
@@ -291,7 +291,7 @@ const de: typeof en = {
   signOut: "Abmelden",
   signOutHelp: "Wie melde ich mich komplett ab?",
   language: "Sprache",
-  footerTagline: "wave-mesh — selbst gehostetes Mesh-VPN auf WireGuard-Basis.",
+  footerTagline: "wavemesh — selbst gehostetes Mesh-VPN auf WireGuard-Basis.",
   footerSigned: "Netzkarten werden signiert ausgeliefert.",
   toOverview: "Zur Übersicht",
 
@@ -441,7 +441,7 @@ const de: typeof en = {
   expiredTitle: "Anfrage abgelaufen",
   expiredText: "Der Link war nur kurz gültig, damit ein abgefangener Link kein fremdes Gerät ins Netz lässt.",
   expiredRetry: "Starte die Anmeldung auf dem Gerät noch einmal:",
-  expiredRetryApp: "In der wave-mesh-App auf Telefon oder Tablet: noch einmal auf Anmelden tippen.",
+  expiredRetryApp: "In der wavemesh-App auf Telefon oder Tablet: noch einmal auf Anmelden tippen.",
 
   goneTitle: "Diese Einladung gilt nicht mehr",
   goneText:
@@ -502,9 +502,9 @@ const de: typeof en = {
       ? `Das Abo für diesen Wave ist beendet. Er ist pausiert und wird am ${new Intl.DateTimeFormat("de-DE", { dateStyle: "long" }).format(new Date(deleteAfter))} gelöscht.`
       : "Das Abo für diesen Wave ist beendet. Er ist pausiert und wird bald gelöscht.",
   addPhone: "Telefon hinzufügen",
-  addPhoneCode: "QR-Code, der die wave-mesh-App mit diesem Server öffnet",
+  addPhoneCode: "QR-Code, der die wavemesh-App mit diesem Server öffnet",
   addPhoneHint:
-    "Mit der iPhone-Kamera scannen: Die wave-mesh-App öffnet sich mit diesem Server. Danach das Gerät wie gewohnt hier freigeben.",
+    "Mit der iPhone-Kamera scannen: Die wavemesh-App öffnet sich mit diesem Server. Danach das Gerät wie gewohnt hier freigeben.",
   addPhoneManual: "Oder diese Adresse in der App eingeben:",
   peopleTitle: "Personen",
   cleanupTitle: "Aufräumen",

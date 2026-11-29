@@ -1,0 +1,45 @@
+{
+  "brand": "#1ea08f",
+  "light": {
+    "background": "#f3f5f4",
+    "surface": "#ffffff",
+    "sidebar": "#e8eeec",
+    "raised": "#e3eae7",
+    "border": "#7a8983",
+    "text": "#182522",
+    "muted": "#52645d",
+    "accent": "#077366",
+    "selection": "#08786b",
+    "onSelection": "#ffffff",
+    "actionFill": "#08786b",
+    "onAction": "#ffffff",
+    "success": "#197344",
+    "successSurface": "#e1f0e7",
+    "warning": "#825600",
+    "danger": "#b02f3e"
+  },
+  "dark": {
+    "background": "#1c1d1f",
+    "surface": "#232429",
+    "sidebar": "#232429",
+    "raised": "#2c3032",
+    "border": "#71817a",
+    "text": "#eff3f1",
+    "muted": "#b0bcb7",
+    "accent": "#65d8c6",
+    "selection": "#1ea08f",
+    "onSelection": "#09221f",
+    "actionFill": "#0b766a",
+    "onAction": "#ffffff",
+    "success": "#54d48a",
+    "successSurface": "#18322b",
+    "warning": "#ffc15a",
+    "danger": "#ffadb5"
+  },
+  "name": "wavemesh",
+  "wordmark": {
+    "light": "#000000",
+    "dark": "#ffffff",
+    "background": "transparent"
+  }
+}

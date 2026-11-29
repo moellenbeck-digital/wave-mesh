@@ -150,7 +150,10 @@ function tooltipBase(status: Status | null, unreachable: Unreachable): string {
 /** The menu shows no RTT: a label that changes every second is one nobody can read. */
 const describePath = (peer: ProfileStatus["peers"][number]): string => pathWords(peer, locale()).text;
 
-export function menuFor(status: Status | null, options: { unreachable?: Unreachable } = {}): MenuEntry[] {
+export function menuFor(
+  status: Status | null,
+  options: { unreachable?: Unreachable; compact?: boolean } = {},
+): MenuEntry[] {
   const words = t();
   const entries: MenuEntry[] = [
     { id: Ids.header, label: tooltipFor(status, options.unreachable ?? null), enabled: false },
@@ -174,20 +177,21 @@ export function menuFor(status: Status | null, options: { unreachable?: Unreacha
 
   profiles.forEach((profile, index) => {
     // With one wave its name would only repeat the header.
-    if (named) {
+    if (named || options.compact) {
       entries.push({
         id: idFor(index, Offset.heading),
         label: `${profileName(profile)} — ${describeProfile(profile)}`,
         enabled: false,
       });
     }
-    profile.peers.forEach((peer, peerIndex) => {
-      entries.push({
-        id: idFor(index, Offset.peersFrom + peerIndex),
-        label: `${named ? "   " : ""}${peer.hostname}  ${peer.ipv4}  ${describePath(peer)}`,
-        enabled: false,
+    if (!options.compact)
+      profile.peers.forEach((peer, peerIndex) => {
+        entries.push({
+          id: idFor(index, Offset.peersFrom + peerIndex),
+          label: `${named ? "   " : ""}${peer.hostname}  ${peer.ipv4}  ${describePath(peer)}`,
+          enabled: false,
+        });
       });
-    });
     entries.push({
       id: toggleId(index),
       label:
@@ -202,7 +206,7 @@ export function menuFor(status: Status | null, options: { unreachable?: Unreacha
     // Naming the host rather than "the control server": with two waves the
     // labels would otherwise be identical, and it is the one place the address
     // is worth seeing.
-    if (profile.controlUrl) {
+    if (profile.controlUrl && !options.compact) {
       entries.push({ id: idFor(index, Offset.open), label: words.openWave(waveLabel(profile.controlUrl)) });
     }
     entries.push({ id: idFor(index, Ids.profileStride - 1), separator: true });

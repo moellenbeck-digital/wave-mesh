@@ -2,7 +2,16 @@ import { JSCallback, ptr } from "bun:ffi";
 import type { TrayBackend, TrayBackendOptions } from "./backend.ts";
 import { type IconState, iconPixmap } from "./icon.ts";
 import type { MenuEntry } from "./menu.ts";
-import { defWindowProc, gdi32, type Handle, kernel32, shell32, user32, WND_PROC_SIGNATURE } from "./win32.ts";
+import {
+  defWindowProc,
+  gdi32,
+  type Handle,
+  kernel32,
+  messageFilters,
+  shell32,
+  user32,
+  WND_PROC_SIGNATURE,
+} from "./win32.ts";
 import {
   andMaskFromPixmap,
   bgraFromPixmap,
@@ -138,6 +147,7 @@ export class WindowsTray implements TrayBackend {
   private step(): void {
     for (let guard = 0; guard < 64; guard++) {
       if (!user32.symbols.PeekMessageW(ptr(this.message), null, 0, 0, PM_REMOVE)) break;
+      if ([...messageFilters].some((filter) => filter(this.message))) continue;
       user32.symbols.TranslateMessage(ptr(this.message));
       user32.symbols.DispatchMessageW(ptr(this.message));
     }

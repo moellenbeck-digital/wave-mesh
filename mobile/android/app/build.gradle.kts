@@ -14,6 +14,7 @@ android {
         // Registered in the Play Console of Moellenbeck-Digital UG; it can
         // never change once the app is published.
         applicationId = "org.wavemesh.app"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // VpnService.Builder.addDisallowedApplication and the DNS handling
         // below want a recent platform; nothing here is worth supporting an
         // older one for.
@@ -28,7 +29,7 @@ android {
             .orElse(providers.environmentVariable("WAVE_VERSION_CODE"))
             .map { it.toInt() }
             .getOrElse(1)
-        versionName = "0.18.1"
+        versionName = "0.19.0"
     }
 
     // The upload key, for the Play upload workflow only. It arrives as a file
@@ -94,4 +95,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Android's own org.json is a stub under unit tests.
     testImplementation("org.json:json:20250517")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    // Compose's transitive Espresso version uses the removed InputManager reflection.
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
 }

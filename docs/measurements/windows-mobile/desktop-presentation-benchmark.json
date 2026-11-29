@@ -1,0 +1,13 @@
+{
+  "measured": "Status parse, controller acceptance and presentation; no HWND/paint/IPC",
+  "host": "darwin/arm64",
+  "runtime": "1.4.2",
+  "peers": 100,
+  "services": 300,
+  "samples": 1000,
+  "initialMs": 3.4796249999999986,
+  "pushP50Ms": 0.06170800000001009,
+  "pushP95Ms": 0.36591699999999605,
+  "pushMaxMs": 7.409374999999997,
+  "selectionPreserved": true
+}

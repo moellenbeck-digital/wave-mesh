@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DaemonClient, LineReader, type Status } from "@wave/ipc";
 import { Daemon, resolveGroupId, resolveUserId } from "../src/daemon.ts";
+import { ensureProfile } from "../src/state.ts";
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -28,6 +29,40 @@ async function startDaemon(
 }
 
 describe("control socket", () => {
+  test("concurrent readers share slow snapshots and read different waves in parallel", async () => {
+    const { daemon, statePath } = await startDaemon();
+    await ensureProfile(statePath, "https://one.example");
+    await ensureProfile(statePath, "https://two.example");
+    await daemon.status();
+    const runtimes = (
+      daemon as unknown as {
+        runtimes: Map<string, { tunnel?: { snapshot(): Promise<undefined> } }>;
+      }
+    ).runtimes;
+    const release = Promise.withResolvers<void>();
+    let calls = 0;
+    for (const runtime of runtimes.values())
+      runtime.tunnel = {
+        snapshot: async () => {
+          calls++;
+          await release.promise;
+          return undefined;
+        },
+      };
+    try {
+      const reads = Array.from({ length: 10 }, () => daemon.status());
+      await Bun.sleep(20);
+      expect(calls).toBe(2); // Neither 20 queries nor one wave waiting for the other.
+      release.resolve();
+      const results = await Promise.all(reads);
+      expect(results.every((result) => result === results[0])).toBe(true);
+      await daemon.status();
+      expect(calls).toBe(4); // Coalescing does not turn into an indefinitely stale cache.
+    } finally {
+      release.resolve();
+      for (const runtime of runtimes.values()) runtime.tunnel = undefined;
+    }
+  });
   test("reports a stopped tunnel before anything is up", async () => {
     const { path } = await startDaemon();
     const client = await DaemonClient.connect(path);
@@ -56,11 +91,7 @@ describe("control socket", () => {
   });
 
   test("pushes only to connections that asked to watch", async () => {
-    // What `wave login` stands on. The client hands every incoming message to
-    // the watcher *and* to the oldest pending request, so a request made on a
-    // watching connection is answered by the next push instead of by the
-    // daemon -- which is why the CLI streams on a second connection and asks
-    // on its own. That only works if a plain connection stays quiet.
+    // Command connections must stay quiet; only the dedicated watch socket streams.
     const { path } = await startDaemon();
     const watcher = (await DaemonClient.connect(path)) as DaemonClient;
     cleanup.push(() => watcher.close());

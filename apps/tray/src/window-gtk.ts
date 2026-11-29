@@ -11,6 +11,7 @@ import {
   ELLIPSIZE_MIDDLE,
   gdk,
   glib,
+  gobject,
   gtk,
   KEY_ESCAPE,
   KEYBOARD,
@@ -72,6 +73,16 @@ interface Row {
   widget: Pointer;
   callbacks: JSCallback[];
 }
+interface CachedRow extends Row {
+  key: string;
+  signature: string;
+}
+interface WantedRow {
+  key: string;
+  signature: string;
+  path?: string;
+  build: () => Row;
+}
 
 export class GtkWindow implements TrayWindow {
   readonly platform = "linux";
@@ -91,15 +102,15 @@ export class GtkWindow implements TrayWindow {
   private overlay = false;
   private card?: Pointer;
   private readonly keepAlive: JSCallback[] = [];
-  private connectionRows: Row[] = [];
-  private machineRows: Row[] = [];
+  private connectionRows: CachedRow[] = [];
+  private machineRows: CachedRow[] = [];
+  private refreshTimer?: ReturnType<typeof setTimeout>;
+  private destroyed = false;
   /**
    * Which machines have their services showing, by row key.
    *
-   * Here and not in a row: `update()` throws every widget away on each status
-   * push, a second apart, and a card that folded itself back up that often
-   * would be unusable. The view is kept for the same reason -- a click has to
-   * redraw the list without waiting for the next push.
+   * Kept outside rows so replacement of a changed row preserves its expansion.
+   * A click can redraw the latest view without waiting for the next push.
    */
   private readonly expanded = new Set<string>();
   private view?: WindowView;
@@ -251,11 +262,14 @@ export class GtkWindow implements TrayWindow {
     if (!display) return;
     const provider = gtk.symbols.gtk_css_provider_new();
     if (!provider) return;
-    gtk.symbols.gtk_css_provider_load_from_string(provider, cstr(CSS));
+    gtk.symbols.gtk_css_provider_load_from_data(provider, cstr(CSS), -1n);
     gtk.symbols.gtk_style_context_add_provider_for_display(display, provider, CSS_PRIORITY);
+    gobject.symbols.g_object_unref(provider);
   }
 
   open(): void {
+    if (this.destroyed) return;
+    if (this.view) this.render(this.view);
     gtk.symbols.gtk_window_present(this.window);
   }
 
@@ -271,7 +285,19 @@ export class GtkWindow implements TrayWindow {
   }
 
   update(view: WindowView): void {
+    if (this.destroyed) return;
     this.view = view;
+    if (!gtk.symbols.gtk_widget_get_visible(this.window) || this.refreshTimer) return;
+    // A button's action changes controller state synchronously. Never free
+    // that button's JSCallback until its native signal invocation returned.
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = undefined;
+      if (!this.destroyed && this.view && gtk.symbols.gtk_widget_get_visible(this.window))
+        this.render(this.view);
+    }, 0);
+  }
+
+  private render(view: WindowView): void {
     // A machine that left takes its open state with it; otherwise the set
     // grows for the life of the process over a long-running tray.
     const keys = new Set(view.machines.map((machine) => machine.key));
@@ -283,28 +309,73 @@ export class GtkWindow implements TrayWindow {
     gtk.symbols.gtk_label_set_text(this.connectionsHeading, cstr(this.labels.connections));
     gtk.symbols.gtk_label_set_text(this.machinesHeading, cstr(this.labels.machines));
 
-    this.connectionRows = this.replace(this.connectionsBox, this.connectionRows, () =>
-      view.connections.map((row) => this.connectionRow(row)),
+    this.connectionRows = this.reconcile(
+      this.connectionsBox,
+      this.connectionRows,
+      view.connections.map((row) => ({
+        key: row.controlUrl,
+        signature: JSON.stringify(row),
+        build: () => this.connectionRow(row),
+      })),
     );
 
-    this.machineRows = this.replace(this.machinesBox, this.machineRows, () =>
+    this.machineRows = this.reconcile(
+      this.machinesBox,
+      this.machineRows,
       view.machines.length === 0
-        ? [{ widget: label(view.emptyMachines, "row-detail"), callbacks: [] }]
-        : view.machines.map((row) => this.machineRow(row, view.labelMachines)),
+        ? [
+            {
+              key: "empty",
+              signature: view.emptyMachines,
+              build: () => ({ widget: label(view.emptyMachines, "row-detail"), callbacks: [] }),
+            },
+          ]
+        : view.machines.map((row) => {
+            const { path, ...content } = row;
+            return {
+              key: row.key,
+              path,
+              signature: JSON.stringify([
+                content,
+                view.labelMachines,
+                this.expanded.has(row.key),
+                this.labels.showServices,
+                this.labels.hideServices,
+                this.labels.services(row.services.length),
+                this.labels.copy(row.dnsName),
+                this.labels.open(""),
+              ]),
+              build: () => this.machineRow(row, view.labelMachines),
+            };
+          }),
     );
     this.applying = false;
   }
 
-  /** Swaps a box's children wholesale, releasing the callbacks of the old ones. */
-  private replace(parent: Pointer, previous: Row[], build: () => Row[]): Row[] {
+  /** Preserve native widgets, focus and callbacks until their visible content changes. */
+  private reconcile(parent: Pointer, previous: CachedRow[], wanted: WantedRow[]): CachedRow[] {
+    const cached = new Map(previous.map((row) => [row.key, row]));
+    const rows = wanted.map((next) => {
+      const old = cached.get(next.key);
+      const row =
+        old?.signature === next.signature
+          ? old
+          : { ...next.build(), key: next.key, signature: next.signature };
+      if (next.path !== undefined) gtk.symbols.gtk_widget_set_tooltip_text(row.widget, cstr(next.path));
+      return row;
+    });
     for (const row of previous) {
+      if (rows.includes(row)) continue;
       gtk.symbols.gtk_box_remove(parent, row.widget);
       // Only now: closing a callback while its widget still exists would leave
       // the signal pointing at freed memory.
       for (const callback of row.callbacks) callback.close();
     }
-    const rows = build();
-    for (const row of rows) gtk.symbols.gtk_box_append(parent, row.widget);
+    rows.forEach((row, index) => {
+      if (!previous.includes(row)) gtk.symbols.gtk_box_append(parent, row.widget);
+      if (previous[index] !== row)
+        gtk.symbols.gtk_box_reorder_child_after(parent, row.widget, rows[index - 1]?.widget ?? null);
+    });
     return rows;
   }
 
@@ -331,6 +402,7 @@ export class GtkWindow implements TrayWindow {
 
     const toggle = need(gtk.symbols.gtk_switch_new(), "a switch");
     gtk.symbols.gtk_switch_set_active(toggle, row.connected);
+    gtk.symbols.gtk_widget_set_sensitive(toggle, !row.busy);
     gtk.symbols.gtk_widget_set_valign(toggle, ALIGN.center);
     gtk.symbols.gtk_box_append(line, toggle);
 
@@ -446,11 +518,14 @@ export class GtkWindow implements TrayWindow {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
     if (this.pump) clearInterval(this.pump);
-    for (const callback of this.keepAlive) callback.close();
-    this.replace(this.connectionsBox, this.connectionRows, () => []);
-    this.replace(this.machinesBox, this.machineRows, () => []);
+    this.reconcile(this.connectionsBox, this.connectionRows, []);
+    this.reconcile(this.machinesBox, this.machineRows, []);
     gtk.symbols.gtk_window_destroy(this.window);
+    for (const callback of this.keepAlive) callback.close();
   }
 }
 

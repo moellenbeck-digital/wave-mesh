@@ -11,6 +11,16 @@ import type { Locale } from "@wave/i18n";
  */
 
 const en = {
+  serveUsage:
+    "usage: wave serve <name> <http(s)://localhost:port> | wave serve --list | wave serve --remove <name> [--control <wave>]",
+  serveNeedsService: "private services need the installed wave daemon (wave install)",
+  serveNone: "No private local services configured.",
+  serveState: {
+    listening: "listening (HTTP inside the encrypted wave)",
+    "not-advertised": "waiting for the service address",
+    failed: "failed",
+    "tunnel-down": "wave disconnected",
+  },
   // ---- cli.ts ----
   usage: (statePath: string, socketPath: string, mtu: number) => `wave — mesh VPN client
 
@@ -32,6 +42,8 @@ const en = {
   wave cert  [name…] get a TLS certificate for this device and keep it renewed
   wave certs         list the certificates this device holds
 
+  wave serve <name> <url>   share a localhost HTTP(S) service privately in the wave
+  wave serve --list | --remove <name>   inspect or remove private services
   wave expose <name> <url>  put a name of this wave into the open network and
                      proxy it to a service here; <url> is http(s)://host:port,
                      on this device or in its LAN (needs the pier allowed
@@ -292,6 +304,16 @@ The language follows the system (LANG, LC_ALL, …); WAVE_LANG=en|de overrides i
 };
 
 const de: typeof en = {
+  serveUsage:
+    "Aufruf: wave serve <name> <http(s)://localhost:port> | wave serve --list | wave serve --remove <name> [--control <wave>]",
+  serveNeedsService: "Private Dienste brauchen den installierten Wave-Daemon (wave install)",
+  serveNone: "Keine privaten lokalen Dienste eingerichtet.",
+  serveState: {
+    listening: "lauscht (HTTP im verschlüsselten Wave)",
+    "not-advertised": "wartet auf die Dienstadresse",
+    failed: "fehlgeschlagen",
+    "tunnel-down": "Wave getrennt",
+  },
   usage: (statePath, socketPath, mtu) => `wave — Mesh-VPN-Client
 
   wave install    alles einrichten: Dienst, Tray, Autostart     (braucht root)
@@ -312,6 +334,8 @@ const de: typeof en = {
   wave cert  [name…] ein TLS-Zertifikat für dieses Gerät holen und erneuern
   wave certs         die Zertifikate dieses Geräts auflisten
 
+  wave serve <name> <url>   einen localhost-HTTP(S)-Dienst privat im Wave freigeben
+  wave serve --list | --remove <name>   private Dienste ansehen oder entfernen
   wave expose <name> <url>  einen Namen dieses Waves ins offene Netz stellen und
                      an einen Dienst hier weiterreichen; <url> ist
                      http(s)://host:port, auf diesem Gerät oder in seinem LAN

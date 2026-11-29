@@ -20,7 +20,7 @@ const en = {
   noticeActive: (who: string) => `Active account: ${who}`,
   noticeVia: (list: string) => `Signed in through ${list}.`,
   noticeWhy:
-    "When this account was made, the sign-in service did not confirm your email address. wave-mesh therefore did not join it to an account that already uses the same address, and the waves of that other account do not show here. That is why a wave you expect can be missing.",
+    "When this account was made, the sign-in service did not confirm your email address. wavemesh therefore did not join it to an account that already uses the same address, and the waves of that other account do not show here. That is why a wave you expect can be missing.",
   noticeHow:
     "Once the address is confirmed at the sign-in service, you can join this account with the other one in three steps. Nothing is joined without your say.",
   noticeAction: "Join the accounts",
@@ -119,7 +119,7 @@ const de: typeof en = {
   noticeActive: (who) => `Aktives Konto: ${who}`,
   noticeVia: (list) => `Angemeldet über ${list}.`,
   noticeWhy:
-    "Als dieses Konto angelegt wurde, hat der Anmeldedienst deine E-Mail-Adresse nicht bestätigt. wave-mesh hat es deshalb nicht mit einem Konto verbunden, das dieselbe Adresse schon nutzt, und die Waves jenes Kontos siehst du hier nicht. Darum kann ein Wave fehlen, den du erwartest.",
+    "Als dieses Konto angelegt wurde, hat der Anmeldedienst deine E-Mail-Adresse nicht bestätigt. wavemesh hat es deshalb nicht mit einem Konto verbunden, das dieselbe Adresse schon nutzt, und die Waves jenes Kontos siehst du hier nicht. Darum kann ein Wave fehlen, den du erwartest.",
   noticeHow:
     "Ist die Adresse beim Anbieter bestätigt, kannst du dieses Konto in drei Schritten mit dem anderen zusammenführen. Ohne dein Zutun wird nichts verbunden.",
   noticeAction: "Konten verknüpfen",

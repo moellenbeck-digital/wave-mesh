@@ -194,11 +194,8 @@ const isLive = (): boolean => shouldWatch({ once: values.once, isTty: Boolean(pr
 /**
  * Paints the daemon's status stream, on a connection of its own.
  *
- * Its own, because a connection cannot both stream and answer: the client
- * hands every incoming message to the watcher *and* to the oldest pending
- * request (packages/ipc/src/client.ts), so on a watching connection the next
- * pushed status is taken for the answer to whatever was asked. That is how a
- * refusal from `up` never reached anyone.
+ * DaemonClient separates pushes from command replies internally. This handle
+ * additionally owns the CLI display lifetime, independently of the command.
  *
  * Returns null when the second connection cannot be had -- the command still
  * works then, it just shows nothing until it is done.
@@ -215,6 +212,16 @@ async function openStatusStream(onStatus?: (status: Status) => void): Promise<Da
 
 /** Watches the daemon and repaints until the user detaches. */
 async function followDaemon(daemon: DaemonClient, controlUrl?: string): Promise<number> {
+  if (!isLive()) {
+    const response = await daemon.request({ command: "up", controlUrl }, ENROL_WAIT_MS);
+    daemon.close();
+    if (response.type !== "status") {
+      console.error(response.type === "error" ? said(response) : t().unexpectedAnswer);
+      return 1;
+    }
+    console.log(renderStatus(response.status, null));
+    return 0;
+  }
   let anyUp = false;
   const stream = await openStatusStream((status) => {
     anyUp = status.profiles.some((entry) => entry.state === "up");
@@ -564,6 +571,52 @@ async function main(): Promise<number> {
     const answer = readNotice(response, locale());
     if (answer) console.log(answer);
     for (const line of describeUpdate(response.update)) console.log(line);
+    return 0;
+  }
+
+  if (command === "serve") {
+    if (!daemon) {
+      console.error(t().serveNeedsService);
+      return 1;
+    }
+    const name = positionals[1];
+    const localUrl = positionals[2];
+    if (
+      (values.list && (positionals.length !== 1 || values.remove)) ||
+      (values.remove && positionals.length !== 1) ||
+      (!values.list && !values.remove && (!name || !localUrl || positionals.length !== 3))
+    ) {
+      console.error(t().serveUsage);
+      daemon.close();
+      return 1;
+    }
+    const response = await daemon.request(
+      values.list
+        ? { command: "local-services", controlUrl: values.control }
+        : values.remove
+          ? { command: "unserve", controlUrl: values.control, name: values.remove }
+          : {
+              command: "serve",
+              controlUrl: values.control,
+              name: name as string,
+              localUrl: localUrl as string,
+            },
+      60_000,
+    );
+    daemon.close();
+    if (response.type === "error") {
+      console.error(said(response));
+      return 1;
+    }
+    if (response.type !== "local-services") {
+      console.error(t().unexpectedAnswer);
+      return 1;
+    }
+    if (!response.services.length) console.log(t().serveNone);
+    for (const service of response.services)
+      console.log(
+        `${service.url ?? service.name} → ${service.localUrl}\n  ${t().serveState[service.state]}${service.detail ? `: ${service.detail}` : ""}`,
+      );
     return 0;
   }
 

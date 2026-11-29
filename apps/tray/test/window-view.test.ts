@@ -136,7 +136,7 @@ describe("the header", () => {
       title: "laptop",
       subtitle: "waiting for the daemon",
     });
-    expect(windowView(status(), "laptop").subtitle).toContain("no wave yet");
+    expect(windowView(status(), "laptop").subtitle).toBe("No wave joined yet");
     expect(windowView(status(profile("http://a.example", "up")), "laptop").subtitle).toBe("10.77.0.1");
 
     const both = status(profile("http://a.example", "up"), profile("http://b.example", "stopped"));

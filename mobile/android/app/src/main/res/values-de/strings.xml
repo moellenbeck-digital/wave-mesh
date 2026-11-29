@@ -52,18 +52,18 @@
     <string name="path_with_rtt">%1$s · %2$d ms</string>
 
     <string name="takeover_title">Ein anderes VPN ist verbunden</string>
-    <string name="takeover_message">Android lässt nur ein VPN gleichzeitig zu. Verbindest du wave-mesh, wird das andere getrennt, zum Beispiel Tailscale.</string>
-    <string name="takeover_confirm">wave-mesh verbinden</string>
+    <string name="takeover_message">Android lässt nur ein VPN gleichzeitig zu. Verbindest du wavemesh, wird das andere getrennt, zum Beispiel Tailscale.</string>
+    <string name="takeover_confirm">wavemesh verbinden</string>
     <string name="leave_title">%1$s verlassen?</string>
     <string name="leave_message">Dieses Gerät verlässt den Wave und vergisst seine Schlüssel. Erneut beitreten braucht eine neue Bestätigung.</string>
     <string name="invite_title">Mit %1$s verbinden?</string>
     <string name="invite_join">Dieses Telefon tritt einem Wave bei %1$s bei, sobald du es im Browser freigibst.</string>
     <string name="invite_add">Dieses Telefon ist schon in einem Wave bei %1$s. Es kann dort einem weiteren beitreten; freigeben kannst du das im Browser.</string>
 
-    <string name="failure_certificate">Unter %1$s antwortet kein wave-mesh-Control-Server; das Zertifikat gehört zu einem anderen Dienst. Gib die Adresse deines Control-Servers ein, nicht die Domain deines Waves.</string>
+    <string name="failure_certificate">Unter %1$s antwortet kein wavemesh-Control-Server; das Zertifikat gehört zu einem anderen Dienst. Gib die Adresse deines Control-Servers ein, nicht die Domain deines Waves.</string>
     <string name="failure_no_such_host">Die Adresse %1$s gibt es nicht. Prüf die Schreibweise der Adresse deines Control-Servers.</string>
     <string name="failure_no_answer">Unter %1$s antwortet kein Server. Prüf die Adresse und die Verbindung dieses Geräts.</string>
-    <string name="failure_not_a_server">%1$s ist kein wave-mesh-Control-Server.</string>
+    <string name="failure_not_a_server">%1$s ist kein wavemesh-Control-Server.</string>
     <string name="failure_invalid_address">%1$s ist keine gültige Adresse.</string>
     <string name="error_tunnel_stopped_during_login">Der Tunnel wurde beendet, bevor die Anmeldung fertig war.</string>
     <string name="error_tunnel_did_not_start">Der Tunnel ist nicht gestartet: %1$s</string>
@@ -105,13 +105,28 @@
     <string name="notification_channel">Tunnel-Status</string>
     <string name="notification_running">der Tunnel läuft</string>
 
-    <string name="disclosure_intro">wave-mesh richtet auf diesem Gerät ein VPN ein, das es mit den anderen Geräten deines Waves verbindet.</string>
+    <string name="disclosure_intro">wavemesh richtet auf diesem Gerät ein VPN ein, das es mit den anderen Geräten deines Waves verbindet.</string>
     <string name="disclosure_connects_title">Was verbunden wird</string>
     <string name="disclosure_connects_body">Der Verkehr zwischen deinen Geräten läuft verschlüsselt mit WireGuard, direkt von Gerät zu Gerät. Wo kein direkter Weg möglich ist, läuft er verschlüsselt über ein Relay deines Waves.</string>
     <string name="disclosure_control_title">Was dein Control-Server erfährt</string>
     <string name="disclosure_control_body">Um einem Wave beizutreten, sendet die App an den Control-Server, den du angibst, den Namen dieses Geräts, seine öffentlichen Schlüssel und die Netzwerkadressen, unter denen es erreichbar ist. Weder der Control-Server noch das Relay können deinen Verkehr lesen.</string>
     <string name="disclosure_ours_title">Was wir nicht tun</string>
     <string name="disclosure_ours_body">Die App sendet keine Daten an Moellenbeck Digital. Sie enthält keine Analyse und keine Werbung, und es werden keine Daten verkauft oder weitergegeben.</string>
-    <string name="disclosure_next">Im nächsten Schritt fragt Android, ob wave-mesh eine VPN-Verbindung einrichten darf.</string>
+    <string name="disclosure_next">Im nächsten Schritt fragt Android, ob wavemesh eine VPN-Verbindung einrichten darf.</string>
     <string name="disclosure_continue">Weiter</string>
+    <string name="nav_services">Dienste</string>
+    <string name="nav_devices">Geräte</string>
+    <string name="nav_diagnostics">Diagnose</string>
+    <string name="nav_settings">Einstellungen</string>
+    <string name="directory_search">Geräte und Dienste suchen</string>
+    <string name="service_scope">Eine Geräteverbindung prüft weder die Anwendung noch ihre Anmeldung.</string>
+    <string name="no_services">Keine passenden Dienste in diesem Wave.</string>
+    <string name="no_devices">Keine passenden Geräte.</string>
+    <string name="service_details">Dienstdetails</string>
+    <string name="device_details">Gerätedetails</string>
+    <string name="diagnostic_scope">Die Übersicht verwendet den letzten Tunnelstatus. Verbindung prüfen führt einen separaten TCP-Test aus; die Website-Anmeldung wird dabei nicht geprüft.</string>
+    <string name="close_details">Zurück zur Liste</string>
+    <string name="open_service">Dienst öffnen</string>
+    <string name="share_address">Adresse teilen</string>
+    <string name="status_unavailable">Status unbekannt</string>
 </resources>

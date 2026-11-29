@@ -1,3 +1,4 @@
+import { PRODUCT } from "./product-colors.ts";
 /**
  * The wave-mesh mark, drawn in code.
  *
@@ -23,13 +24,13 @@ export type IconState = "connected" | "connecting" | "off";
  * sinks into the background.
  */
 const COLOURS: Record<IconState, string> = {
-  connected: "#0f7f7f",
+  connected: PRODUCT.brand,
   connecting: "#d99a14",
   off: "#7c8b9a",
 };
 
-/** The accent of the web app (`--color-accent` in globals.css). */
-export const BRAND_COLOUR = "#0f6e6e";
+/** Product identity; text links use a higher-contrast shade. */
+export const BRAND_COLOUR = PRODUCT.brand;
 
 const SIZE = 22;
 

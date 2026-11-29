@@ -53,17 +53,22 @@ export const defaultSocketPath = (
     : `/var/run/wireguard/${interfaceName}.sock`;
 
 /** One request/response exchange. The response ends with a blank line. */
-export async function uapiExchange(socketPath: string, request: string): Promise<string> {
+export async function uapiExchange(socketPath: string, request: string, timeoutMs = 2000): Promise<string> {
   return new Promise((resolve, reject) => {
     let buffer = "";
     let settled = false;
+    const socket = connect({ path: socketPath });
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error("WireGuard UAPI did not answer in time")));
+    }, timeoutMs);
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
+      socket.destroy();
       fn();
     };
 
-    const socket = connect({ path: socketPath });
     socket.setEncoding("utf8");
     socket.on("connect", () => socket.write(request));
     socket.on("data", (chunk: string) => {

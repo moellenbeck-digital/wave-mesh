@@ -44,6 +44,8 @@ struct WaveApp: App {
     var body: some Scene {
         WindowGroup {
             WaveView(model: WaveModel(tunnel: Self.tunnel()))
+                .tint(Color.accentColor)
+                .background(Color("ProductBackground"))
         }
     }
 }

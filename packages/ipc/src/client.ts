@@ -29,11 +29,19 @@ export const DAEMON_CLOSED = "the daemon closed the connection";
 export type ConnectResult = { ok: true; client: DaemonClient } | { ok: false; reason: ConnectFailure };
 
 export class DaemonClient {
-  private readonly pending: Array<(response: Response) => void> = [];
+  private pending?: (response: Response) => void;
+  private queue: Promise<unknown> = Promise.resolve();
+  private disconnected?: Response;
+  private stream?: DaemonClient;
+  private openingWatch?: Promise<void>;
+  private subscriber?: (status: Status) => void;
   private watcher?: (status: Status) => void;
   private readonly reader = new LineReader();
 
-  private constructor(private readonly socket: Socket) {}
+  private constructor(
+    private readonly socket: Socket,
+    private readonly path: string,
+  ) {}
 
   /**
    * Distinguishes "no daemon" from "not allowed to talk to it". Falling back
@@ -48,14 +56,21 @@ export class DaemonClient {
     return new Promise((resolve) => {
       const socket = createConnection(path);
       socket.setEncoding("utf8");
-      const client = new DaemonClient(socket);
+      const client = new DaemonClient(socket, path);
+      const timer = setTimeout(() => {
+        socket.destroy();
+        resolve({ ok: false, reason: "unreachable" });
+      }, 3000);
 
       socket.once("connect", () => {
+        clearTimeout(timer);
         socket.on("data", (chunk: string) => client.onData(chunk));
         socket.on("close", () => client.fail(new Error(DAEMON_CLOSED)));
         resolve({ ok: true, client });
       });
       socket.once("error", (error: NodeJS.ErrnoException) => {
+        clearTimeout(timer);
+        client.fail(error);
         const reason: ConnectFailure = error.code === "EACCES" ? "denied" : "unreachable";
         resolve({ ok: false, reason });
       });
@@ -70,41 +85,95 @@ export class DaemonClient {
 
   private onData(chunk: string): void {
     for (const line of this.reader.push(chunk)) {
-      const parsed = Response.safeParse(JSON.parse(line));
+      let value: unknown;
+      try {
+        value = JSON.parse(line);
+      } catch {
+        this.fail(new Error("invalid response from the daemon"));
+        return;
+      }
+      const parsed = Response.safeParse(value);
       if (!parsed.success) continue;
-      if (parsed.data.type === "status" && this.watcher) this.watcher(parsed.data.status);
-      this.pending.shift()?.(parsed.data);
+      if (this.watcher) {
+        if (parsed.data.type === "status") this.watcher(parsed.data.status);
+        continue;
+      }
+      const pending = this.pending;
+      this.pending = undefined;
+      pending?.(parsed.data);
     }
   }
 
   private fail(error: Error): void {
-    while (this.pending.length > 0) {
-      this.pending.shift()?.({ type: "error", message: error.message, notice: null });
-    }
+    this.disconnect({ type: "error", message: error.message, notice: null });
+  }
+
+  private disconnect(response: Response): void {
+    if (this.disconnected) return;
+    this.disconnected = response;
+    const pending = this.pending;
+    this.pending = undefined;
+    pending?.(response);
+    this.watcher = undefined;
+    this.stream?.close();
+    this.socket.destroy();
   }
 
   request(request: Request, timeoutMs = 20_000): Promise<Response> {
+    // The wire protocol has no request ids. Only one command may be in flight
+    // on this connection; a second caller waits until its predecessor finishes.
+    const response = this.queue.then(() => this.exchange(request, timeoutMs));
+    this.queue = response;
+    return response;
+  }
+
+  private exchange(request: Request, timeoutMs: number): Promise<Response> {
+    if (this.disconnected) return Promise.resolve(this.disconnected);
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         const said = notice("daemon-silent");
-        resolve({ type: "error", message: englishText(said), notice: said });
+        // A late reply cannot be identified without ids. Retiring the socket
+        // is the only way to keep it from answering a later command.
+        this.disconnect({ type: "error", message: englishText(said), notice: said });
       }, timeoutMs);
-      this.pending.push((response) => {
+      this.pending = (response) => {
         clearTimeout(timer);
         resolve(response);
-      });
+      };
       this.socket.write(encodeMessage(request));
     });
   }
 
   /** Subscribes to status updates; they arrive until {@link close}. */
   async watch(onStatus: (status: Status) => void): Promise<void> {
-    this.watcher = onStatus;
-    this.socket.write(encodeMessage({ command: "watch" }));
+    if (this.disconnected) return;
+    this.subscriber = onStatus;
+    if (this.stream) return;
+    this.openingWatch ??= this.startWatching().finally(() => {
+      this.openingWatch = undefined;
+    });
+    await this.openingWatch;
+  }
+
+  private async startWatching(): Promise<void> {
+    // Pushes and command replies have the same shape. Keeping them on separate
+    // sockets also works with already installed daemons, without a wire upgrade.
+    const opened = await DaemonClient.open(this.path);
+    if (!opened.ok) {
+      this.fail(new Error(DAEMON_CLOSED));
+      return;
+    }
+    if (this.disconnected) {
+      opened.client.close();
+      return;
+    }
+    this.stream = opened.client;
+    this.stream.watcher = (status) => this.subscriber?.(status);
+    this.stream.socket.once("close", () => this.fail(new Error(DAEMON_CLOSED)));
+    this.stream.socket.write(encodeMessage({ command: "watch" }));
   }
 
   close(): void {
-    this.watcher = undefined;
-    this.socket.end();
+    this.fail(new Error(DAEMON_CLOSED));
   }
 }

@@ -142,6 +142,38 @@ RESOLVED=$(bun "$REPO/test/e2e/dnsquery.ts" "$A_TWO" "$C_NAME" 2>&1) \
 [[ "$RESOLVED" == "$C_IP" ]] || fail "$C_NAME resolved to $RESOLVED, expected $C_IP"
 ok "$C_NAME -> $RESOLVED"
 
+step "private localhost services stay in their selected wave"
+bun "$REPO/test/e2e/httpbackend.ts" 127.0.0.1 3000 >"$WORK/private-backend.log" 2>&1 &
+wait_for_line "$WORK/private-backend.log" backend "private backend"
+for key in "$ONE" "$SECOND_KEY"; do
+  "${CLI[@]}" serve app http://localhost:3000 --control "$key" --daemon "$WORK/a.waved.sock" \
+    >"$WORK/private-serve.log" 2>&1 || { cat "$WORK/private-serve.log"; fail "private service claim"; }
+done
+resolve_service() {
+  local ns="$1" resolver="$2" name="$3" answer=""
+  for _ in $(seq 1 40); do
+    answer=$(ip netns exec "$ns" bun "$REPO/test/e2e/dnsquery.ts" "$resolver" "$name" 2>/dev/null || true)
+    [[ -n "$answer" ]] && { echo "$answer"; return; }
+    sleep 0.25
+  done
+  fail "private name $name not resolved"
+}
+SERVICE_ONE=$(resolve_service nodeb "$B_IP" app.robin.wave.internal)
+SERVICE_TWO=$(resolve_service nodec "$C_IP" app.project-b.wave.internal)
+for spec in "nodeb|app.robin.wave.internal|$SERVICE_ONE" "nodec|app.project-b.wave.internal|$SERVICE_TWO"; do
+  IFS='|' read -r ns name address <<<"$spec"
+  for _ in $(seq 1 40); do
+    ip netns exec "$ns" curl -sf --max-time 3 --resolve "$name:80:$address" "http://$name/" >"$WORK/private-result" && break
+    sleep 0.25
+  done
+  grep -q "hello from $name" "$WORK/private-result" || fail "$name did not reach its private target"
+done
+if ip netns exec nodeb curl -sf --max-time 3 "http://$SERVICE_TWO/"; then fail "B reached the other wave's private service"; fi
+if ip netns exec nodec curl -sf --max-time 3 "http://$SERVICE_ONE/"; then fail "C reached the other wave's private service"; fi
+"${CLI[@]}" serve --remove app --control "$SECOND_KEY" --daemon "$WORK/a.waved.sock" >/dev/null
+ip netns exec nodeb curl -sf --max-time 3 "http://$SERVICE_ONE/" >/dev/null || fail "removing second wave service broke first wave"
+ok "same local name in two waves, isolated access and removal by profile ID"
+
 step "wave down names one wave and stops only that one"
 # The server's address names the first enrolment there, exactly; the zone
 # names the second. Neither may take the other with it.

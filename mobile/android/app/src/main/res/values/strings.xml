@@ -6,7 +6,7 @@
 <resources>
     <!-- The product name is a name, not a word: it stays the same in every
          language, which is why values-de does not repeat it. -->
-    <string name="app_name" translatable="false">wave-mesh</string>
+    <string name="app_name" translatable="false">wavemesh</string>
 
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
@@ -67,8 +67,8 @@
     <string name="path_with_rtt">%1$s · %2$d ms</string>
 
     <string name="takeover_title">Another VPN is connected</string>
-    <string name="takeover_message">Android runs one VPN at a time. Connecting wave-mesh disconnects the other one, for example Tailscale.</string>
-    <string name="takeover_confirm">Connect wave-mesh</string>
+    <string name="takeover_message">Android runs one VPN at a time. Connecting wavemesh disconnects the other one, for example Tailscale.</string>
+    <string name="takeover_confirm">Connect wavemesh</string>
     <!-- %1$s: the wave -->
     <string name="leave_title">Leave %1$s?</string>
     <string name="leave_message">This device leaves the wave and forgets its keys. Joining again needs a new approval.</string>
@@ -78,10 +78,10 @@
     <string name="invite_add">This phone is already in a wave at %1$s. It can join another one there; you approve it in the browser.</string>
 
     <!-- %1$s: the address that was entered -->
-    <string name="failure_certificate">No wave-mesh control server answers at %1$s; its certificate belongs to another service. Enter the address of your control server, not the domain of your wave.</string>
+    <string name="failure_certificate">No wavemesh control server answers at %1$s; its certificate belongs to another service. Enter the address of your control server, not the domain of your wave.</string>
     <string name="failure_no_such_host">The address %1$s does not exist. Check how your control server\'s address is spelled.</string>
     <string name="failure_no_answer">No server answers at %1$s. Check the address and this device\'s connection.</string>
-    <string name="failure_not_a_server">%1$s is not a wave-mesh control server.</string>
+    <string name="failure_not_a_server">%1$s is not a wavemesh control server.</string>
     <string name="failure_invalid_address">%1$s is not a valid address.</string>
     <string name="error_tunnel_stopped_during_login">The tunnel stopped before the login finished.</string>
     <!-- %1$s: the reason -->
@@ -131,13 +131,28 @@
     <string name="notification_running">the tunnel is running</string>
 
     <!-- Shown once before the first connect. Same statement as the iOS app. -->
-    <string name="disclosure_intro">wave-mesh sets up a VPN on this device that connects it with the other devices in your wave.</string>
+    <string name="disclosure_intro">wavemesh sets up a VPN on this device that connects it with the other devices in your wave.</string>
     <string name="disclosure_connects_title">What it connects</string>
     <string name="disclosure_connects_body">Traffic between your devices runs encrypted with WireGuard, directly from device to device. Where no direct path is possible, it runs encrypted through a relay of your wave.</string>
     <string name="disclosure_control_title">What your control server learns</string>
     <string name="disclosure_control_body">To join a wave, the app sends the control server you enter this device\'s name, its public keys and the network addresses it can be reached at. Neither the control server nor the relay can read your traffic.</string>
     <string name="disclosure_ours_title">What we do not do</string>
     <string name="disclosure_ours_body">The app sends no data to Moellenbeck Digital. It contains no analytics and no advertising, and no data is sold or passed on.</string>
-    <string name="disclosure_next">In the next step Android asks whether wave-mesh may set up a VPN connection.</string>
+    <string name="disclosure_next">In the next step Android asks whether wavemesh may set up a VPN connection.</string>
     <string name="disclosure_continue">Continue</string>
+    <string name="nav_services">Services</string>
+    <string name="nav_devices">Devices</string>
+    <string name="nav_diagnostics">Diagnostics</string>
+    <string name="nav_settings">Settings</string>
+    <string name="directory_search">Search devices and services</string>
+    <string name="service_scope">A device connection does not verify the application or its sign-in.</string>
+    <string name="no_services">No matching services in this wave.</string>
+    <string name="no_devices">No matching devices.</string>
+    <string name="service_details">Service details</string>
+    <string name="device_details">Device details</string>
+    <string name="diagnostic_scope">The overview uses the latest tunnel status. Check connection runs a separate TCP test; it does not check website sign-in.</string>
+    <string name="close_details">Back to list</string>
+    <string name="open_service">Open service</string>
+    <string name="share_address">Share address</string>
+    <string name="status_unavailable">Status unavailable</string>
 </resources>

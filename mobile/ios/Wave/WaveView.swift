@@ -10,6 +10,13 @@ struct WaveView: View {
     /// The approval page currently open, cancelled once the login is over.
     @State private var approvalTask: Task<Void, Never>?
     @State private var controlURL = ""
+    @SceneStorage("wave.destination") private var destination = "services"
+    @SceneStorage("wave.selection") private var selectedWaveID = ""
+    @State private var query = ""
+    @State private var detailID = ""
+    @State private var serviceDetail: ServiceStatus?
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// Released after "Log in", so the keyboard does not cover the progress
     /// and the wave that follow.
     @FocusState private var addressFocused: Bool
@@ -49,13 +56,211 @@ struct WaveView: View {
         invite.flatMap { URL(string: $0)?.host() } ?? ""
     }
 
+    private var selectedWave: WaveStatus? {
+        model.status.waves.first { $0.id == selectedWaveID } ?? model.status.waves.first
+    }
+
     private var waves: some View {
-        NavigationStack {
-            List {
+        adaptiveNavigation
+            .onChange(of: destination) { _, _ in detailID = ""; query = "" }
+            .onChange(of: selectedWave?.id) { _, _ in detailID = ""; serviceDetail = nil; query = "" }
+            .onChange(of: model.approval) { _, approval in
+                approvalTask?.cancel()
+                approvalTask = nil
+                guard let approval else { return }
+                #if DEBUG
+                    // The UI tests' stand-in link: the system sheet would
+                    // stop them, and there is nothing behind it to approve.
+                    if approval.url.host == "approval.invalid" { return }
+                #endif
+                // The system's sign-in sheet rather than a Safari view of our
+                // own: it shares Safari's cookies, so somebody signed in to
+                // the control server there is not asked again -- with a
+                // password and a second factor -- every time. Nothing calls
+                // back; the core notices the approval, and the sheet is
+                // cancelled when the login is over.
+                approvalTask = Task {
+                    _ = try? await webAuthentication.authenticate(
+                        using: approval.url,
+                        callbackURLScheme: "wavemesh-approval",
+                        preferredBrowserSession: .shared
+                    )
+                    if !Task.isCancelled { model.approval = nil }
+                }
+            }
+            .confirmationDialog(
+                "Another VPN is connected",
+                isPresented: Binding(get: { model.takeover != nil }, set: { if !$0 { model.takeover = nil } }),
+                titleVisibility: .visible,
+                presenting: model.takeover
+            ) { takeover in
+                Button("Connect wavemesh") { takeover.proceed() }
+                    .accessibilityIdentifier("takeover.confirm")
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("iOS runs one VPN at a time. Connecting wavemesh disconnects the other one, for example Tailscale.")
+            }
+            .confirmationDialog(
+                Text("Leave \(leaving?.label ?? "")?"),
+                isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
+                titleVisibility: .visible,
+                presenting: leaving
+            ) { wave in
+                Button("Leave this wave", role: .destructive) { model.logout(controlURL: wave.id) }
+                    .accessibilityIdentifier("leave.confirm")
+            } message: { _ in
+                Text("This device leaves the wave and forgets its keys. Joining again needs a new approval.")
+            }
+            .sheet(item: $checkingWave) { wave in
+                CheckView(wave: wave, tunnelUp: model.tunnelUp, probe: checkProbe)
+            }
+            .sheet(item: $serviceDetail) { service in
+                NavigationStack {
+                    ServiceDetail(service: service, wave: selectedWave?.label ?? "")
+                        .toolbar { Button("Done") { serviceDetail = nil }.accessibilityIdentifier("service.detail.close") }
+                }
+            }
+            // From a QR code: fill in nothing silently, join nothing silently.
+            .confirmationDialog(
+                Text("Connect to \(inviteHost)?"),
+                isPresented: Binding(get: { invite != nil }, set: { if !$0 { invite = nil } }),
+                titleVisibility: .visible
+            ) {
+                if invitedWave != nil {
+                    Button("Add another wave at this server", action: acceptInvite)
+                        .accessibilityIdentifier("invite.confirm")
+                } else {
+                    Button("Connect", action: acceptInvite)
+                        .accessibilityIdentifier("invite.confirm")
+                }
+                Button("Cancel", role: .cancel) { invite = nil }
+                    .accessibilityIdentifier("invite.cancel")
+            } message: {
+                if invitedWave != nil {
+                    Text("This phone is already in a wave at \(inviteHost). It can join another one there; you approve it in the browser.")
+                } else {
+                    Text("This phone joins a wave at \(inviteHost) once you approve it in the browser.")
+                }
+            }
+        .task { await model.load() }
+    }
+
+    /// Says where a login is: a join that shows nothing for half a minute
+    /// looks exactly like one that was ignored.
+    private let destinations = ["services", "devices", "diagnostics", "settings"]
+    private func title(_ page: String) -> LocalizedStringKey {
+        switch page {
+        case "services": return "Services"
+        case "devices": return "Devices"
+        case "diagnostics": return "Diagnostics"
+        default: return "Settings"
+        }
+    }
+    private func symbol(_ page: String) -> String {
+        switch page {
+        case "services": return "square.grid.2x2"
+        case "devices": return "desktopcomputer"
+        case "diagnostics": return "stethoscope"
+        default: return "gearshape"
+        }
+    }
+
+    private var sidebar: some View {
+        List(destinations, id: \.self) { target in
+            Button { destination = target } label: { Label(title(target), systemImage: symbol(target)) }
+                .foregroundStyle(destination == target ? Color("ProductOnSelection") : Color("ProductText"))
+                .accessibilityIdentifier("tab.\(target)")
+                .listRowBackground(RoundedRectangle(cornerRadius: 8).fill(destination == target ? Color("ProductSelection") : Color.clear))
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color("ProductSidebar"))
+        .navigationTitle(Text(verbatim: "wavemesh"))
+        .toolbar { ToolbarItem(placement: .principal) { ProductWordmark() } }
+        .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 250)
+    }
+
+    @ViewBuilder private var adaptiveNavigation: some View {
+        if sizeClass == .regular {
+            if destination == "services" || destination == "devices" {
+                NavigationSplitView {
+                    sidebar
+                } content: {
+                    NavigationStack { page(destination) }
+                        .navigationSplitViewColumnWidth(min: 320, ideal: 400, max: 480)
+                } detail: {
+                    NavigationStack {
+                        if let wave = selectedWave, let service = wave.services.first(where: { "service:\($0.id)" == detailID }) {
+                            ServiceDetail(service: service, wave: wave.label)
+                        } else if let wave = selectedWave, let peer = wave.peers.first(where: { "device:\($0.id)" == detailID }) {
+                            PeerDetail(peer: peer, wave: wave.label, live: model.tunnelUp && wave.enabled && wave.connected)
+                        } else {
+                            ContentUnavailableView("Select a device or service.", systemImage: "sidebar.left")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color("ProductBackground"))
+                        }
+                    }
+                }
+            } else {
+                NavigationSplitView { sidebar } detail: {
+                    NavigationStack { page(destination) }
+                }
+            }
+        } else {
+            TabView(selection: $destination) {
+                ForEach(destinations, id: \.self) { target in
+                    NavigationStack { page(target) }
+                        .tabItem { Label(title(target), systemImage: symbol(target)) }
+                        .tag(target)
+                        .accessibilityIdentifier("tab.\(target)")
+                }
+            }
+        }
+    }
+
+    private func serviceDetailsButton(_ service: ServiceStatus, expanded: Bool) -> some View {
+        Button {
+            if sizeClass == .regular { detailID = "service:\(service.id)" }
+            else { serviceDetail = service }
+        } label: {
+            if expanded {
+                Label("Service details", systemImage: "info.circle").frame(minHeight: 44)
+            } else {
+                Image(systemName: "info.circle").frame(minWidth: 44, minHeight: 44).accessibilityLabel("Service details")
+            }
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("service.details.\(service.name)")
+    }
+
+    private func page(_ page: String) -> some View {
+        pageList(page)
+            .navigationTitle(title(page))
+            .scrollDismissesKeyboard(.immediately)
+            .toolbar {
+                Button(model.tunnelUp ? LocalizedStringKey("Disconnect") : LocalizedStringKey("Connect")) {
+                    model.tunnelUp ? model.disconnect() : model.connect()
+                }.accessibilityIdentifier(model.tunnelUp ? "tunnel.disconnect" : "tunnel.connect")
+            }
+    }
+
+    @ViewBuilder private func pageList(_ page: String) -> some View {
+        if page == "services" || page == "devices" {
+            content(page).searchable(text: $query, prompt: "Search devices and services")
+        } else {
+            content(page)
+        }
+    }
+
+    private func content(_ page: String) -> some View {
+        List {
+            Group {
+                if page == "settings" {
+                    ProductWordmark().listRowBackground(Color.clear)
+                }
                 if let failure = model.failure {
                     Section {
                         Label(failure, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color("ProductDanger"))
                             .accessibilityIdentifier("failure")
                         Button("Dismiss") { model.failure = nil }
                     }
@@ -73,18 +278,17 @@ struct WaveView: View {
 
                 loginProgress
 
-                ForEach(model.status.waves) { wave in
-                    WaveSection(
-                        wave: wave,
-                        live: model.tunnelUp,
-                        onToggle: { model.setEnabled(wave, $0) },
-                        onLeave: { leaving = wave },
-                        onLoginAgain: { model.loginAgain(wave) },
-                        onAddWave: { model.addWave(at: wave) },
-                        onCheck: { checkingWave = wave }
-                    )
-                }
 
+            if page != "settings" {
+                Section {
+                    Picker("Wave", selection: Binding(get: { selectedWave?.id ?? "" }, set: { selectedWaveID = $0 })) {
+                        ForEach(model.status.waves) { wave in Text(verbatim: wave.label).tag(wave.id) }
+                    }.accessibilityIdentifier("wave.select")
+                    Button("Add another wave") { destination = "settings" }
+                }
+            }
+            if page == "settings" {
+                ForEach(model.status.waves) { wave in waveControls(wave, directory: false) }
                 Section {
                     TextField("Control server, e.g. wave.example.com", text: $controlURL)
                         .focused($addressFocused)
@@ -135,101 +339,64 @@ struct WaveView: View {
                     NavigationLink("Log") { LogPage() }
                         .accessibilityIdentifier("log")
                 }
-            }
-            // The keyboard goes as soon as the list moves: left open after
-            // typing an address it covered the end of the list, and with it
-            // "Leave this wave" and the log.
-            .scrollDismissesKeyboard(.immediately)
-            // The product name is a name, not a word: it stays as it is in
-            // every language, so it does not go through the catalog.
-            .navigationTitle(Text(verbatim: "wave-mesh"))
-            .toolbar {
-                // Spelled out rather than as a ternary of literals: which
-                // initializer a ternary picks is up to the type checker, and
-                // the String one would silently skip the catalog.
-                Button(model.tunnelUp ? LocalizedStringKey("Disconnect") : LocalizedStringKey("Connect")) {
-                    model.tunnelUp ? model.disconnect() : model.connect()
-                }
-                .accessibilityIdentifier(model.tunnelUp ? "tunnel.disconnect" : "tunnel.connect")
-            }
-            .onChange(of: model.approval) { _, approval in
-                approvalTask?.cancel()
-                approvalTask = nil
-                guard let approval else { return }
-                #if DEBUG
-                    // The UI tests' stand-in link: the system sheet would
-                    // stop them, and there is nothing behind it to approve.
-                    if approval.url.host == "approval.invalid" { return }
-                #endif
-                // The system's sign-in sheet rather than a Safari view of our
-                // own: it shares Safari's cookies, so somebody signed in to
-                // the control server there is not asked again -- with a
-                // password and a second factor -- every time. Nothing calls
-                // back; the core notices the approval, and the sheet is
-                // cancelled when the login is over.
-                approvalTask = Task {
-                    _ = try? await webAuthentication.authenticate(
-                        using: approval.url,
-                        callbackURLScheme: "wavemesh-approval",
-                        preferredBrowserSession: .shared
-                    )
-                    if !Task.isCancelled { model.approval = nil }
-                }
-            }
-            .confirmationDialog(
-                "Another VPN is connected",
-                isPresented: Binding(get: { model.takeover != nil }, set: { if !$0 { model.takeover = nil } }),
-                titleVisibility: .visible,
-                presenting: model.takeover
-            ) { takeover in
-                Button("Connect wave-mesh") { takeover.proceed() }
-                    .accessibilityIdentifier("takeover.confirm")
-                Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text("iOS runs one VPN at a time. Connecting wave-mesh disconnects the other one, for example Tailscale.")
-            }
-            .confirmationDialog(
-                Text("Leave \(leaving?.label ?? "")?"),
-                isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
-                titleVisibility: .visible,
-                presenting: leaving
-            ) { wave in
-                Button("Leave this wave", role: .destructive) { model.logout(controlURL: wave.id) }
-                    .accessibilityIdentifier("leave.confirm")
-            } message: { _ in
-                Text("This device leaves the wave and forgets its keys. Joining again needs a new approval.")
-            }
-            .sheet(item: $checkingWave) { wave in
-                CheckView(wave: wave, tunnelUp: model.tunnelUp, probe: checkProbe)
-            }
-            // From a QR code: fill in nothing silently, join nothing silently.
-            .confirmationDialog(
-                Text("Connect to \(inviteHost)?"),
-                isPresented: Binding(get: { invite != nil }, set: { if !$0 { invite = nil } }),
-                titleVisibility: .visible
-            ) {
-                if invitedWave != nil {
-                    Button("Add another wave at this server", action: acceptInvite)
-                        .accessibilityIdentifier("invite.confirm")
+            } else if let wave = selectedWave {
+                if page == "services" {
+                    Section {
+                        let services = wave.services.filter { query.isEmpty || "\($0.name) \($0.dnsName) \($0.url)".localizedCaseInsensitiveContains(query) }
+                        if services.isEmpty { Text(query.isEmpty ? "No services in this wave yet." : "No matching services.").foregroundStyle(Color("ProductMuted")) }
+                        ForEach(services) { service in
+                            if typeSize.isAccessibilitySize {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    ServiceRow(service: service).buttonStyle(.borderless)
+                                    serviceDetailsButton(service, expanded: true)
+                                }
+                            } else {
+                                HStack {
+                                    ServiceRow(service: service).buttonStyle(.borderless)
+                                    serviceDetailsButton(service, expanded: false)
+                                }
+                            }
+                        }
+                    } footer: { Text("A device connection does not verify the application or its sign-in.") }
+                    if !wave.enabled { Text("This wave is paused.").foregroundStyle(Color("ProductMuted")) }
+                } else if page == "devices" {
+                    Section("This device") {
+                        CopyableRow(title: wave.dnsName.isEmpty ? wave.hostname : wave.dnsName, detail: wave.ipv4)
+                    }
+                    Section("Devices") {
+                        let peers = wave.peers.filter { query.isEmpty || "\($0.hostname) \($0.dnsName) \($0.ipv4)".localizedCaseInsensitiveContains(query) }
+                        if peers.isEmpty { Text("No matching devices.").foregroundStyle(Color("ProductMuted")) }
+                        ForEach(peers) { peer in
+                            if sizeClass == .regular {
+                                Button { detailID = "device:\(peer.id)" } label: {
+                                    PeerRow(peer: peer, live: model.tunnelUp && wave.enabled && wave.connected)
+                                }
+                            } else {
+                                NavigationLink { LivePeerDetail(waveID: wave.id, peerID: peer.id, model: model) } label: {
+                                    PeerRow(peer: peer, live: model.tunnelUp && wave.enabled && wave.connected)
+                                }
+                            }
+                        }
+                    }
                 } else {
-                    Button("Connect", action: acceptInvite)
-                        .accessibilityIdentifier("invite.confirm")
+                    waveControls(wave, directory: false, management: false)
+                    Section { NavigationLink("Log") { LogPage() }.accessibilityIdentifier("log") }
+                    Section { Text("The connection overview uses the latest tunnel status. Check connection runs a separate TCP test; it does not check website sign-in.") }
                 }
-                Button("Cancel", role: .cancel) { invite = nil }
-                    .accessibilityIdentifier("invite.cancel")
-            } message: {
-                if invitedWave != nil {
-                    Text("This phone is already in a wave at \(inviteHost). It can join another one there; you approve it in the browser.")
-                } else {
-                    Text("This phone joins a wave at \(inviteHost) once you approve it in the browser.")
-                }
+            } else {
+                Section { Text("This device is in no wave yet. Enter the address of your control server to join one; the tunnel starts by itself.") }
             }
-        }
-        .task { await model.load() }
+            }.listRowBackground(Color("ProductSurface"))
+        }.scrollContentBackground(.hidden).background(Color("ProductBackground"))
     }
 
-    /// Says where a login is: a join that shows nothing for half a minute
-    /// looks exactly like one that was ignored.
+    private func waveControls(_ wave: WaveStatus, directory: Bool, management: Bool = true) -> some View {
+        WaveSection(wave: wave, live: model.tunnelUp,
+            onToggle: { model.setEnabled(wave, $0) }, onLeave: { leaving = wave },
+            onLoginAgain: { model.loginAgain(wave) }, onAddWave: { model.addWave(at: wave) },
+            onCheck: { checkingWave = wave }, showDirectory: directory, showManagement: management)
+    }
+
     @ViewBuilder
     private var loginProgress: some View {
         switch model.login {
@@ -293,6 +460,8 @@ private struct WaveSection: View {
     let onLoginAgain: () -> Void
     let onAddWave: () -> Void
     let onCheck: () -> Void
+    var showDirectory = true
+    var showManagement = true
 
     var body: some View {
         Section {
@@ -302,7 +471,7 @@ private struct WaveSection: View {
                     // Several waves can share a server; the name above is the
                     // wave's own, this says where it lives.
                     if let host = URL(string: wave.controlUrl)?.host(), host != wave.label {
-                        Text(verbatim: host).font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: host).font(.caption).foregroundStyle(Color("ProductMuted"))
                     }
                 }
             }
@@ -325,20 +494,22 @@ private struct WaveSection: View {
                     // so this is a warning, not an outage.
                     Text("no control connection; peers will stop being updated")
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color("ProductWarning"))
                 }
+                if showDirectory {
                 ForEach(wave.peers) { peer in
                     PeerRow(peer: peer)
                 }
                 ForEach(wave.services) { service in
                     ServiceRow(service: service)
                 }
+                }
                 relayRow
             } else if !wave.enabled && wave.problem.isEmpty {
                 Text("Paused. This device stays in the wave and can switch it back on without a new approval.")
                     .accessibilityIdentifier("wave.paused.\(wave.label)")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color("ProductMuted"))
             }
 
             if wave.enabled && live && wave.problem.isEmpty {
@@ -348,6 +519,7 @@ private struct WaveSection: View {
 
             // The tray's "Open <host>": devices, people, access rules and
             // renaming this device all live in the web interface.
+            if showManagement {
             if let url = URL(string: wave.controlUrl) {
                 Link(destination: url) {
                     Label("Open the web interface", systemImage: "safari")
@@ -364,6 +536,7 @@ private struct WaveSection: View {
             Button("Leave this wave", role: .destructive, action: onLeave)
                 .disabled(!live)
                 .accessibilityIdentifier("wave.leave.\(wave.label)")
+            }
         }
     }
 
@@ -378,7 +551,7 @@ private struct WaveSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Relay connected")
                     Text(verbatim: URL(string: wave.relay)?.host() ?? wave.relay)
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Color("ProductMuted"))
                 }
             } icon: {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
@@ -405,7 +578,7 @@ private struct WaveSection: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.footnote)
-        .foregroundStyle(.orange)
+        .foregroundStyle(Color("ProductWarning"))
         .accessibilityElement(children: .combine)
     }
 
@@ -415,16 +588,16 @@ private struct WaveSection: View {
         switch wave.problem {
         case "removed":
             Label("This device was removed from the wave. Log in again to come back; it needs a new approval.", systemImage: "person.crop.circle.badge.xmark")
-                .foregroundStyle(.red)
+                .foregroundStyle(Color("ProductDanger"))
                 .accessibilityIdentifier("wave.removed.\(wave.label)")
             Button("Log in again", action: onLoginAgain)
                 .accessibilityIdentifier("wave.loginAgain.\(wave.label)")
         case "netmap-rejected":
             Label("The control server sent a network map that does not carry its signature. Nothing in it was used; the wave keeps the last good one.", systemImage: "exclamationmark.shield")
-                .foregroundStyle(.red)
+                .foregroundStyle(Color("ProductDanger"))
         case "failed":
             Label("This wave did not come up: \(wave.detail)", systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.red)
+                .foregroundStyle(Color("ProductDanger"))
         default:
             EmptyView()
         }
@@ -439,16 +612,17 @@ private struct ServiceRow: View {
     var body: some View {
         let title = service.dnsName.isEmpty ? service.name : service.dnsName
         Group {
-            if let url = URL(string: service.url), !service.url.isEmpty {
+            if let url = URL(string: service.url), ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
                 Link(destination: url) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: title)
+                                .multilineTextAlignment(.leading)
                                 .accessibilityIdentifier("service.\(service.name)")
-                            Text(verbatim: service.ipv4).font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: service.ipv4).font(.caption).foregroundStyle(Color("ProductMuted"))
                         }
                         Spacer()
-                        Image(systemName: "arrow.up.forward.square").foregroundStyle(.tint)
+                        Image(systemName: "arrow.up.forward.square").font(.system(size: 20)).foregroundStyle(.tint)
                     }
                 }
             } else {
@@ -471,7 +645,7 @@ private struct CopyableRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: title).textSelection(.enabled)
-            Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(verbatim: detail).font(.caption).foregroundStyle(Color("ProductMuted")).textSelection(.enabled)
         }
         .contextMenu {
             Button("Copy name", systemImage: "doc.on.doc") { UIPasteboard.general.string = title }
@@ -484,13 +658,14 @@ private struct CopyableRow: View {
 
 private struct PeerRow: View {
     let peer: PeerStatus
+    var live = true
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             // State never by colour alone: the dot is decoration, the word
             // beside it says it.
             Circle()
-                .fill(peer.online ? Color.accentColor : Color.secondary.opacity(0.5))
+                .fill(peer.online && live ? Color("ProductSuccess") : Color.secondary.opacity(0.5))
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -501,16 +676,16 @@ private struct PeerRow: View {
                     .truncationMode(.middle)
                 // Address and path below the name rather than beside it:
                 // side by side they squeezed the name into broken lines.
-                Text(verbatim: "\(peer.ipv4) · \(peer.online ? path : String(localized: "offline"))")
+                Text(verbatim: "\(peer.ipv4) · \(!live ? String(localized: "Status unavailable") : peer.online ? path : String(localized: "offline"))")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                if peer.lastHandshakeSeconds >= 0 {
+                    .foregroundStyle(Color("ProductMuted"))
+                if live && peer.lastHandshakeSeconds >= 0 {
                     // Our own view, beside the server's online state: when the
                     // two last talked through the tunnel.
                     Text("Last handshake \(Self.ago(peer.lastHandshakeSeconds))")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else if peer.online && peer.via != "idle" {
+                        .foregroundStyle(Color("ProductMuted"))
+                } else if live && peer.online && peer.via != "idle" {
                     // Online at the server, yet never reached from here: the
                     // case a missing relay produces, and otherwise just a row
                     // that looks fine and never answers. Not for an idle peer:
@@ -518,7 +693,7 @@ private struct PeerRow: View {
                     // handshake is what idle looks like, not a fault.
                     Text("Not reached yet")
                         .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color("ProductWarning"))
                 }
             }
         }
@@ -570,3 +745,70 @@ private let checkProbe: (String, UInt16) async -> Probe = {
     #endif
     return { host, port in await Probe.tcp(host: host, port: port) }
 }()
+
+
+private struct ServiceDetail: View {
+    let service: ServiceStatus
+    let wave: String
+    var body: some View {
+        List {
+            Group {
+            LabeledContent("Wave", value: wave)
+            LabeledContent("Service name", value: service.name)
+            CopyableRow(title: service.dnsName, detail: service.ipv4)
+            Text(verbatim: service.url).textSelection(.enabled)
+            if let url = URL(string: service.url), ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
+                Link("Open service", destination: url)
+                ShareLink(item: url) { Label("Share address", systemImage: "square.and.arrow.up") }
+            }
+            Text("A device connection does not verify the application or its sign-in.")
+            }.listRowBackground(Color("ProductSurface"))
+        }.scrollContentBackground(.hidden).background(Color("ProductBackground")).navigationTitle("Service details")
+    }
+}
+
+private struct PeerDetail: View {
+    let peer: PeerStatus
+    let wave: String
+    let live: Bool
+    var body: some View {
+        List {
+            Group {
+            LabeledContent("Wave", value: wave)
+            LabeledContent("Device name", value: peer.hostname)
+            CopyableRow(title: peer.dnsName, detail: peer.ipv4)
+            PeerRow(peer: peer, live: live)
+            ShareLink(item: peer.dnsName.isEmpty ? peer.ipv4 : peer.dnsName) {
+                Label("Share address", systemImage: "square.and.arrow.up")
+            }
+            }.listRowBackground(Color("ProductSurface"))
+        }.scrollContentBackground(.hidden).background(Color("ProductBackground")).navigationTitle("Device details")
+    }
+}
+
+
+private struct LivePeerDetail: View {
+    let waveID: String
+    let peerID: String
+    @ObservedObject var model: WaveModel
+    var body: some View {
+        if let wave = model.status.waves.first(where: { $0.id == waveID }),
+           let peer = wave.peers.first(where: { $0.id == peerID }) {
+            PeerDetail(peer: peer, wave: wave.label, live: model.tunnelUp && wave.enabled && wave.connected)
+        } else { ContentUnavailableView("Status unavailable", systemImage: "questionmark.circle")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color("ProductBackground")) }
+    }
+}
+
+
+/// Transparent Space Grotesk wordmark; the asset selects black/white wave for the current appearance.
+private struct ProductWordmark: View {
+    @ScaledMetric(relativeTo: .title2) private var width = 160.0
+    var body: some View {
+        Image("Wordmark")
+            .resizable().scaledToFit()
+            .frame(width: min(width, 240))
+            .accessibilityLabel(Text(verbatim: "wavemesh"))
+    }
+}

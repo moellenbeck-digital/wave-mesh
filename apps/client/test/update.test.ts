@@ -274,6 +274,7 @@ function profile(controlUrl: string): Profile {
     autoStart: true,
     certs: [],
     exposed: [],
+    localServices: [],
   };
 }
 

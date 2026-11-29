@@ -1,0 +1,40 @@
+{
+  "product": "wavemesh",
+  "wordmark": {
+    "light": "#000000",
+    "dark": "#ffffff",
+    "mesh": "#1ea08f",
+    "background": "transparent"
+  },
+  "date": "2026-11-29",
+  "validation": {
+    "desktop": "190 passed; 2 GTK skipped",
+    "web": "production build passed",
+    "ios": "iPad navigation and iPhone light/dark wordmark tests passed; unsigned device archive built",
+    "android": "build, lint, 9 unit tests; 3 instrumentation tests each light/dark passed",
+    "windows": "amd64/arm64 compiled, runtime not tested",
+    "mac": "user tray replaced; daemon PID 66097 unchanged; IPC up"
+  },
+  "screenshots": {
+    "transparent-android-light/03-devices.png": "e7b03f2054686fcc40dbd040f911006263e59d8e0ae13dc27fb0ede9f4ca2a19",
+    "transparent-android-light/01-services.png": "64b908ebbf29694ec351e19a1b5dfd6ec25a825d2d06e79252f3c7061c0e790e",
+    "transparent-android-light/06-wordmark-settings.png": "a5aa3466da0440862f656f432fa88f7fcdff9371f1c9a8fbf9c63cec9f8fe8b0",
+    "transparent-android-light/05-settings.png": "388570398fc790903a0336baec4b3ca2816bfe3d75c604e77d9d49be97c1dd7d",
+    "transparent-android-light/04-diagnostics.png": "12830fce2f56a16b213eca7fe435410e59f56e28e34b90f045c685a3913d1e5e",
+    "transparent-android-light/02-service-detail.png": "37441973ce3ae7288e7533ca19da196daf6c14bafa1c2cf2a32f3be0d71a009e",
+    "transparent-ipad/70863A41-6BAC-4C64-927D-44BD5890DA03.png": "52cf0046091805cb74022367ad76614eecd283de158e4c413c17a15282bb8dde",
+    "transparent-ipad/70A55D97-2596-454A-86D2-BCEA0950D725.png": "8e139e6666b5e1582e25aaa09da999e69a9921f6bacb7bf3bce87bea0823748c",
+    "transparent-ipad/C06A990E-04F4-46B6-8F99-573D67AF6653.png": "3fb8351eddd57f2d8c438e9acb97f592c2f3ee08a396cc19804ab863344e6b07",
+    "transparent-ipad/88969C59-78D9-40FA-A5B5-C089A15111D5.png": "f2ee446a83f8caa98819b8be94f38d7f480e1748ee6bab8905a54025c018447a",
+    "transparent-ipad/C4A7E5EA-54DA-4AB2-A170-85A1662412FF.png": "14ed5984051e8576f20369788b577b6efe13ea614071b59b7984d0b61b7f5d8f",
+    "transparent-iphone-light/3D6E0C18-2279-423A-86DE-C92E251BCC19.png": "1229eb3d9dda503e82016eccd512b143c3db2ef7e37208b360fb79f9494df934",
+    "transparent-macos/services.png": "af7a90f1d201bac07fb2830ff7a2beafc4343a3b52da89c4278e273814cc82ba",
+    "transparent-android-dark/03-devices.png": "5e58108c2052307e1a7b915d296ecad80e3719264f3649287c15794632c45385",
+    "transparent-android-dark/01-services.png": "1fba9516b0f623799239e5c1a967ea4737f7ebfeb7575b7a8b59b1586e84af41",
+    "transparent-android-dark/06-wordmark-settings.png": "ebeb9b2293f8c4fe29e50c326da3d36268b5f5970ebc746146de02e0909b40d8",
+    "transparent-android-dark/05-settings.png": "6bc9b935a2c072116b76b36e25583b693a8e61e00a1b5bca37a70aba234734b7",
+    "transparent-android-dark/04-diagnostics.png": "1576d0fd7014e0b68d9eb7371ebd3c286518fefb49bc501f62c47c9384481b2c",
+    "transparent-android-dark/02-service-detail.png": "ec6d9d7d9ab3af26690c665d5d79b81a4a6d987ef24a1fbd84a44c5a00d4d515",
+    "transparent-iphone-dark/2AA38FCF-48F7-4FA3-B8EA-76F0F5EE6EA9.png": "7549c2f5607fca36b22b57297221c2e408f557e9c387eddae8abc32562d81f4c"
+  }
+}

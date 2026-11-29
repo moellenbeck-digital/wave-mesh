@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { generateKeyPair } from "@wave/crypto";
 import { type Notice, notice, waveLabel } from "@wave/ipc";
 import { UpdateChannel } from "@wave/proto";
@@ -101,6 +101,8 @@ export const Profile = NodeState.extend({
    * only this device knows is the `localUrl` behind it.
    */
   exposed: z.array(ExposedEntry).default([]),
+  /** Private HTTP service names; backend URLs never leave this device. */
+  localServices: z.array(z.object({ name: z.string(), localUrl: z.string() })).default([]),
 });
 export type Profile = z.infer<typeof Profile>;
 
@@ -202,7 +204,9 @@ async function loadState(path: string): Promise<{ profiles: Profile[]; update: U
   const legacy = NodeState.safeParse(raw);
   if (legacy.success)
     return {
-      profiles: [{ ...legacy.data, id: null, label: null, autoStart: true, certs: [], exposed: [] }],
+      profiles: [
+        { ...legacy.data, id: null, label: null, autoStart: true, certs: [], exposed: [], localServices: [] },
+      ],
       update: defaultUpdate(),
     };
 
@@ -211,15 +215,45 @@ async function loadState(path: string): Promise<{ profiles: Profile[]; update: U
 
 const defaultUpdate = (): UpdateSettings => UpdateSettings.parse({});
 
+const writes = new Map<string, Promise<unknown>>();
+export const ensureProfile = (
+  ...args: Parameters<typeof ensureProfileUnlocked>
+): ReturnType<typeof ensureProfileUnlocked> => writeState(args[0], () => ensureProfileUnlocked(...args));
+export const updateProfile = (
+  ...args: Parameters<typeof updateProfileUnlocked>
+): ReturnType<typeof updateProfileUnlocked> => writeState(args[0], () => updateProfileUnlocked(...args));
+export const removeProfile = (
+  ...args: Parameters<typeof removeProfileUnlocked>
+): ReturnType<typeof removeProfileUnlocked> => writeState(args[0], () => removeProfileUnlocked(...args));
+export const updateUpdateSettings = (
+  ...args: Parameters<typeof updateUpdateSettingsUnlocked>
+): ReturnType<typeof updateUpdateSettingsUnlocked> =>
+  writeState(args[0], () => updateUpdateSettingsUnlocked(...args));
+/** Independent UI actions may update different profiles while a renewal runs. */
+function writeState<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const key = resolve(path);
+  const previous = writes.get(key) ?? Promise.resolve();
+  const run = previous.then(work, work);
+  writes.set(key, run);
+  return run.finally(() => {
+    if (writes.get(key) === run) writes.delete(key);
+  });
+}
+
 async function saveState(
   path: string,
   state: { profiles: Profile[]; update: UpdateSettings },
 ): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const file: ClientState = { version: 2, profiles: state.profiles, update: state.update };
-  await writeFile(path, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
-  // Explicit, because an existing file keeps its old mode on write.
-  await chmod(path, 0o600);
+  const temporary = `${path}.${randomBytes(8).toString("hex")}.tmp`;
+  try {
+    await writeFile(temporary, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+    await chmod(temporary, 0o600);
+    await rename(temporary, path);
+  } finally {
+    await unlink(temporary).catch(() => {});
+  }
 }
 
 /**
@@ -227,17 +261,20 @@ async function saveState(
  * of this predates the update settings, and a write that dropped them would
  * turn auto-update back on with the next login.
  */
-export async function saveProfiles(path: string, profiles: Profile[]): Promise<void> {
+async function saveProfilesUnlocked(path: string, profiles: Profile[]): Promise<void> {
   const { update } = await loadState(path).catch(() => ({ update: defaultUpdate() }));
   await saveState(path, { profiles, update });
 }
+
+export const saveProfiles = (path: string, profiles: Profile[]): Promise<void> =>
+  writeState(path, () => saveProfilesUnlocked(path, profiles));
 
 export async function loadUpdateSettings(path: string): Promise<UpdateSettings> {
   return (await loadState(path)).update;
 }
 
 /** Changes the update settings and leaves the enrolments as they are. */
-export async function updateUpdateSettings(
+async function updateUpdateSettingsUnlocked(
   path: string,
   patch: Partial<UpdateSettings>,
 ): Promise<UpdateSettings> {
@@ -346,7 +383,7 @@ export interface ProfileDefaults {
  * if there is none. `wave login <url>` twice therefore joins once and then
  * finds what is already there.
  */
-export async function ensureProfile(
+async function ensureProfileUnlocked(
   path: string,
   controlUrl: string,
   defaults: ProfileDefaults = {},
@@ -373,15 +410,16 @@ export async function ensureProfile(
     netmapPublicKey: null,
     certs: [],
     exposed: [],
+    localServices: [],
     interfaceName: defaults.interfaceName ?? slot.interfaceName,
     listenPort: defaults.listenPort ?? slot.listenPort,
   };
-  await saveProfiles(path, [...profiles, profile]);
+  await saveProfilesUnlocked(path, [...profiles, profile]);
   return profile;
 }
 
 /** Writes back what enrolment learned, leaving the other profiles alone. */
-export async function updateProfile(
+async function updateProfileUnlocked(
   path: string,
   key: string,
   patch: Partial<Profile>,
@@ -391,18 +429,18 @@ export async function updateProfile(
   if (!current) return null;
 
   const next = { ...current, ...patch };
-  await saveProfiles(
+  await saveProfilesUnlocked(
     path,
     profiles.map((profile) => (profile === current ? next : profile)),
   );
   return next;
 }
 
-export async function removeProfile(path: string, key: string): Promise<boolean> {
+async function removeProfileUnlocked(path: string, key: string): Promise<boolean> {
   const profiles = await loadProfiles(path);
   const current = findProfile(profiles, key);
   if (!current) return false;
-  await saveProfiles(
+  await saveProfilesUnlocked(
     path,
     profiles.filter((profile) => profile !== current),
   );

@@ -264,7 +264,39 @@ ohne Operator: die Namen stehen in `WAVE_SERVICES`, gefiltert und
 weitergeleitet wird ohne nftables mit iptables. Anleitung:
 [deploy/synology/README.md](deploy/synology/README.md).
 
+### Lokale Dienste nur im Wave
+
+Auf macOS: **Wave verwalten → Private Dienste**, einen Namen und zum Beispiel
+`http://localhost:3000` eingeben, dann **In diesem Wave freigeben**.
+Die Anwendung bleibt auf Loopback gebunden; der Daemon bietet sie über eigene
+Dienstadressen im ausgewählten Wave an. Die signierten Mitgliedschafts- und
+Portregeln gelten auch auf Plattformen ohne Kernel-Paketfilter.
+
+```bash
+wave serve app http://localhost:3000 --control <Profil-ID>
+wave serve --list --control <Profil-ID>
+wave serve --remove app --control <Profil-ID>
+```
+
+Bei nur einem Profil ist `--control` optional. Die fertige Adresse liefert der
+Server, beispielsweise `http://app.meinwave.example.com`; sie erscheint auch
+bei den Diensten des Geräts im Browser und auf den anderen Clients.
+Dieser Modus verwendet HTTP im verschlüsselten WireGuard-Tunnel. Er stellt
+keinen HTTPS-Sicherheitskontext für Browser-APIs bereit. Als Ziel sind nur
+Loopback-Adressen mit ausdrücklichem Port erlaubt, auch mit geprüftem HTTPS.
+
+Voraussetzung: neuer Control-Server mit Migration **0028**, dazu der neue
+Daemon. Connector- und lokale Dienste werden getrennt verwaltet. Ein älterer
+Server lehnt den neuen Endpunkt ab, statt bestehende Connector-Namen zu ersetzen.
+
 ### Ein Dienst im offenen Netz: der Pier
+
+Auf macOS bietet **Wave verwalten → Öffentliche Dienste** denselben Ablauf:
+lokales Ziel und Namen eingeben, mit HTTPS veröffentlichen, gegebenenfalls die
+angezeigten DNS-TXT-Einträge setzen und das Zertifikat erneut anfordern.
+Die Oberfläche unterscheidet einen bereiten lokalen Listener von einer extern
+geprüften öffentlichen Verbindung. **Lokales Ziel prüfen** baut nur eine
+TCP-/TLS-Verbindung auf; die Anmeldung der Anwendung wird dabei nicht geprüft.
 
 Ein Gerät kann einen Namen in der Pier-Zone des Waves (`app.pier.meinwave.example.com`)
 aus dem Internet erreichbar machen — ohne eingehenden Port, feste Adresse oder

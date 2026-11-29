@@ -68,6 +68,7 @@ export const gtk = dlopen("libgtk-4.so.1", {
   gtk_window_is_active: { args: [P], returns: bool },
 
   gtk_widget_set_visible: { args: [P, bool], returns: V },
+  gtk_widget_set_sensitive: { args: [P, bool], returns: V },
   gtk_widget_get_visible: { args: [P], returns: bool },
   gtk_widget_add_css_class: { args: [P, P], returns: V },
   gtk_widget_set_hexpand: { args: [P, bool], returns: V },
@@ -84,6 +85,7 @@ export const gtk = dlopen("libgtk-4.so.1", {
   gtk_box_new: { args: [i32, i32], returns: P },
   gtk_box_append: { args: [P, P], returns: V },
   gtk_box_remove: { args: [P, P], returns: V },
+  gtk_box_reorder_child_after: { args: [P, P, P], returns: V },
 
   gtk_label_new: { args: [P], returns: P },
   gtk_label_set_text: { args: [P, P], returns: V },
@@ -118,7 +120,8 @@ export const gtk = dlopen("libgtk-4.so.1", {
   gtk_scrolled_window_set_max_content_height: { args: [P, i32], returns: V },
 
   gtk_css_provider_new: { args: [], returns: P },
-  gtk_css_provider_load_from_string: { args: [P, P], returns: V },
+  // load_from_string requires GTK 4.12; this entry point also works on 4.0–4.10.
+  gtk_css_provider_load_from_data: { args: [P, P, FFIType.i64], returns: V },
   gtk_style_context_add_provider_for_display: { args: [P, P, u32], returns: V },
 });
 

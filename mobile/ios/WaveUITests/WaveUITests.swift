@@ -22,6 +22,13 @@ final class WaveUITests: XCTestCase {
         if acceptDisclosure, app.buttons["disclosure.continue"].waitForExistence(timeout: 3) {
             app.buttons["disclosure.continue"].firstMatch.tap()
         }
+        if acceptDisclosure { selectTab("Einstellungen") }
+    }
+
+    private func selectTab(_ label: String) {
+        let tab = app.tabBars.buttons[label]
+        if tab.waitForExistence(timeout: 3) { tab.tap() }
+        else if app.buttons[label].firstMatch.exists { app.buttons[label].firstMatch.tap() }
     }
 
     /// The element with this identifier, by the type it really is. SwiftUI
@@ -51,6 +58,9 @@ final class WaveUITests: XCTestCase {
     /// Scrolls until the element exists and is hittable, or fails.
     @discardableResult
     private func reveal(_ identifier: String, timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        if identifier.hasPrefix("join.") || identifier.hasPrefix("device.") || identifier == "autoConnect" { selectTab("Einstellungen") }
+        if identifier.hasPrefix("service.") { selectTab("Dienste") }
+        if identifier.hasPrefix("wave.web.") || identifier.hasPrefix("wave.add.") || identifier.hasPrefix("wave.leave.") { selectTab("Einstellungen") }
         let target = element(identifier)
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -103,6 +113,50 @@ final class WaveUITests: XCTestCase {
         field.tap()
         field.typeText(address)
         reveal("join.login").tap()
+    }
+
+    func testProductWordmarkInSettings() {
+        launch()
+        XCTAssertTrue(app.images["wavemesh"].firstMatch.waitForExistence(timeout: 3))
+        snapshot("wordmark settings")
+    }
+
+    func testTaskNavigationSearchAndServiceDetails() {
+        launch()
+        join("wave.example.org")
+        XCTAssertNotNil(appear("wave.self.ops.example.org"))
+        selectTab("Dienste")
+        XCTAssertTrue(reveal("service.details.grafana").exists)
+        snapshot("services")
+        reveal("service.details.grafana").tap()
+        XCTAssertTrue(app.navigationBars["Dienstdetails"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.state, .runningForeground, "Details also opened the browser")
+        snapshot("service details")
+        if app.buttons["service.detail.close"].exists { app.buttons["service.detail.close"].tap() }
+        selectTab("Geräte")
+        snapshot("devices")
+        selectTab("Diagnose")
+        XCTAssertTrue(reveal("wave.check.ops.example.org").exists)
+        snapshot("diagnostics")
+        selectTab("Einstellungen")
+        XCTAssertTrue(reveal("autoConnect", timeout: 35).exists)
+        snapshot("settings")
+    }
+
+    func testDirectorySearchShowsEmptyResults() {
+        launch()
+        join("wave.example.org")
+        XCTAssertNotNil(appear("wave.self.ops.example.org"))
+        selectTab("Dienste")
+        snapshot("services")
+        let search = app.searchFields.firstMatch
+        if !search.exists { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        search.tap()
+        search.typeText("unmatched-service")
+        XCTAssertTrue(app.staticTexts["Keine passenden Dienste."].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["service.details.grafana"].exists)
+        snapshot("empty search")
     }
 
     // MARK: -

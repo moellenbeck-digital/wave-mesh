@@ -4,12 +4,13 @@ import {
   pathWords,
   profileKeyOf,
   profileName,
+  readNotice,
   type Status,
   tunnelWords,
   waveLabel,
 } from "@wave/ipc";
 import { locale, t, type WindowLabels } from "./messages.ts";
-import { updateNotice } from "./view.ts";
+import { type Unreachable, updateNotice } from "./view.ts";
 
 /**
  * What the window shows, derived from the daemon's status.
@@ -126,12 +127,22 @@ const describePath = (peer: ProfileStatus["peers"][number]): string => {
   return peer.rttMs === null ? text : `${text} · ${Math.round(peer.rttMs)} ms`;
 };
 
+export function wireguardMeasurementsStale(profile: ProfileStatus, now = Date.now()): boolean {
+  return (
+    profile.wireguardUpdatedAt === null ||
+    (profile.wireguardUpdatedAt !== undefined && now - profile.wireguardUpdatedAt > 10_000)
+  );
+}
+
 function detailFor(profile: ProfileStatus): string {
   const words = t();
-  if (profile.state === "up") return profile.self?.ipv4 ?? words.connected;
+  if (profile.state === "up") {
+    const stale = wireguardMeasurementsStale(profile);
+    return stale ? words.staleWireguard : (profile.self?.ipv4 ?? words.connected);
+  }
   if (profile.state === "waiting-for-approval") return tunnelWords(locale()).waitingInBrowser;
   // A raw error from deeper down, shown as it came.
-  if (profile.state === "failed") return profile.message ?? words.failed;
+  if (profile.state === "failed") return readNotice(profile, locale()) ?? words.failed;
   if (profile.state === "starting") return tunnelWords(locale()).connecting;
   return words.notConnected;
 }
@@ -139,7 +150,14 @@ function detailFor(profile: ProfileStatus): string {
 /** Kept as a name the window's own tests and callers use; one implementation. */
 export const hostOf = waveLabel;
 
-export function windowView(status: Status | null, deviceName: string): WindowView {
+export interface WindowState {
+  feedback?: string | null;
+  unreachable?: Unreachable;
+  pending?: ReadonlyMap<string, unknown>;
+  errors?: ReadonlyMap<string, { message: string; notice?: import("@wave/ipc").Notice | null }>;
+}
+
+export function windowView(status: Status | null, deviceName: string, ui: WindowState = {}): WindowView {
   const profiles = status?.profiles ?? [];
   const up = profiles.filter((profile) => profile.state === "up");
 
@@ -150,8 +168,16 @@ export function windowView(status: Status | null, deviceName: string): WindowVie
     label: profileName(profile),
     server: profile.controlUrl,
     connected: profile.state === "up",
-    busy: profile.state === "starting" || profile.state === "waiting-for-approval",
-    detail: detailFor(profile),
+    busy:
+      !!ui.unreachable ||
+      !!ui.pending?.has(profileKeyOf(profile)) ||
+      profile.state === "starting" ||
+      profile.state === "waiting-for-approval",
+    detail: ui.errors?.has(profileKeyOf(profile))
+      ? (readNotice(ui.errors.get(profileKeyOf(profile)) as { message: string }, locale()) ?? t().failed)
+      : ui.pending?.has(profileKeyOf(profile))
+        ? t().working
+        : detailFor(profile),
   }));
 
   // Peers of every connected wave in one list, the way the design asks for.
@@ -187,7 +213,22 @@ export function windowView(status: Status | null, deviceName: string): WindowVie
   // about the device, not about a wave or a machine, and this is the line that
   // speaks for the device. Installing is in the menu.
   const notice = updateNotice(status);
-  const subtitle = notice ? `${state} · ${notice.text}` : state;
+  const connection =
+    ui.unreachable === "denied"
+      ? words.denied
+      : ui.unreachable === "no-daemon"
+        ? words.noDaemon
+        : words.unreachable;
+  const error = ui.errors?.get("device");
+  const subtitle = ui.unreachable
+    ? `${connection}${status ? ` · ${words.stale}` : ""}`
+    : error
+      ? (readNotice(error, locale()) ?? words.failed)
+      : ui.feedback
+        ? ui.feedback
+        : notice
+          ? `${state} · ${notice.text}`
+          : state;
 
   return {
     title: deviceName,

@@ -21,6 +21,7 @@ export const kernel32 = dlopen("kernel32.dll", {
   GlobalAlloc: { args: [u32, u64], returns: P },
   GlobalLock: { args: [P], returns: P },
   GlobalUnlock: { args: [P], returns: bool },
+  GlobalFree: { args: [P], returns: P },
 });
 
 export const user32 = dlopen("user32.dll", {
@@ -32,6 +33,22 @@ export const user32 = dlopen("user32.dll", {
   },
   DefWindowProcW: { args: [P, u32, u64, i64], returns: i64 },
   DestroyWindow: { args: [P], returns: bool },
+  UnregisterClassW: { args: [P, P], returns: bool },
+  SendMessageW: { args: [P, u32, u64, i64], returns: i64 },
+  SetWindowTextW: { args: [P, P], returns: bool },
+  GetWindowTextLengthW: { args: [P], returns: i32 },
+  GetWindowTextW: { args: [P, P, i32], returns: i32 },
+  EnableWindow: { args: [P, bool], returns: bool },
+  MoveWindow: { args: [P, i32, i32, i32, i32, bool], returns: bool },
+  IsDialogMessageW: { args: [P, P], returns: bool },
+  GetFocus: { args: [], returns: P },
+  SetFocus: { args: [P], returns: P },
+  IsChild: { args: [P, P], returns: bool },
+  GetKeyState: { args: [i32], returns: i32 },
+  GetDpiForWindow: { args: [P], returns: u32 },
+  IsIconic: { args: [P], returns: bool },
+  SetScrollInfo: { args: [P, i32, P, bool], returns: i32 },
+  GetScrollInfo: { args: [P, i32, P], returns: bool },
 
   PeekMessageW: { args: [P, P, u32, u32, u32], returns: bool },
   TranslateMessage: { args: [P], returns: bool },
@@ -61,6 +78,10 @@ export const user32 = dlopen("user32.dll", {
   InvalidateRect: { args: [P, P, bool], returns: bool },
   BeginPaint: { args: [P, P], returns: P },
   EndPaint: { args: [P, P], returns: bool },
+  DrawFrameControl: { args: [P, P, u32, u32], returns: bool },
+  DrawFocusRect: { args: [P, P], returns: bool },
+  GetSysColor: { args: [i32], returns: u32 },
+  GetSysColorBrush: { args: [i32], returns: P },
   FillRect: { args: [P, P, P], returns: i32 },
   DrawTextW: { args: [P, P, i32, P, u32], returns: i32 },
   SystemParametersInfoW: { args: [u32, u32, P, u32], returns: bool },
@@ -74,6 +95,7 @@ export const user32 = dlopen("user32.dll", {
 });
 
 export const gdi32 = dlopen("gdi32.dll", {
+  StretchDIBits: { args: [P, i32, i32, i32, i32, i32, i32, i32, i32, P, P, u32, u32], returns: i32 },
   CreateBitmap: { args: [i32, i32, u32, u32, P], returns: P },
   DeleteObject: { args: [P], returns: bool },
 
@@ -95,6 +117,7 @@ export const gdi32 = dlopen("gdi32.dll", {
   SaveDC: { args: [P], returns: i32 },
   RestoreDC: { args: [P, i32], returns: bool },
   SetTextColor: { args: [P, u32], returns: u32 },
+  SetBkColor: { args: [P, u32], returns: u32 },
   SetBkMode: { args: [P, i32], returns: i32 },
   GetDeviceCaps: { args: [P, i32], returns: i32 },
   CreateFontW: {
@@ -110,6 +133,10 @@ export const shell32 = dlopen("shell32.dll", {
 });
 
 export type Handle = ReturnType<typeof user32.symbols.CreateWindowExW>;
+
+/** One queue, shared with persistent modeless windows. A consumed message must
+ * not also reach TranslateMessage/DispatchMessage. */
+export const messageFilters = new Set<(message: Uint8Array) => boolean>();
 
 /** The WndProc signature, for the JSCallback that implements it. */
 export const WND_PROC_SIGNATURE = {

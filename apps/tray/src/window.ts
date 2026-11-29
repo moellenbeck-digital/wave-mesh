@@ -23,6 +23,8 @@ export interface TrayWindow {
 }
 
 export interface TrayWindowOptions {
+  /** Opens persistent device management without dismissing drafts on focus loss. */
+  onManage?: () => void;
   /** The user moved a connection's switch. */
   onToggle: (controlUrl: string, connect: boolean) => void;
   /** Something was copied, so the caller can say so if it wants. */

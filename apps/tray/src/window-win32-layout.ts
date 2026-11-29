@@ -1,4 +1,5 @@
 import type { WindowLabels } from "./messages.ts";
+import { TRAY_PALETTE } from "./product-colors.ts";
 import { labelsOf, type WindowView } from "./window-view.ts";
 
 /**
@@ -16,21 +17,7 @@ import { labelsOf, type WindowView } from "./window-view.ts";
  */
 
 /** The GTK stylesheet's colours. */
-export const PALETTE = {
-  card: "#14161f",
-  border: "#262b3b",
-  text: "#d7dbe8",
-  muted: "#7f88a3",
-  active: "#232838",
-  offline: "#5c6480",
-  /** The wave accent rather than the system's, so the switch belongs here. */
-  accent: "#0f6e6e",
-  /** A switch that is off: visible against the card, quiet next to the accent. */
-  track: "#3a4055",
-  knob: "#e8ecf7",
-  /** A service, the one thing on the card that opens something elsewhere. */
-  service: "#7ecfcf",
-} as const;
+export const PALETTE = TRAY_PALETTE;
 
 export const WIDTH = 420;
 /** Clear of the taskbar without floating off into the middle of the screen. */
@@ -328,13 +315,12 @@ function connectionRow(
     on: row.connected,
   });
   // The whole trailing column, not just the switch: a 38x22 target is small,
-  // and there is nothing else in that column to hit by mistake. A busy
-  // connection still takes the click -- the daemon is the one that decides
-  // what a second `up` means, and it already guards against two of them.
-  hits.push({
-    ...trailing,
-    action: { kind: "toggle", controlUrl: row.controlUrl, connect: !row.connected },
-  });
+  // and there is nothing else in that column to hit by mistake.
+  if (!row.busy)
+    hits.push({
+      ...trailing,
+      action: { kind: "toggle", controlUrl: row.controlUrl, connect: !row.connected },
+    });
 }
 
 function machineRow(

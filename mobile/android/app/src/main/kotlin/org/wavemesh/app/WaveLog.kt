@@ -3,6 +3,7 @@ package org.wavemesh.app
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import java.io.File
 import java.text.SimpleDateFormat
@@ -73,12 +74,21 @@ object WaveLog {
      * reason, and nothing on the phone said so.
      */
     fun recordExits(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val worthSaying = setOf(
+            ApplicationExitInfo.REASON_CRASH,
+            ApplicationExitInfo.REASON_CRASH_NATIVE,
+            ApplicationExitInfo.REASON_ANR,
+            ApplicationExitInfo.REASON_LOW_MEMORY,
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
+            ApplicationExitInfo.REASON_INITIALIZATION_FAILURE,
+        )
         val manager = context.getSystemService(ActivityManager::class.java) ?: return
         val prefs = prefs(context)
         val seen = prefs.getLong(LAST_EXIT, 0)
         val exits = runCatching { manager.getHistoricalProcessExitReasons(context.packageName, 0, 10) }
             .getOrDefault(emptyList())
-            .filter { it.timestamp > seen && it.reason in WORTH_SAYING }
+            .filter { it.timestamp > seen && it.reason in worthSaying }
             .sortedBy { it.timestamp }
         for (exit in exits) {
             val description = exit.description?.let { ": $it" } ?: ""
@@ -88,15 +98,6 @@ object WaveLog {
     }
 
     private const val LAST_EXIT = "lastExitRecorded"
-
-    private val WORTH_SAYING = setOf(
-        ApplicationExitInfo.REASON_CRASH,
-        ApplicationExitInfo.REASON_CRASH_NATIVE,
-        ApplicationExitInfo.REASON_ANR,
-        ApplicationExitInfo.REASON_LOW_MEMORY,
-        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
-        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE,
-    )
 
     private fun reasonName(reason: Int): String = when (reason) {
         ApplicationExitInfo.REASON_CRASH -> "crash"

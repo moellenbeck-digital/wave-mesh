@@ -138,7 +138,9 @@ function client(token) {
 }
 
 async function run() {
-  const { ASC_KEY_ID: keyId, ASC_ISSUER_ID: issuer, ASC_KEY_P8_BASE64: p8, BUILD_NUMBER: buildNumber } = process.env;
+  const { ASC_KEY_ID: keyId, ASC_ISSUER_ID: issuer, BUILD_NUMBER: buildNumber } = process.env;
+  const p8 = process.env.ASC_KEY_P8_BASE64 ??
+    (process.env.ASC_KEY_P8 ? Buffer.from(process.env.ASC_KEY_P8).toString("base64") : undefined);
   if (!keyId || !issuer || !p8 || !buildNumber) {
     console.error("ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64 and BUILD_NUMBER are required");
     process.exit(2);

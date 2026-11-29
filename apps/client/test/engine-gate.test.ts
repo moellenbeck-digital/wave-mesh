@@ -90,7 +90,7 @@ function harness(
   /** Another tunnel for the same interface, as `down` and `up` make one. */
   const make = () =>
     new Tunnel(
-      { interfaceName: "wave0", nodeKey: { privateKey: "key" } } as unknown as Profile,
+      { interfaceName: "wave0", nodeKey: { privateKey: "key" }, localServices: [] } as unknown as Profile,
       wg as never,
       magic as never,
       1,

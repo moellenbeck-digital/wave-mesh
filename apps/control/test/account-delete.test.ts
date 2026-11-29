@@ -199,6 +199,11 @@ describe("the waves of the account", () => {
     const waveId = await wave(leaving, "robin");
     await addMember(db, waveId, first, "admin");
     await addMember(db, waveId, second, "admin");
+    // Memberships created in the same millisecond have no oldest member.
+    await db
+      .update(waveMembers)
+      .set({ createdAt: new Date("2026-01-01T00:00:00Z") })
+      .where(eq(waveMembers.userId, first));
     expect((await post(await cookieOf(leaving), { email: "robin@example.com" })).status).toBe(200);
     expect((await db.select().from(waves).where(eq(waves.id, waveId)))[0]?.ownerUserId).toBe(first);
   });

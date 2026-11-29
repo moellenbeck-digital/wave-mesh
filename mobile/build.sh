@@ -108,6 +108,7 @@ case "$1" in
     ( cd "$core" && gomobile bind \
         -target=android/arm64,android/arm,android/amd64,android/386 \
         -androidapi 29 \
+        -ldflags='-extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384' \
         -o "$root/android/app/libs/wavemobile.aar" \
         ./wavemobile )
     echo "built android/app/libs/wavemobile.aar"

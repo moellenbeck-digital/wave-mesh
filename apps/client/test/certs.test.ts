@@ -32,6 +32,7 @@ function profileFor(controlUrl: string): Profile {
     listenPort: 41641,
     certs: [],
     exposed: [],
+    localServices: [],
   };
 }
 

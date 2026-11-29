@@ -389,6 +389,8 @@ export const waveServices = pgTable(
      * (D7). An operator that reports an Ingress without TLS moves it to http.
      */
     scheme: text("scheme").$type<ServiceScheme>().notNull().default("https"),
+    /** Independent full-set owners: a local mapping must never erase an operator's set. */
+    source: text("source").$type<"connector" | "local">().notNull().default("connector"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

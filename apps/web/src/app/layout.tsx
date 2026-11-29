@@ -31,7 +31,7 @@ const body = localFont({
 });
 
 export async function generateMetadata(): Promise<Metadata> {
-  return { title: "wave-mesh Control", description: appMessages(await getLocale()).metaDescription };
+  return { title: "wavemesh Control", description: appMessages(await getLocale()).metaDescription };
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {

@@ -59,7 +59,7 @@ const en = {
   // --- the second step of the login ---
   loginCodeTitle: "Enter your code",
   loginCodeIntro:
-    "Open your authenticator app and enter the code for wave-mesh. Without your phone, a recovery code works too.",
+    "Open your authenticator app and enter the code for wavemesh. Without your phone, a recovery code works too.",
   loginCodeSubmit: "Sign in",
   loginCodeBack: "Back to sign-in",
   loginCodeInvalid: "That code did not work.",
@@ -158,7 +158,7 @@ const de: typeof en = {
   signOutOverview: "Übersicht",
   loginCodeTitle: "Code eingeben",
   loginCodeIntro:
-    "Öffne deine Authenticator-App und gib den Code für wave-mesh ein. Ohne dein Telefon geht auch ein Wiederherstellungscode.",
+    "Öffne deine Authenticator-App und gib den Code für wavemesh ein. Ohne dein Telefon geht auch ein Wiederherstellungscode.",
   loginCodeSubmit: "Anmelden",
   loginCodeBack: "Zurück zur Anmeldung",
   loginCodeInvalid: "Dieser Code hat nicht funktioniert.",
