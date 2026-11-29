@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { keyToHex } from "@wave/crypto";
-import { buildSetRequest, defaultSocketPath, parseDeviceState, parseErrno } from "../src/wgctl.ts";
+import {
+  buildSetRequest,
+  defaultSocketPath,
+  parseDeviceState,
+  parseErrno,
+  uapiExchange,
+} from "../src/wgctl.ts";
 
 const KEY = "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=";
 const PRIVATE = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=";
@@ -114,5 +124,27 @@ describe("defaultSocketPath", () => {
     expect(defaultSocketPath("wave0", "win32")).toBe(
       "\\\\.\\pipe\\ProtectedPrefix\\Administrators\\WireGuard\\wave0",
     );
+  });
+});
+
+describe("uapiExchange", () => {
+  // A write that never returns would leave the forwarding gate as it was.
+  test("gives up on a wireguard-go that does not answer", async () => {
+    const path =
+      process.platform === "win32"
+        ? "\\\\.\\pipe\\wave-uapi-silent"
+        : join(await mkdtemp(join(tmpdir(), "wave-uapi-")), "wg.sock");
+    const open: Socket[] = [];
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      open.push(socket);
+    });
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    try {
+      await expect(uapiExchange(path, "get=1\n\n", 30)).rejects.toThrow("did not answer within 30 ms");
+    } finally {
+      for (const socket of open) socket.destroy();
+      server.close();
+    }
   });
 });

@@ -11,7 +11,15 @@ const rules = (port: number): FilterRule[] => [
   { src: ["10.64.0.2/32"], dst: ["10.64.0.1/32"], ports: [{ proto: "tcp", from: port, to: port }] },
 ];
 
-const netmapWith = (packetFilter: FilterRule[] | undefined, version = 1): Netmap =>
+const peer = (nodeKey = "peer-key", allowedIps = ["10.64.0.2/32"]) => ({
+  id: nodeKey,
+  nodeKey,
+  discoKey: "d",
+  candidates: [],
+  allowedIps,
+});
+
+const netmapWith = (packetFilter: FilterRule[] | undefined, version = 1, peers = [peer()]): Netmap =>
   ({
     version,
     self: {
@@ -21,7 +29,7 @@ const netmapWith = (packetFilter: FilterRule[] | undefined, version = 1): Netmap
       addresses: ["10.64.0.1/32"],
       candidates: [],
     },
-    peers: [{ id: "n2", nodeKey: "peer-key", discoKey: "d", candidates: [], allowedIps: ["10.64.0.2/32"] }],
+    peers,
     relays: [],
     dns: { suffix: "w.internal", routes: [] },
     packetFilter,
@@ -31,40 +39,54 @@ function harness(
   answers: () => FilterResult | Promise<FilterResult>,
   retryMs = 5,
   setPeers: () => Promise<void> = async () => {},
-  options: { hold?: () => string | null; stopWaitMs?: number; write?: () => void } = {},
+  options: {
+    hold?: () => string | null;
+    stopWaitMs?: number;
+    write?: () => void | Promise<void>;
+    read?: () => void | Promise<void>;
+    /** Another tunnel's: the same interface, device and record. */
+    shared?: { events: string[]; peers: Map<string, string[]> };
+  } = {},
 ) {
-  const events: string[] = [];
+  const events: string[] = options.shared?.events ?? [];
   const logged: string[] = [];
-  const peers = new Set<string>();
+  /** What `apply` does to the interface after the filter and the peers. */
+  const touched: string[] = [];
+  /** What WireGuard holds: each peer and the addresses it may send from. */
+  const peers = options.shared?.peers ?? new Map<string, string[]>();
   const link = {
-    syncFilter: async (_iface: string, wanted: FilterRule[] | null) => {
+    syncFilter: async (_iface: string, wanted: FilterRule[] | null, how?: { keepShut?: boolean }) => {
       const answer = await answers();
-      events.push(`filter ${wanted?.[0]?.ports[0]?.from ?? "none"} ${answer.enforced}`);
+      const shut = how?.keepShut ? " shut" : "";
+      events.push(`filter ${wanted?.[0]?.ports[0]?.from ?? "none"} ${answer.enforced}${shut}`);
       return answer;
     },
     holdForwarding: async () => {
       events.push("hold");
       return options.hold?.() ?? null;
     },
-    setUp: async () => {},
+    setUp: async () => void touched.push("link up"),
     syncAddresses: async () => ({ added: [], removed: [] }),
     syncRoutes: async () => ({ added: [], removed: [] }),
   } as unknown as LinkBackend;
   const wg = {
-    getDevice: async () => ({
-      privateKey: "key",
-      listenPort: 1,
-      peers: [...peers].map((publicKey) => ({
-        publicKey,
-        allowedIps: ["10.64.0.2/32"],
-        persistentKeepalive: 0,
-        lastHandshakeSeconds: 0,
-      })),
-    }),
+    getDevice: async () => {
+      await options.read?.();
+      return {
+        privateKey: "key",
+        listenPort: 1,
+        peers: [...peers].map(([publicKey, allowedIps]) => ({
+          publicKey,
+          allowedIps,
+          persistentKeepalive: 0,
+          lastHandshakeSeconds: 0,
+        })),
+      };
+    },
     setDevice: async (update: SetDeviceRequest) => {
-      options.write?.();
-      for (const peer of update.upsert) peers.add(peer.publicKey);
+      await options.write?.();
       for (const key of update.remove) peers.delete(key);
+      for (const entry of update.upsert) peers.set(entry.publicKey, entry.allowedIps);
       events.push(`peers ${peers.size}`);
     },
   };
@@ -91,7 +113,7 @@ function harness(
     retryMs,
     options.stopWaitMs,
   );
-  return { tunnel, events, logged, peers };
+  return { tunnel, events, touched, logged, peers };
 }
 
 const until = async (condition: () => boolean) => {
@@ -330,7 +352,8 @@ describe("a netmap and the forwarding gate", () => {
     expect(events).toEqual([]);
     release();
     await Promise.all([applying, stopping]);
-    expect(events).toEqual(["filter 80 true", "peers 1", "hold"]);
+    // The filter was under way; the peers are not written after the stop.
+    expect(events).toEqual(["filter 80 true", "hold"]);
   });
 
   test("stop does not wait without end, and shuts again should the netmap finish after all", async () => {
@@ -342,8 +365,8 @@ describe("a netmap and the forwarding gate", () => {
     expect(logged.some((line) => line.startsWith("a netmap is still being written after 20 ms"))).toBe(true);
     release();
     await applying;
-    await until(() => events.length === 4);
-    expect(events).toEqual(["hold", "filter 80 true", "peers 1", "hold"]);
+    await until(() => events.length === 3);
+    expect(events).toEqual(["hold", "filter 80 true", "hold"]);
   });
 
   test("stopping shuts the gate after the last netmap, and no retry follows", async () => {
@@ -362,6 +385,270 @@ describe("a netmap and the forwarding gate", () => {
     await tunnel.stop();
     await tunnel.apply(netmapWith(rules(443), 2));
     expect(events.at(-1)).toBe("hold");
+  });
+});
+
+/** A promise to hold something up with, and whether anyone got there. */
+function blocker() {
+  let release = () => {};
+  const done = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const state = { reached: false, release: () => release() };
+  return Object.assign(state, {
+    wait: () => {
+      state.reached = true;
+      return done;
+    },
+  });
+}
+
+const two = [peer(), peer("gone-key", ["10.64.0.3/32"])];
+
+/** A peer the netmap takes away must be gone before anything is opened for the netmap. */
+describe("what a netmap takes away from WireGuard", () => {
+  test("is taken before the gate opens", async () => {
+    const { tunnel, events, peers } = harness(() => ({ enforced: true }));
+    await tunnel.apply(netmapWith(rules(80), 1, two));
+    events.length = 0;
+    await tunnel.apply(netmapWith(rules(443), 2));
+    expect(events).toEqual(["peers 1", "filter 443 true", "peers 1"]);
+    expect([...peers.keys()]).toEqual(["peer-key"]);
+    await tunnel.stop();
+  });
+
+  test("while it cannot be written, no retry opens the gate", async () => {
+    let broken = false;
+    const { tunnel, events, logged } = harness(() => ({ enforced: true }), 1, undefined, {
+      write: () => {
+        if (broken) throw new Error("wireguard-go hung up");
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80), 1, two));
+    broken = true;
+    events.length = 0;
+    await expect(tunnel.apply(netmapWith(rules(443), 2))).rejects.toThrow("hung up");
+    await until(() => logged.filter((line) => line.startsWith("policy retry failed")).length >= 3);
+    // The port filter still follows the netmap, with the gate left as it is: shut.
+    const filters = events.filter((event) => event.startsWith("filter"));
+    expect(filters.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(filters)).toEqual(new Set(["filter 443 true shut"]));
+    expect(events[0]).toBe("hold");
+    expect(logged).toContain("the peers were not written; nothing is forwarded from wave0 until it is");
+    await tunnel.stop();
+  });
+
+  test("once it is written, the gate opens", async () => {
+    let failures = 0;
+    const { tunnel, events, peers } = harness(() => ({ enforced: true }), 1, undefined, {
+      write: () => {
+        if (failures-- > 0) throw new Error("wireguard-go hung up");
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80), 1, two));
+    failures = 2;
+    events.length = 0;
+    await expect(tunnel.apply(netmapWith(rules(443), 2))).rejects.toThrow("hung up");
+    await until(() => events.includes("filter 443 true"));
+    // Not before the write that took the peer away.
+    expect(events.indexOf("peers 1")).toBeLessThan(events.indexOf("filter 443 true"));
+    expect([...peers.keys()]).toEqual(["peer-key"]);
+    await tunnel.stop();
+  });
+
+  test("an address a peer loses is taken before the gate opens", async () => {
+    const seen: string[][] = [];
+    const record: string[] = [];
+    const device = new Map<string, string[]>();
+    const { tunnel } = harness(
+      () => {
+        seen.push([...(device.get("peer-key") ?? [])]);
+        return { enforced: true };
+      },
+      5,
+      undefined,
+      { shared: { events: record, peers: device } },
+    );
+    await tunnel.apply(netmapWith(rules(80), 1, [peer("peer-key", ["10.64.0.2/32", "10.64.0.9/32"])]));
+    await tunnel.apply(netmapWith(rules(443), 2, [peer("peer-key", ["10.64.0.2/32", "10.64.0.4/32"])]));
+    // At the filter: the lost address gone, the new one not yet there.
+    expect(seen.at(-1)).toEqual(["10.64.0.2/32"]);
+    expect(device.get("peer-key")).toEqual(["10.64.0.2/32", "10.64.0.4/32"]);
+    await tunnel.stop();
+  });
+});
+
+describe("a netmap still under way when the tunnel is stopped", () => {
+  test("writes nothing once the device has been read", async () => {
+    const held = blocker();
+    let block = false;
+    const { tunnel, events } = harness(() => ({ enforced: true }), 5, undefined, {
+      stopWaitMs: 5,
+      read: () => (block ? held.wait() : undefined),
+    });
+    await tunnel.apply(netmapWith(rules(80), 1, two));
+    block = true;
+    events.length = 0;
+    const applying = tunnel.apply(netmapWith(rules(443), 2));
+    await until(() => held.reached);
+    await tunnel.stop();
+    held.release();
+    await applying;
+    expect(events.filter((event) => !event.startsWith("hold"))).toEqual([]);
+  });
+
+  test("neither shuts nor removes anything when its write fails late", async () => {
+    const held = blocker();
+    let block = false;
+    const { tunnel, events, logged } = harness(() => ({ enforced: true }), 5, undefined, {
+      stopWaitMs: 5,
+      hold: () => "xtables lock",
+      write: async () => {
+        if (!block) return;
+        await held.wait();
+        throw new Error("wireguard-go hung up");
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80), 1, two));
+    block = true;
+    const applying = tunnel.apply(netmapWith(rules(443), 2));
+    applying.catch(() => {});
+    await until(() => held.reached);
+    await tunnel.stop();
+    held.release();
+    await expect(applying).rejects.toThrow("hung up");
+    await Bun.sleep(30);
+    expect(logged.some((line) => line.includes("removing all peers"))).toBe(false);
+    expect(events.some((event) => event.startsWith("peers 0"))).toBe(false);
+  });
+
+  test("leaves the interface alone", async () => {
+    const held = blocker();
+    const { tunnel, touched } = harness(
+      async () => {
+        await held.wait();
+        return { enforced: true };
+      },
+      5,
+      undefined,
+      { stopWaitMs: 5 },
+    );
+    const applying = tunnel.apply(netmapWith(rules(80)));
+    await until(() => held.reached);
+    await tunnel.stop();
+    held.release();
+    await applying;
+    expect(touched).toEqual([]);
+  });
+});
+
+describe("stopping", () => {
+  test("waits a second time for the late netmap, and has shut behind it when done", async () => {
+    const held = blocker();
+    const { tunnel, events } = harness(
+      async () => {
+        await held.wait();
+        return { enforced: true };
+      },
+      5,
+      undefined,
+      { stopWaitMs: 100 },
+    );
+    const applying = tunnel.apply(netmapWith(rules(80)));
+    await until(() => held.reached);
+    // Between the first wait and the end of the second.
+    setTimeout(held.release, 150);
+    await tunnel.stop();
+    // Nothing more may be needed: the process may end here.
+    expect(events).toEqual(["hold", "filter 80 true", "hold"]);
+    await applying;
+  });
+
+  test("asked twice, is one stop", async () => {
+    const { tunnel, events } = harness(() => ({ enforced: true }));
+    await tunnel.apply(netmapWith(rules(80)));
+    events.length = 0;
+    const first = tunnel.stop();
+    expect(tunnel.stop()).toBe(first);
+    await first;
+    expect(events).toEqual(["hold"]);
+  });
+});
+
+/** `down` and `up` while the old tunnel still hangs: the interface is the new one's. */
+describe("an interface that has a new tunnel", () => {
+  function hung(stopWaitMs = 5) {
+    const held = blocker();
+    const shared = { events: [] as string[], peers: new Map<string, string[]>() };
+    let block = false;
+    const old = harness(
+      async () => {
+        if (block) await held.wait();
+        return { enforced: true };
+      },
+      5,
+      undefined,
+      { shared, stopWaitMs },
+    );
+    const start = async () => {
+      await old.tunnel.apply(netmapWith(rules(80), 1, two));
+      block = true;
+      const applying = old.tunnel.apply(netmapWith(rules(81), 2, two));
+      await until(() => held.reached);
+      // Wrapped: a promise returned bare would be waited for here.
+      return { applying };
+    };
+    const successor = () => harness(() => ({ enforced: true }), 5, undefined, { shared });
+    return { old, shared, held, start, successor };
+  }
+
+  test("is not shut late by the old one, and gets its own filter and peers again", async () => {
+    const { old, shared, held, start, successor } = hung();
+    const { applying } = await start();
+    await old.tunnel.stop();
+    const next = successor();
+    await next.tunnel.apply(netmapWith(rules(443), 3));
+    shared.events.length = 0;
+    held.release();
+    await applying;
+    await until(() => shared.events.includes("filter 443 true"));
+    await Bun.sleep(30);
+    // The old filter landed after all; no shutting, and the new one writes over it.
+    expect(shared.events[0]).toBe("filter 81 true");
+    expect(shared.events).not.toContain("hold");
+    expect(shared.events.slice(1)).toEqual(["filter 443 true", "peers 1"]);
+    expect([...shared.peers.keys()]).toEqual(["peer-key"]);
+    await next.tunnel.stop();
+  });
+
+  test("taken while the old one was still waiting, is not shut by it either", async () => {
+    const { old, shared, held, start, successor } = hung(40);
+    const { applying } = await start();
+    const stopping = old.tunnel.stop();
+    const next = successor();
+    await next.tunnel.apply(netmapWith(rules(443), 3));
+    shared.events.length = 0;
+    await stopping;
+    expect(shared.events).not.toContain("hold");
+    held.release();
+    await applying;
+    await Bun.sleep(30);
+    expect(shared.events).not.toContain("hold");
+    await next.tunnel.stop();
+  });
+
+  test("that was stopped again is shut behind the old one's late write", async () => {
+    const { old, shared, held, start, successor } = hung();
+    const { applying } = await start();
+    await old.tunnel.stop();
+    const next = successor();
+    await next.tunnel.apply(netmapWith(rules(443), 3));
+    await next.tunnel.stop();
+    shared.events.length = 0;
+    held.release();
+    await applying;
+    await until(() => shared.events.includes("hold"));
+    expect(shared.events).toEqual(["filter 81 true", "hold"]);
   });
 });
 

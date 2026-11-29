@@ -159,3 +159,41 @@ describe("a start of the daemon", () => {
     );
   });
 });
+
+describe("stopping the daemon", () => {
+  // One tunnel that hangs must not keep the others from being shut in time.
+  test("stops all tunnels at once", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wave-stop-"));
+    const statePath = join(dir, "state.json");
+    await ensureProfile(statePath, "http://one.example");
+    await ensureProfile(statePath, "http://two.example");
+    const stopping: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let made = 0;
+    const daemon = new Daemon({
+      statePath,
+      log: () => {},
+      link: { remove: async () => {} } as unknown as LinkBackend,
+      bringUp: (async (options: { controlUrl: string }) => {
+        made++;
+        return {
+          linkName: `wave${made}`,
+          currentNetmap: () => undefined,
+          snapshot: async () => undefined,
+          stop: async () => {
+            stopping.push(options.controlUrl);
+            await held;
+          },
+        };
+      }) as unknown as DaemonOptions["bringUp"],
+    });
+    await daemon.up();
+    const stopped = daemon.stop();
+    await until(() => stopping.length === 2);
+    release();
+    await stopped;
+  });
+});

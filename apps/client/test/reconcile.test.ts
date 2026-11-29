@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { generateKeyPair } from "@wave/crypto";
 import { Netmap, Peer } from "@wave/proto";
-import { desiredRoutes, KEEPALIVE_SECONDS, planDeviceUpdate } from "../src/reconcile.ts";
+import { desiredRoutes, KEEPALIVE_SECONDS, planDeviceUpdate, planTakeaway } from "../src/reconcile.ts";
 import type { WgDeviceState } from "../src/wgctl.ts";
 
 const local = { privateKey: generateKeyPair("x25519").privateKey, listenPort: 41641 };
@@ -116,5 +116,43 @@ describe("planDeviceUpdate", () => {
 describe("desiredRoutes", () => {
   test("covers every address of every peer", () => {
     expect(desiredRoutes(netmap([peer()]))).toEqual(["100.64.0.2/32", "fd7a:1:2::2/128"]);
+  });
+});
+
+describe("planTakeaway", () => {
+  const held = (allowedIps: string[]) => configured({ allowedIps });
+
+  test("nothing, where the netmap takes nothing away", () => {
+    expect(planTakeaway(empty, netmap([peer()]))).toBeNull();
+    expect(planTakeaway(configured(), netmap([peer()]))).toBeNull();
+    // More addresses, another endpoint: nothing is lost.
+    expect(planTakeaway(held(["100.64.0.2/32"]), netmap([peer()]))).toBeNull();
+  });
+
+  // As everywhere on this side: case and leading zeros say nothing.
+  test("an address written differently is the same address", () => {
+    expect(
+      planTakeaway(
+        held(["100.64.0.2/32", "fd7a:1:2::2/128"]),
+        netmap([peer({ allowedIps: ["100.64.0.2/32", "FD7A:0001:2::0002/128"] })]),
+      ),
+    ).toBeNull();
+  });
+
+  test("a peer that is gone is removed", () => {
+    expect(planTakeaway(configured(), netmap([]))).toEqual({ remove: [peerKey], upsert: [] });
+  });
+
+  test("a peer that loses an address keeps only what stays, and gains nothing yet", () => {
+    expect(
+      planTakeaway(
+        held(["100.64.0.2/32", "100.64.0.9/32"]),
+        netmap([peer({ allowedIps: ["100.64.0.2/32", "100.64.0.7/32"] })]),
+      ),
+    ).toEqual({
+      remove: [],
+      // No endpoint: that one is not this step's to change.
+      upsert: [{ publicKey: peerKey, allowedIps: ["100.64.0.2/32"], persistentKeepalive: KEEPALIVE_SECONDS }],
+    });
   });
 });

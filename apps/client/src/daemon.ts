@@ -1261,6 +1261,13 @@ export class Daemon {
     // Before the tunnels: a retry timer left behind would keep the process alive.
     for (const runtime of this.runtimes.values()) runtime.cancel?.abort();
     for (const runtime of this.runtimes.values()) await runtime.expose?.close();
-    for (const runtime of this.runtimes.values()) await runtime.tunnel?.stop();
+    // All at once: one that hangs must not use up the time the others have to
+    // shut their gates before this process is killed.
+    const stopped = await Promise.allSettled(
+      [...this.runtimes.values()].map((runtime) => runtime.tunnel?.stop()),
+    );
+    for (const outcome of stopped) {
+      if (outcome.status === "rejected") this.log(`a tunnel did not stop cleanly: ${outcome.reason}`);
+    }
   }
 }

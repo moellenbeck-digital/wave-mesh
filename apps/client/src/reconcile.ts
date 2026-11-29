@@ -1,4 +1,5 @@
 import { type Candidate, formatEndpoint, type Netmap, type Peer } from "@wave/proto";
+import { canonicalAddress } from "./link.ts";
 import type { DesiredPeer, SetDeviceRequest, WgDeviceState } from "./wgctl.ts";
 
 /**
@@ -86,6 +87,31 @@ export function planDeviceUpdate(
   if (current.privateKey !== local.privateKey) request.privateKey = local.privateKey;
   if (current.listenPort !== local.listenPort) request.listenPort = local.listenPort;
   return request;
+}
+
+/**
+ * The part of a netmap that only takes away: peers it no longer names, and
+ * addresses a peer it keeps may no longer send from. It grants nothing, so it
+ * can be written before the filter, while forwarding is not yet opened for this
+ * netmap. Null where there is nothing to take.
+ */
+export function planTakeaway(current: WgDeviceState, netmap: Netmap): SetDeviceRequest | null {
+  const wanted = new Map<string, Set<string>>(
+    netmap.peers.map((peer) => [peer.nodeKey, new Set(peer.allowedIps.map(canonicalAddress))]),
+  );
+  const request: SetDeviceRequest = { upsert: [], remove: [] };
+  for (const peer of current.peers) {
+    const stays = wanted.get(peer.publicKey);
+    if (!stays) {
+      request.remove.push(peer.publicKey);
+      continue;
+    }
+    const allowedIps = peer.allowedIps.filter((address) => stays.has(canonicalAddress(address)));
+    if (allowedIps.length === peer.allowedIps.length) continue;
+    const { publicKey, persistentKeepalive } = peer;
+    request.upsert.push({ publicKey, allowedIps, persistentKeepalive });
+  }
+  return request.upsert.length > 0 || request.remove.length > 0 ? request : null;
 }
 
 /** Addresses to configure on the tunnel interface. */
