@@ -33,6 +33,11 @@ const MAX_REBINDS = 3;
 /** A filter that failed while forwarding is at stake is tried again, netmap or not. */
 const FILTER_RETRY_MS = 5_000;
 const FILTER_RETRY_MAX_MS = 60_000;
+/**
+ * How long stop() waits for a netmap that is still being written, well inside
+ * the 30 s a container is given to stop (deploy/synology).
+ */
+const STOP_WAIT_MS = 10_000;
 /** The first and the longest wait for the forwarding gate before a tunnel is made. */
 const HOLD_RETRY_MS = 1_000;
 const HOLD_RETRY_MAX_MS = 30_000;
@@ -573,6 +578,7 @@ export class Tunnel {
     private readonly link: LinkBackend = platformLink(),
     private readonly dnsEnabled: boolean = true,
     private readonly filterRetryMs: number = FILTER_RETRY_MS,
+    private readonly stopWaitMs: number = STOP_WAIT_MS,
   ) {
     this.filterRetryDelay = filterRetryMs;
   }
@@ -632,14 +638,31 @@ export class Tunnel {
 
   /**
    * A netmap that failed before its filter was reached: if it changes the
-   * policy, the old one must not go on deciding what is forwarded.
+   * policy, the old one must not go on deciding what is forwarded. Where
+   * forwarding cannot be shut, the peers go, as in {@link configureDevice}.
+   * Never throws: the caller has the error worth reporting.
    */
   private async holdForUnapplied(netmap: Netmap): Promise<void> {
     await this.inTurn(async () => {
       if (JSON.stringify(netmap.packetFilter ?? null) === this.filterApplied) return;
       this.filterApplied = undefined;
-      await this.link.holdForwarding?.(this.linkName);
+      const problem = await this.link.holdForwarding?.(this.linkName);
+      // Before the peers: whatever happens to them, the policy is tried again.
       this.retryFilter(true);
+      if (!problem) {
+        this.log(`the new policy was not applied; nothing is forwarded from ${this.linkName} until it is`);
+        return;
+      }
+      this.log(
+        `forwarding from ${this.linkName} could not be shut (${problem}) and the new policy is not in; ` +
+          "removing all peers",
+      );
+      try {
+        const current = await this.wg.getDevice();
+        await this.wg.setDevice({ upsert: [], remove: current.peers.map((peer) => peer.publicKey) });
+      } catch (error) {
+        this.log(`the peers could not be removed: ${error instanceof Error ? error.message : String(error)}`);
+      }
     });
   }
 
@@ -1032,15 +1055,31 @@ export class Tunnel {
     this.control?.hello();
   }
 
+  /**
+   * Whatever outlives this process -- a wireguard-go that forked away -- must
+   * not keep forwarding until a daemon has applied a policy again.
+   */
+  private async shutOnStop(): Promise<void> {
+    const problem = await this.link.holdForwarding?.(this.linkName);
+    if (problem) this.log(`forwarding from ${this.linkName} could not be shut: ${problem}`);
+  }
+
   async stop(): Promise<void> {
     this.stopped = true;
     this.retryFilter(false);
     // A netmap still being written would open the gate again behind our back.
-    await this.configuring;
-    // Whatever outlives this process -- a wireguard-go that forked away -- must
-    // not keep forwarding until a daemon has applied a policy again.
-    const problem = await this.link.holdForwarding?.(this.linkName);
-    if (problem) this.log(`forwarding from ${this.linkName} could not be shut: ${problem}`);
+    // Not waited for without end: something that hangs must not keep the gate
+    // from being shut before this process is killed.
+    const pending = this.configuring;
+    if (!(await settlesWithin(pending, this.stopWaitMs))) {
+      this.log(
+        `a netmap is still being written after ${this.stopWaitMs} ms; shutting forwarding from ` +
+          `${this.linkName} without waiting for it`,
+      );
+      // Should it finish after all, it may have opened the gate.
+      void pending.then(() => this.shutOnStop());
+    }
+    await this.shutOnStop();
     if (this.stunTimer) clearInterval(this.stunTimer);
     if (this.rebindTimer) clearInterval(this.rebindTimer);
     if (this.dns) {
@@ -1053,6 +1092,19 @@ export class Tunnel {
     this.relay?.client.close();
     this.control?.close();
     await this.magic.close();
+  }
+}
+
+/** Whether `work`, which never rejects, is done within `ms`. */
+async function settlesWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([work.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

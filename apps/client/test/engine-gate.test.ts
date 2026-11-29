@@ -31,6 +31,7 @@ function harness(
   answers: () => FilterResult | Promise<FilterResult>,
   retryMs = 5,
   setPeers: () => Promise<void> = async () => {},
+  options: { hold?: () => string | null; stopWaitMs?: number } = {},
 ) {
   const events: string[] = [];
   const logged: string[] = [];
@@ -43,7 +44,7 @@ function harness(
     },
     holdForwarding: async () => {
       events.push("hold");
-      return null;
+      return options.hold?.() ?? null;
     },
     setUp: async () => {},
     syncAddresses: async () => ({ added: [], removed: [] }),
@@ -87,6 +88,7 @@ function harness(
     link,
     false,
     retryMs,
+    options.stopWaitMs,
   );
   return { tunnel, events, logged, peers };
 }
@@ -197,6 +199,97 @@ describe("a netmap and the forwarding gate", () => {
     expect(events.at(-1)).toBe("hold");
     await until(() => events.includes("filter 443 true"));
     await tunnel.stop();
+  });
+
+  test("where such a netmap's gate cannot be shut, the peers are removed until the policy is in", async () => {
+    let broken = false;
+    const { tunnel, peers, logged } = harness(
+      () => ({ enforced: true }),
+      30,
+      async () => {
+        if (broken) throw new Error("no socket");
+      },
+      { hold: () => (broken ? "xtables lock" : null) },
+    );
+    await tunnel.apply(netmapWith(rules(80)));
+    expect(peers.size).toBe(1);
+    broken = true;
+    await expect(tunnel.apply(netmapWith(rules(443), 2))).rejects.toThrow("no socket");
+    expect(peers.size).toBe(0);
+    expect(logged).toContain(
+      "forwarding from wave0 could not be shut (xtables lock) and the new policy is not in; removing all peers",
+    );
+    // The retry brings them back once the policy holds.
+    await until(() => peers.size === 1);
+    broken = false;
+    await tunnel.stop();
+  });
+
+  test("where it can be shut, the peers stay, and that is logged", async () => {
+    let broken = false;
+    const { tunnel, events, logged } = harness(
+      () => ({ enforced: true }),
+      60_000,
+      async () => {
+        if (broken) throw new Error("no socket");
+      },
+    );
+    await tunnel.apply(netmapWith(rules(80)));
+    broken = true;
+    await expect(tunnel.apply(netmapWith(rules(443), 2))).rejects.toThrow("no socket");
+    expect(events.at(-1)).toBe("hold");
+    expect(events).not.toContain("peers 0");
+    expect(logged).toContain("the new policy was not applied; nothing is forwarded from wave0 until it is");
+    await tunnel.stop();
+  });
+
+  /** A filter that is still being written when asked to stop. */
+  function slow(stopWaitMs?: number) {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = false;
+    const made = harness(
+      async () => {
+        asked = true;
+        await gate;
+        return { enforced: true };
+      },
+      5,
+      undefined,
+      { stopWaitMs },
+    );
+    return { ...made, release: () => release(), asked: () => asked };
+  }
+
+  test("stop waits for the netmap being written, and shuts the gate after it", async () => {
+    const { tunnel, events, release, asked } = slow();
+    const applying = tunnel.apply(netmapWith(rules(80)));
+    await until(asked);
+    let stopped = false;
+    const stopping = tunnel.stop().then(() => {
+      stopped = true;
+    });
+    await Bun.sleep(30);
+    expect(stopped).toBe(false);
+    expect(events).toEqual([]);
+    release();
+    await Promise.all([applying, stopping]);
+    expect(events).toEqual(["filter 80 true", "peers 1", "hold"]);
+  });
+
+  test("stop does not wait without end, and shuts again should the netmap finish after all", async () => {
+    const { tunnel, events, logged, release, asked } = slow(20);
+    const applying = tunnel.apply(netmapWith(rules(80)));
+    await until(asked);
+    await tunnel.stop();
+    expect(events).toEqual(["hold"]);
+    expect(logged.some((line) => line.startsWith("a netmap is still being written after 20 ms"))).toBe(true);
+    release();
+    await applying;
+    await until(() => events.length === 4);
+    expect(events).toEqual(["hold", "filter 80 true", "peers 1", "hold"]);
   });
 
   test("stopping shuts the gate after the last netmap, and no retry follows", async () => {
