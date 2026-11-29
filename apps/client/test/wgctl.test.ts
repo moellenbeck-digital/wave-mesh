@@ -140,9 +140,18 @@ describe("@t172 uapiExchange", () => {
       open.push(socket);
     });
     await new Promise<void>((resolve) => server.listen(path, resolve));
+    // A watchdog of its own: without the timeout the call never returns, the
+    // test runner's limit would skip `finally`, and the open server would keep
+    // the whole run alive.
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const stuck = new Promise<never>((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error("still waiting for an answer after 2 s")), 2_000);
+    });
     try {
-      await expect(uapiExchange(path, "get=1\n\n", 30)).rejects.toThrow("did not answer within 30 ms");
+      const call = uapiExchange(path, "get=1\n\n", 30);
+      await expect(Promise.race([call, stuck])).rejects.toThrow("did not answer within 30 ms");
     } finally {
+      clearTimeout(watchdog);
       for (const socket of open) socket.destroy();
       server.close();
     }
