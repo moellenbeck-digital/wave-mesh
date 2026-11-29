@@ -645,25 +645,37 @@ export class Tunnel {
   private async holdForUnapplied(netmap: Netmap): Promise<void> {
     await this.inTurn(async () => {
       if (JSON.stringify(netmap.packetFilter ?? null) === this.filterApplied) return;
-      this.filterApplied = undefined;
-      const problem = await this.link.holdForwarding?.(this.linkName);
-      // Before the peers: whatever happens to them, the policy is tried again.
-      this.retryFilter(true);
-      if (!problem) {
-        this.log(`the new policy was not applied; nothing is forwarded from ${this.linkName} until it is`);
-        return;
-      }
-      this.log(
-        `forwarding from ${this.linkName} could not be shut (${problem}) and the new policy is not in; ` +
-          "removing all peers",
-      );
-      try {
-        const current = await this.wg.getDevice();
-        await this.wg.setDevice({ upsert: [], remove: current.peers.map((peer) => peer.publicKey) });
-      } catch (error) {
-        this.log(`the peers could not be removed: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      await this.holdBack("the new policy was not applied", "the new policy is not in");
     });
+  }
+
+  /**
+   * What the netmap asks for is not all in place: shuts the gate and has the
+   * whole of it written again, the filter included. Where forwarding cannot be
+   * shut, the peers go. Called in turn only; never throws.
+   */
+  private async holdBack(shut: string, unshut: string): Promise<void> {
+    this.filterApplied = undefined;
+    const problem = await this.link.holdForwarding?.(this.linkName);
+    // Before the peers: whatever happens to them, it is tried again.
+    this.retryFilter(true);
+    if (!problem) {
+      // Without a gate on this platform there is nothing to claim about it.
+      const held = this.link.holdForwarding
+        ? `nothing is forwarded from ${this.linkName} until it is`
+        : "trying again";
+      this.log(`${shut}; ${held}`);
+      return;
+    }
+    this.log(
+      `forwarding from ${this.linkName} could not be shut (${problem}) and ${unshut}; removing all peers`,
+    );
+    try {
+      const current = await this.wg.getDevice();
+      await this.wg.setDevice({ upsert: [], remove: current.peers.map((peer) => peer.publicKey) });
+    } catch (error) {
+      this.log(`the peers could not be removed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
@@ -691,19 +703,26 @@ export class Tunnel {
     if (allowed !== netmap) {
       this.log("no peers are configured: forwarding from the tunnel cannot be shut and the policy is not in");
     }
+    let update: SetDeviceRequest;
+    try {
+      const current = await this.wg.getDevice();
+      update = planDeviceUpdate(
+        current,
+        allowed,
+        { privateKey: this.state.nodeKey.privateKey, listenPort: this.wireguardPort },
+        (peer) => {
+          const endpoint = this.magic.endpointForWireguard(peer.nodeKey);
+          return endpoint ? formatEndpoint(endpoint) : undefined;
+        },
+      );
+      await this.wg.setDevice(update);
+    } catch (error) {
+      // The filter may just have opened the gate, and WireGuard still holds
+      // whatever peers it had before -- ones this netmap takes away included.
+      await this.holdBack("the peers were not written", "the peers are not written");
+      throw error;
+    }
     this.retryFilter(Boolean(result?.forwarding));
-
-    const current = await this.wg.getDevice();
-    const update = planDeviceUpdate(
-      current,
-      allowed,
-      { privateKey: this.state.nodeKey.privateKey, listenPort: this.wireguardPort },
-      (peer) => {
-        const endpoint = this.magic.endpointForWireguard(peer.nodeKey);
-        return endpoint ? formatEndpoint(endpoint) : undefined;
-      },
-    );
-    await this.wg.setDevice(update);
     return { update, peers: allowed.peers.length };
   }
 
@@ -720,7 +739,8 @@ export class Tunnel {
       if (this.stopped) return;
       void this.inTurn(() => this.configureDevice()).catch((error) => {
         this.log(`policy retry failed: ${error instanceof Error ? error.message : String(error)}`);
-        this.retryFilter(true);
+        // A failed write of the peers has asked for the next one already.
+        if (!this.filterRetry) this.retryFilter(true);
       });
     }, this.filterRetryDelay);
     this.filterRetryDelay = Math.min(this.filterRetryDelay * 2, FILTER_RETRY_MAX_MS);

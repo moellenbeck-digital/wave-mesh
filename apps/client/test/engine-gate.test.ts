@@ -31,7 +31,7 @@ function harness(
   answers: () => FilterResult | Promise<FilterResult>,
   retryMs = 5,
   setPeers: () => Promise<void> = async () => {},
-  options: { hold?: () => string | null; stopWaitMs?: number } = {},
+  options: { hold?: () => string | null; stopWaitMs?: number; write?: () => void } = {},
 ) {
   const events: string[] = [];
   const logged: string[] = [];
@@ -62,6 +62,7 @@ function harness(
       })),
     }),
     setDevice: async (update: SetDeviceRequest) => {
+      options.write?.();
       for (const peer of update.upsert) peers.add(peer.publicKey);
       for (const key of update.remove) peers.delete(key);
       events.push(`peers ${peers.size}`);
@@ -240,6 +241,59 @@ describe("a netmap and the forwarding gate", () => {
     expect(events.at(-1)).toBe("hold");
     expect(events).not.toContain("peers 0");
     expect(logged).toContain("the new policy was not applied; nothing is forwarded from wave0 until it is");
+    await tunnel.stop();
+  });
+
+  /**
+   * The filter is in and the gate with it open, but WireGuard still has the
+   * peers of before -- one this netmap takes away among them.
+   */
+  test("peers that cannot be written shut the gate again, until a retry gets them in", async () => {
+    let failures = 0;
+    const { tunnel, events, logged } = harness(() => ({ enforced: true }), 5, undefined, {
+      write: () => {
+        if (failures-- > 0) throw new Error("wireguard-go hung up");
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80)));
+    failures = 3;
+    await expect(tunnel.apply(netmapWith(rules(443), 2))).rejects.toThrow("hung up");
+    expect(events.slice(-2)).toEqual(["filter 443 true", "hold"]);
+    expect(logged).toContain("the peers were not written; nothing is forwarded from wave0 until it is");
+    await until(() => failures < 0 && events.at(-1) === "peers 1");
+    // The filter is written again each time: that is what opens the gate.
+    expect(events.slice(2)).toEqual([
+      "filter 443 true",
+      "hold",
+      "filter 443 true",
+      "hold",
+      "filter 443 true",
+      "hold",
+      "filter 443 true",
+      "peers 1",
+    ]);
+    expect(logged.filter((line) => line.startsWith("policy retry failed"))).toHaveLength(2);
+    const count = events.length;
+    await Bun.sleep(60);
+    expect(events).toHaveLength(count);
+    await tunnel.stop();
+  });
+
+  test("where the gate cannot be shut either, the peers are removed", async () => {
+    let failures = 0;
+    const { tunnel, peers, logged } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      hold: () => "xtables lock",
+      write: () => {
+        if (failures-- > 0) throw new Error("wireguard-go hung up");
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80)));
+    failures = 1;
+    await expect(tunnel.apply(netmapWith(rules(443), 2))).rejects.toThrow("hung up");
+    expect(peers.size).toBe(0);
+    expect(logged).toContain(
+      "forwarding from wave0 could not be shut (xtables lock) and the peers are not written; removing all peers",
+    );
     await tunnel.stop();
   });
 
