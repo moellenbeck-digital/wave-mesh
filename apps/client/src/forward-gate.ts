@@ -21,7 +21,8 @@
  * connector's guard, which says *where* forwarding may lead; this says *when*.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { type ChainSpec, type IptablesTool, syncChains } from "./netfilter.ts";
+import type { CommandResult } from "./link.ts";
+import { type ChainSpec, type IptablesTool, isTransient, syncChains, ToolError } from "./netfilter.ts";
 
 export type Family = "ip" | "ip6";
 
@@ -93,18 +94,50 @@ export function iptablesGateChain(iface: string, shut: boolean, dnatInput = true
 }
 
 /**
- * Shuts one family's gate, in one commit. A kernel that cannot match on
- * conntrack still gets the FORWARD drop. Throws when not even that holds.
+ * How iptables says it cannot match on conntrack: the extension is missing, the
+ * kernel refuses its revision or the match itself (legacy), or the INPUT rule
+ * is not taken (the nftables flavour).
  */
-export async function shutIptablesGate(tool: IptablesTool, iface: string): Promise<void> {
+const NO_CONNTRACK_MATCH =
+  /couldn't load match .conntrack|extension conntrack revision \d+ not supported|no chain\/target\/match by that name|rule_(?:insert|append) failed \((?:no such file or directory|operation not supported)\): +rule in chain INPUT/i;
+
+/** How nft says the same: the kernel will not process the rule with `ct status` in it. */
+const NO_DNAT_STATUS =
+  /could not process rule: (?:no such file or directory|operation not supported|protocol not supported)/i;
+
+/**
+ * Whether a refused gate may be written again without its INPUT half. Only the
+ * answer "no such match" allows that: after any other failure the next try may
+ * well install it, and rewriting the gate without would take away a drop that
+ * already stands.
+ */
+export const lacksConntrackMatch = (result: CommandResult): boolean =>
+  !isTransient(result) && NO_CONNTRACK_MATCH.test(result.stderr);
+
+export const lacksDnatStatus = (result: CommandResult): boolean =>
+  !isTransient(result) && NO_DNAT_STATUS.test(result.stderr) && result.stderr.includes("ct status");
+
+/** What is said when the gate goes in without its INPUT half. */
+export const withoutInputDrop = (tool: string, iface: string, said: string): string =>
+  `${tool} cannot match DNATed packets here (${said}); forwarding from ${iface} is shut, ` +
+  "but what is DNATed to this machine itself is not";
+
+/**
+ * Shuts one family's gate, in one commit. A kernel that cannot match on
+ * conntrack still gets the FORWARD drop, and that is logged. Throws on every
+ * other failure, and when not even the FORWARD drop holds.
+ */
+export async function shutIptablesGate(
+  tool: IptablesTool,
+  iface: string,
+  log: (message: string) => void = console.log,
+): Promise<void> {
   try {
     await syncChains(tool, "filter", [iptablesGateChain(iface, true)]);
-  } catch (first) {
-    try {
-      await syncChains(tool, "filter", [iptablesGateChain(iface, true, false)]);
-    } catch {
-      throw first;
-    }
+  } catch (error) {
+    if (!(error instanceof ToolError) || !lacksConntrackMatch(error.result)) throw error;
+    await syncChains(tool, "filter", [iptablesGateChain(iface, true, false)]);
+    log(withoutInputDrop(tool.name, iface, error.message));
   }
 }
 

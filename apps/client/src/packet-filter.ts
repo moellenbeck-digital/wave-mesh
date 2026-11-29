@@ -210,6 +210,7 @@ export async function syncIptablesFilter(
   rules: FilterRule[] | null,
   hasIpv6: () => boolean = ipv6Present,
   forwards: Forwards = systemForwards,
+  log: (message: string) => void = console.log,
 ): Promise<FilterResult> {
   const problems: string[] = [];
   let held = false;
@@ -231,7 +232,7 @@ export async function syncIptablesFilter(
     } catch (error) {
       problems.push(`${label} is not filtered: ${said(error)}`);
       try {
-        await shutIptablesGate(tool, iface);
+        await shutIptablesGate(tool, iface, log);
         held = true;
       } catch (gate) {
         if (forwards(fam)) {

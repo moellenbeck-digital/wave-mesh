@@ -1,7 +1,14 @@
 /** The iproute2 backend. */
 
 import type { FilterRule } from "@wave/proto";
-import { type Forwards, nftGate, shutIptablesGate, systemForwards } from "./forward-gate.ts";
+import {
+  type Forwards,
+  lacksDnatStatus,
+  nftGate,
+  shutIptablesGate,
+  systemForwards,
+  withoutInputDrop,
+} from "./forward-gate.ts";
 import { type HostFirewallBlock, linuxHostFirewall } from "./host-firewall.ts";
 import {
   type CommandRunner,
@@ -49,6 +56,7 @@ export class LinuxLink implements LinkBackend {
     private readonly netfilter: () => Promise<Netfilter> = netfilterSelector(),
     private readonly hasIpv6: () => boolean = ipv6Present,
     private readonly forwards: Forwards = systemForwards,
+    private readonly log: (message: string) => void = console.log,
   ) {}
 
   async hostFirewall(iface: string, port: number): Promise<HostFirewallBlock | null> {
@@ -62,9 +70,10 @@ export class LinuxLink implements LinkBackend {
   /** The nft gate shut; a kernel that cannot match the DNAT status still gets the forward drop. */
   private async shutNftGate(iface: string) {
     const first = await this.nft(["-f", "-"], nftGate(iface, true));
-    if (first.code === 0 || first.code === 127) return first;
+    if (first.code === 0 || first.code === 127 || !lacksDnatStatus(first)) return first;
     const second = await this.nft(["-f", "-"], nftGate(iface, true, false));
-    return second.code === 0 ? second : first;
+    if (second.code === 0) this.log(withoutInputDrop("nft", iface, firstLine(first.stderr)));
+    return second;
   }
 
   async holdForwarding(iface: string): Promise<string | null> {
@@ -85,7 +94,7 @@ export class LinuxLink implements LinkBackend {
         ["ip6", backend.v6],
       ] as const) {
         try {
-          if (tool) await shutIptablesGate(tool, iface);
+          if (tool) await shutIptablesGate(tool, iface, this.log);
           else if (backend.v6Transient && this.forwards(fam)) {
             problems.push(backend.v6Problem ?? "ip6tables is not usable");
           }
@@ -113,7 +122,7 @@ export class LinuxLink implements LinkBackend {
         : { enforced: false, reason: error instanceof Error ? error.message : String(error) };
     }
     if (backend.kind === "iptables") {
-      return syncIptablesFilter(backend, iface, rules, this.hasIpv6, this.forwards);
+      return syncIptablesFilter(backend, iface, rules, this.hasIpv6, this.forwards, this.log);
     }
     if (backend.kind === "none") {
       if (backend.transient && this.forwardsAny()) {

@@ -87,7 +87,12 @@ function iptables(
   return { written, netfilter };
 }
 
-const link = (netfilter: Netfilter, forwards: Forwards = all, nft = async () => done) =>
+const link = (
+  netfilter: Netfilter,
+  forwards: Forwards = all,
+  nft: () => Promise<CommandResult> = ok,
+  log: (message: string) => void = () => {},
+) =>
   new LinuxLink(
     ok,
     ok,
@@ -96,6 +101,7 @@ const link = (netfilter: Netfilter, forwards: Forwards = all, nft = async () => 
     async () => netfilter,
     () => true,
     forwards,
+    log,
   );
 
 const GATED = "-N WAVE-GATE-wave0\n-A FORWARD -i wave0 -j WAVE-GATE-wave0\n";
@@ -112,14 +118,67 @@ describe("holding forwarding, with iptables", () => {
     }
   });
 
-  test("without the conntrack match the forward drop still goes in", async () => {
+  // As the tools say it: legacy at the commit and at the load, and the nftables flavour.
+  test.each([
+    "iptables-restore: line 8 failed: No chain/target/match by that name.",
+    "Warning: Extension conntrack revision 0 not supported, missing kernel module?\niptables-restore: line 8 failed",
+    "iptables-restore v1.8.11 (legacy): Couldn't load match `conntrack':No such file or directory",
+    "iptables-restore v1.8.11 (nf_tables):  RULE_INSERT failed (No such file or directory): rule in chain INPUT",
+  ])("without the conntrack match the forward drop still goes in, and that is said: %s", async (said) => {
     const { netfilter, written } = iptables({
-      refuse: (_tool, doc) => (doc.includes("conntrack") ? "no chain/target/match" : undefined),
+      refuse: (_tool, doc) => (doc.includes("conntrack") ? said : undefined),
     });
-    expect(await link(netfilter).holdForwarding("wave0")).toBeNull();
+    const logged: string[] = [];
+    expect(await link(netfilter, all, ok, (line) => logged.push(line)).holdForwarding("wave0")).toBeNull();
     expect(written).toHaveLength(2);
     expect(written[0]?.doc).not.toContain("-I INPUT");
     expect(written[0]?.doc).toContain("-I FORWARD 1 -i wave0");
+    expect(logged).toHaveLength(2);
+    expect(logged[0]).toContain("what is DNATed to this machine itself is not");
+  });
+
+  // The next write would succeed -- and, without its INPUT half, delete the drop that stands.
+  test.each([
+    [4, "Another app is currently holding the xtables lock."],
+    [4, "Warning: Extension conntrack revision 0 not supported, missing kernel module?"],
+    [1, "iptables-restore: line 8 failed: Memory allocation problem."],
+    [1, "iptables-restore: line 8 failed: Invalid argument."],
+    [2, "Couldn't load match `comment':No such file or directory"],
+  ])("any other failure (%d, %s) writes no gate without the INPUT drop", async (code, said) => {
+    const documents: string[] = [];
+    let first = true;
+    const tool: IptablesTool = {
+      name: "iptables",
+      run: async () => done,
+      restore: async (_args, doc) => {
+        documents.push(doc);
+        if (!first) return done;
+        first = false;
+        return failed(said, code);
+      },
+    };
+    const logged: string[] = [];
+    const held = link({ kind: "iptables", v4: tool, v6: null }, all, ok, (line) => logged.push(line));
+    expect(await held.holdForwarding("wave0")).toContain("refused the filter rules");
+    expect(documents).toHaveLength(1);
+    expect(documents[0]).toContain("-I INPUT");
+    expect(logged).toEqual([]);
+  });
+
+  test("a refused policy followed by a held lock writes no gate without the INPUT drop", async () => {
+    const documents: string[] = [];
+    const { netfilter } = iptables({
+      listing: GATED,
+      refuse: (_tool, doc) => {
+        documents.push(doc);
+        if (doc.includes("WAVE-ACL")) return "bad rule";
+        return doc.includes("-A WAVE-GATE") ? "Another app is holding the xtables lock" : undefined;
+      },
+    });
+    expect((await link(netfilter).syncFilter("wave0", [rule])).forwarding).toBe("open");
+    const gates = documents.filter((doc) => doc.includes("-A WAVE-GATE"));
+    expect(gates).toHaveLength(2);
+    for (const doc of gates) expect(doc).toContain("-I INPUT");
   });
 
   test("a refusal is a reason to try again where this machine forwards", async () => {
@@ -186,8 +245,15 @@ describe("the gate and the policy, with iptables", () => {
 });
 
 describe("the gate with nft", () => {
+  /** nft's complaint about one rule of a file, as it prints it. */
+  const noMatch = (why: string) =>
+    failed(
+      `/tmp/wave-x/input:10:5-60: Error: Could not process rule: ${why}\n` +
+        '    iifname "wave0" ct status dnat ct direction original drop\n    ^^^^^^^',
+    );
   const recording = (answer: (doc: string) => CommandResult = () => done) => {
     const loaded: string[] = [];
+    const logged: string[] = [];
     const nft = new LinuxLink(
       ok,
       ok,
@@ -199,8 +265,9 @@ describe("the gate with nft", () => {
       async () => ({ kind: "nft" as const }),
       () => true,
       all,
+      (line) => logged.push(line),
     );
-    return { link: nft, loaded };
+    return { link: nft, loaded, logged };
   };
 
   test("a refused policy shuts the gate", async () => {
@@ -222,10 +289,33 @@ describe("the gate with nft", () => {
     expect(await link.holdForwarding("wave0")).toContain("nft refused the gate");
   });
 
-  test("a kernel without the DNAT status still gets the forward drop", async () => {
-    const { link, loaded } = recording((doc) => (doc.includes("ct status") ? failed("unsupported") : done));
-    expect(await link.holdForwarding("wave0")).toBeNull();
-    expect(loaded.at(-1)).toBe(nftGate("wave0", true, false));
+  test.each(["No such file or directory", "Operation not supported"])(
+    "a kernel without the DNAT status (%s) still gets the forward drop, and that is said",
+    async (why) => {
+      const { link, loaded, logged } = recording((doc) => (doc.includes("ct status") ? noMatch(why) : done));
+      expect(await link.holdForwarding("wave0")).toBeNull();
+      expect(loaded.at(-1)).toBe(nftGate("wave0", true, false));
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toContain("what is DNATed to this machine itself is not");
+    },
+  );
+
+  test.each([
+    noMatch("Cannot allocate memory").stderr,
+    noMatch("Device or resource busy").stderr,
+    "netlink: Error: cache initialization failed: Interrupted system call",
+    "ENOENT: no such file or directory, mkdtemp '/tmp/wave-'",
+    "/tmp/wave-x/input:1:1-9: Error: Could not process rule: Operation not supported\ntable inet x {}",
+  ])("any other failure writes no gate without the INPUT drop: %s", async (said) => {
+    let first = true;
+    const { link, loaded, logged } = recording(() => {
+      if (!first) return done;
+      first = false;
+      return failed(said);
+    });
+    expect(await link.holdForwarding("wave0")).toContain("nft refused the gate");
+    expect(loaded).toEqual([nftGate("wave0", true)]);
+    expect(logged).toEqual([]);
   });
 
   test("without nft nothing is held up", async () => {
@@ -250,6 +340,24 @@ describe("the gate with nft", () => {
 describe("no backend at all", () => {
   const locked = { code: 4, stdout: "", stderr: "Another app is currently holding the xtables lock." };
   const tool: IptablesTool = { name: "iptables", run: async () => locked, restore: async () => locked };
+
+  test("only nft, and it is held up: the tunnel is held back and its filter tried again", async () => {
+    const gone: IptablesTool = {
+      name: "iptables",
+      run: async () => failed("not found", 127),
+      restore: async () => failed("not found", 127),
+    };
+    const found = await detectNetfilter("auto", {
+      nft: async () => failed("netlink: Error: cache initialization failed: Cannot allocate memory"),
+      iptables: [gone],
+      ip6tables: [gone],
+    });
+    expect(await link(found).holdForwarding("wave0")).toContain("Cannot allocate memory");
+    expect(await link(found).syncFilter("wave0", [rule])).toMatchObject({
+      enforced: false,
+      forwarding: "open",
+    });
+  });
 
   test("a question that went unanswered is marked as such", async () => {
     const found = await detectNetfilter("iptables", { nft: ok, iptables: [tool], ip6tables: [tool] });

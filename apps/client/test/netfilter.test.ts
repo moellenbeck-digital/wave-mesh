@@ -79,6 +79,21 @@ describe("which backend", () => {
     });
   });
 
+  // A machine that only has nft: "no filter here" would end the asking for good.
+  test.each([
+    [1, "netlink: Error: cache initialization failed: Cannot allocate memory"],
+    [1, "netlink: Error: cache initialization failed: Interrupted system call"],
+    [127, "ENOMEM: not enough memory, posix_spawn 'nft'"],
+  ])("nft held up (%d) and no iptables: unanswered, not absent", async (code, said) => {
+    const found = await detectNetfilter("auto", {
+      nft: async () => answer(code, said),
+      iptables: [tool("iptables", 127), tool("iptables-legacy", 127)],
+      ip6tables: [],
+    });
+    expect(found).toMatchObject({ kind: "none", transient: true });
+    expect(found.kind === "none" && found.reason).toContain(`nft: ${said}`);
+  });
+
   test("forced: iptables without asking nft, nft without asking anything", async () => {
     let asked = 0;
     const counting = {

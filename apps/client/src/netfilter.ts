@@ -91,8 +91,12 @@ export const iptablesTool = (
   };
 };
 
-/** Exit code 4 is iptables' "resource problem": the lock, or memory. */
-const TRANSIENT = /xtables lock|resource temporarily unavailable|cannot allocate memory|EAGAIN|ENOMEM/i;
+/**
+ * Exit code 4 is iptables' "resource problem": the lock, or memory. The words
+ * are the kernel's and the tools' own, libiptc's included.
+ */
+const TRANSIENT =
+  /xtables lock|resource temporarily unavailable|resource busy|interrupted system call|cannot allocate memory|memory allocation problem|EAGAIN|ENOMEM/i;
 
 /** A failure that says nothing about what this machine can do: the next try may well work. */
 export const isTransient = (result: CommandResult): boolean =>
@@ -142,10 +146,14 @@ export async function detectNetfilter(
   if (mode === "nft") return { kind: "nft" };
 
   let nftSaid = "";
+  let nftHeldUp = false;
   if (mode === "auto") {
     const nft = await probes.nft(["list", "tables"]);
     if (nft.code === 0) return { kind: "nft" };
-    nftSaid = nft.code === 127 ? "not installed" : firstLine(nft.stderr);
+    // Held up is not absent: on a machine that only has nft, calling this "no
+    // filter" would leave it forwarding with nobody asking again.
+    nftHeldUp = isTransient(nft);
+    nftSaid = nft.code === 127 && !nftHeldUp ? "not installed" : firstLine(nft.stderr);
   }
 
   const v4 = await usable(probes.iptables);
@@ -156,7 +164,7 @@ export async function detectNetfilter(
         mode === "auto"
           ? `neither nft nor iptables is usable (nft: ${nftSaid}; ${v4.problem})`
           : `iptables is not usable (${v4.problem})`,
-      ...(v4.transient ? { transient: true } : {}),
+      ...(nftHeldUp || v4.transient ? { transient: true } : {}),
     };
   }
   const v6 = await usable(probes.ip6tables);
@@ -196,6 +204,16 @@ export interface ChainSpec {
   hooks: { from: string; match?: string }[];
   /** Everything after `-A <chain>`, in order. Null takes the chain away. */
   rules: string[] | null;
+}
+
+/** A call that failed, with all the tool said: what to do next may depend on it. */
+export class ToolError extends Error {
+  constructor(
+    message: string,
+    readonly result: CommandResult,
+  ) {
+    super(message);
+  }
 }
 
 /** A table the kernel does not have holds nothing of ours. */
@@ -250,12 +268,15 @@ export async function syncChains(tool: IptablesTool, table: string, chains: Chai
   const listing = await tool.run(["-t", table, "-S"]);
   if (listing.code !== 0) {
     if (chains.every((spec) => spec.rules === null) && NO_TABLE.test(listing.stderr)) return;
-    throw new Error(`${tool.name} cannot read the ${table} table: ${firstLine(listing.stderr)}`);
+    throw new ToolError(`${tool.name} cannot read the ${table} table: ${firstLine(listing.stderr)}`, listing);
   }
   const document = restoreDocument(table, listing.stdout, chains);
   if (!document) return;
   const result = await tool.restore(["--noflush"], document);
   if (result.code !== 0) {
-    throw new Error(`${tool.name}-restore refused the ${table} rules: ${firstLine(result.stderr)}`);
+    throw new ToolError(
+      `${tool.name}-restore refused the ${table} rules: ${firstLine(result.stderr)}`,
+      result,
+    );
   }
 }
