@@ -56,7 +56,7 @@ export const defaultSocketPath = (
  * wireguard-go answers in milliseconds. A call that never returns would hold up
  * every later netmap, and leave forwarding as open as it was.
  */
-const UAPI_TIMEOUT_MS = 10_000;
+export const UAPI_TIMEOUT_MS = 10_000;
 
 /** One request/response exchange. The response ends with a blank line. */
 export async function uapiExchange(

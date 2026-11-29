@@ -2,23 +2,38 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { STOP_WAIT_MS } from "../src/engine.ts";
+import { STOP_TIMEOUT_SECONDS, systemdService } from "../src/install.ts";
 import { XTABLES_WAIT_SECONDS } from "../src/netfilter.ts";
+import { UAPI_TIMEOUT_MS } from "../src/wgctl.ts";
 
 /**
- * A container killed while the daemon is still shutting forwarding leaves the
- * gate open. The compose file's grace period has to cover the daemon's own
- * worst case, and the two live in different files.
+ * A daemon killed while it is still shutting forwarding leaves the gate open and
+ * the peers in place. What a service manager gives it to stop has to cover its
+ * own worst case, and the two live in different files.
  */
-describe("the time deploy/synology gives the daemon to stop", () => {
-  test("covers both waits and both times the gate is shut behind a held lock", () => {
+
+// One shutting: two families, each a listing and a restore that wait for the lock.
+const shutting = 2 * 2 * XTABLES_WAIT_SECONDS;
+// Where that fails: the device is read and the peers are removed.
+const removing = (2 * UAPI_TIMEOUT_MS) / 1000;
+// Two waits for a netmap still being written, each followed by one shutting.
+const worstCase = 2 * (STOP_WAIT_MS / 1000 + shutting + removing);
+
+describe("the time the daemon is given to stop", () => {
+  test("in deploy/synology covers both waits, both shuttings and both removals of the peers", () => {
     const compose = readFileSync(
       join(import.meta.dir, "../../../deploy/synology/docker-compose.yml"),
       "utf8",
     );
     const daemon = /\n {2}daemon:\n([\s\S]*?)\n {2}\w+:\n/.exec(compose)?.[1] ?? "";
     const grace = Number(/stop_grace_period: (\d+)s/.exec(daemon)?.[1]);
-    // One shutting: two families, each a listing and a restore that wait for the lock.
-    const shutting = 2 * 2 * XTABLES_WAIT_SECONDS;
-    expect(grace).toBeGreaterThanOrEqual((2 * STOP_WAIT_MS) / 1000 + 2 * shutting);
+    expect(grace).toBeGreaterThanOrEqual(worstCase);
+  });
+
+  test("in the systemd unit covers the same", () => {
+    const unit = systemdService("/usr/local/bin/wave");
+    const service = /\n\[Service\]\n([\s\S]*?)\n\[/.exec(unit)?.[1] ?? "";
+    expect(Number(/^TimeoutStopSec=(\d+)$/m.exec(service)?.[1])).toBe(STOP_TIMEOUT_SECONDS);
+    expect(STOP_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(worstCase);
   });
 });
