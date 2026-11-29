@@ -36,4 +36,4 @@ test("native generated resources agree with the product source", () => {
   });
   expect(result.stderr.toString()).not.toContain("out of date");
   expect(result.exitCode).toBe(0);
-});
+}, 30_000);

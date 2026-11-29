@@ -8,7 +8,7 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
-## ✅ Stable v0.19.0 (29.11.2026)
+## ✅ Stable v0.19.1 (29.11.2026)
 
 ### Neue Funktionen
 
@@ -26,6 +26,8 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 - **Dienstadressen bleiben aktuell:** Änderungen zwischen HTTP und HTTPS werden über die Netzkarte weitergegeben.
 
 ### Für Betreiber und Abnahme
+
+- Der Tag v0.19.0 wurde durch ein zu knappes CI-Zeitlimit beim Prüfen des generierten App-Icons gestoppt und nicht als Release veröffentlicht. 0.19.1 enthält dieselben Funktionen mit einer auf Linux geprüften Zeitgrenze; die Prüfaussagen bleiben unverändert.
 
 - Migration `0028_local-services.sql` ergänzt die Verwaltung lokaler Dienste. Control-Server vor der Nutzung neuer Freigaben aktualisieren; vorhandene Connector-Dienste bleiben bestehen.
 - Die iOS-Version wird separat über TestFlight und App Review veröffentlicht. Ein GitHub-Release bedeutet nicht, dass Apple das Update bereits freigegeben hat.
