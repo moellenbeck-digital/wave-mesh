@@ -84,7 +84,10 @@ describe("LinuxLink.syncRoutes", () => {
 describe("LinuxLink.remove", () => {
   test("treats a missing interface as success", async () => {
     const run: CommandRunner = async () => ({ code: 1, stdout: "", stderr: 'Cannot find device "wave0"' });
-    expect(await new LinuxLink(run).remove("wave0")).toBeUndefined();
+    // No filter of this machine's: removing must not reach for the real one.
+    const none = async () => ({ kind: "none" as const, reason: "no filter in this test" });
+    const link = new LinuxLink(run, undefined, undefined, undefined, none);
+    expect(await link.remove("wave0")).toBeUndefined();
   });
 });
 

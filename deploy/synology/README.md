@@ -17,18 +17,36 @@ unverändert.
 ## Die Sperre
 
 Was ein Gerät in seinen Tunnel schickt, kommt hier an, auch mit fremdem Ziel:
-WireGuard prüft beim Empfang nur die Absenderadresse. Der Connector sperrt
-deshalb die Weiterleitung aus dem Tunnel (`-i wave+ -j DROP` in `FORWARD`).
+WireGuard prüft beim Empfang nur die Absenderadresse. Zwei Sperren halten das
+auf:
+
+- **Der Connector** sagt, *wohin* weitergeleitet werden darf: aus `wave+` nur zu
+  Caddy (`-i wave+ -j DROP` in `FORWARD`, Freigaben davor). Der Daemon-Container
+  setzt sie vor dem Start des Daemons (`wave-connector guard`).
+- **Der Daemon** sagt, *ab wann*: bis die Policy der ersten Netzkarte angewendet
+  ist, verwirft er alles aus seinem Tunnel, was weitergeleitet würde
+  (`WAVE-GATE-wave0`). Ein Wave ohne Policy öffnet mit der ersten Netzkarte.
 
 | Zustand | Aus dem Tunnel weitergeleitet wird |
 |---|---|
+| Netzraum neu (Neustart von `net` oder NAS) | nichts |
+| Daemon läuft, noch keine Policy angewendet | nichts |
 | Connector startet, noch nicht im Wave | nichts |
-| Connector läuft | nur die Dienstports zur Adresse von Caddy |
-| Regeln lassen sich nicht anwenden | nichts Neues; die Sperre bleibt |
+| Connector und Daemon laufen | nur die Dienstports zur Adresse von Caddy, soweit die Policy sie erlaubt |
+| Policy lässt sich nicht anwenden | nichts; neuer Versuch alle 5 bis 60 s |
+| Daemon angehalten oder neu gestartet | nichts, bis zur nächsten angewendeten Policy |
+| Regeln des Connectors lassen sich nicht anwenden | nichts Neues; die Sperre bleibt |
 | Connector angehalten oder abgestürzt | angehalten: nichts. Abgestürzt: höchstens der Weg zu Caddy |
-| Netzraum neu (Neustart von `net` oder NAS) und Connector noch nie gestartet | **keine Sperre** |
 
-`WAVE_INTERFACE` ändert, welche Schnittstellen die Sperre deckt (`+` = Präfix).
+`WAVE_INTERFACE` ändert, welche Schnittstellen die Sperre des Connectors deckt
+(`+` = Präfix).
+
+**Image und `docker-compose.yml` gehören zusammen**, immer beide erneuern. Ein
+älteres Image kennt `wave-connector guard` nicht und startet mit dieser
+Compose-Datei im Container `daemon` stattdessen einen zweiten Connector: Der
+setzt seine Sperre, endet mit „WAVE_BACKEND_IPV4 is required“ und wird von
+vorn gestartet. Der Container läuft in dieser Schleife, der Daemon startet nie,
+und `login` wartet vergeblich auf ihn.
 
 **Stand:** Die Regeln sind in einem Linux-Container mit ausschließlich
 iptables-legacy gefahren (`test/e2e/iptables.sh`). Auf einem echten NAS ist
@@ -48,7 +66,7 @@ lsmod | grep -E 'tun|ip_tables|iptable_|ip6table_|nf_nat|nf_conntrack|xt_|ipt_'
 |---|---|---|
 | `tun` | Tunnel | kein Tunnel |
 | `iptable_nat`, `nf_nat`, `xt_nat`, `ipt_MASQUERADE` | Weiterleitung | Connector meldet den Fehler und leitet nichts weiter |
-| `iptable_filter` | Sperre, nur Dienstports durchlassen | **keine Sperre möglich**: der Connector meldet es und leitet nichts auf Caddy um; das Projekt so nicht betreiben |
+| `iptable_filter` | beide Sperren, nur Dienstports durchlassen | **keine Sperre möglich**: der Daemon startet nicht (`wave-connector guard` versucht es weiter), der Connector leitet nichts auf Caddy um |
 | `xt_conntrack` | Policy: Antworten erlauben | „policy NOT enforced“ |
 | `iptable_mangle` | Policy vor dem DNAT | die Policy liegt dann in der `filter`-Tabelle |
 | `xt_TCPMSS` | MSS begrenzen | Hinweis im Log, sonst läuft es |
@@ -99,12 +117,16 @@ Code 0 ist dort richtig. Der Schlüssel steht nur in `.env`.
 Im Protokoll des Containers `connector` stehen nacheinander:
 
 ```
-forwarding with iptables (iptables-legacy), everything else from wave+ is dropped
+forwarding with iptables (iptables), everything else from wave+ is dropped
 services: ha 100.x.y.z, paperless …, openclaw …
 forwarding wave0 to 172.31.250.10, own addresses …
 ```
 
-Im Protokoll des `daemon` darf unter einer Policy **nicht**
+Das Protokoll des `daemon` beginnt mit
+`forwarding with iptables (iptables): the drop for wave+ is in place`.
+`iptables` ist in diesem Image die Legacy-Variante (`iptables --version` endet
+auf `(legacy)`).
+Dort darf unter einer Policy **nicht**
 `policy NOT enforced here` stehen; der Grund steht in derselben Zeile.
 
 Von einem Gerät im Wave: `curl -I http://ha.<WAVE_DOMAIN>`.
@@ -142,3 +164,5 @@ wird nie gemeldet; den letzten Dienst entfernt `admin.ts remove-service`.
 - Das Image aktualisiert sich nicht selbst: neu bauen und importieren.
 - Beim Anhalten nimmt der Connector die Umleitung auf Caddy und die Freigaben
   heraus. Die Sperre bleibt (siehe „Die Sperre“), bis der Netzraum endet.
+- Die Sperren gelten für Weiterleitung und Umleitung, nicht für Ports, die im
+  Netzraum selbst lauschen; die begrenzt die Policy.

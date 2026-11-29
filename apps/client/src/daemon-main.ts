@@ -33,6 +33,22 @@ function parseStunServers(value: string): Array<{ ip: string; port: number }> {
     }));
 }
 
+/**
+ * The order of a start. Forwarding is shut before anything else: until a
+ * netmap's policy is in, nothing an earlier run left behind is forwarded. Then
+ * the control socket, then the tunnels.
+ */
+export async function startDaemon(daemon: Daemon): Promise<void> {
+  await daemon.shutForwarding();
+
+  const path = await daemon.listen();
+  console.log(`wave daemon listening on ${path}`);
+
+  // Bring up what this machine has joined. A fresh install has joined nothing
+  // and simply waits for `wave login`.
+  void daemon.up();
+}
+
 export async function runDaemon(values: DaemonArgs): Promise<void> {
   const statePath = values.state || defaultStatePath();
   let daemon: Daemon | undefined;
@@ -72,12 +88,7 @@ export async function runDaemon(values: DaemonArgs): Promise<void> {
     socketUser: process.env.WAVE_SOCKET_USER || undefined,
   });
 
-  const path = await daemon.listen();
-  console.log(`wave daemon listening on ${path}`);
-
-  // Bring up what this machine has joined. A fresh install has joined nothing
-  // and simply waits for `wave login`.
-  void daemon.up();
+  await startDaemon(daemon);
   // A build on trial proves itself by reaching a control server. With nothing
   // to connect to there is nothing it could prove, and nothing it can break.
   const profiles = await loadProfiles(statePath).catch(() => []);

@@ -62,9 +62,13 @@ RUN case "$TARGETARCH" in \
 FROM debian:bookworm-slim
 # iproute2 for the interface and the routes, iptables (with iptables-legacy) for
 # the filter. No nftables: the kernel has none, and `auto` then takes iptables.
+# For the same reason `iptables` is the legacy flavour here, also for whoever
+# types it: Debian's default talks to nf_tables and fails on this kernel.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends iproute2 iptables ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && update-alternatives --set iptables /usr/sbin/iptables-legacy \
+  && update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
 COPY --from=wireguard /out/wireguard-go /usr/local/bin/wireguard-go
 # Not /usr/local/bin/wave: that is where an installed daemon updates itself, and
 # an image is updated by replacing it.

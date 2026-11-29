@@ -292,6 +292,27 @@ export class Daemon {
     return claims;
   }
 
+  /**
+   * At the daemon's start, before any tunnel comes up: an interface an earlier
+   * run left behind forwards nothing until its policy holds again. All of them
+   * at once, because bringing them up goes one after the other. One try each;
+   * bringing a tunnel up insists (holdUntilShut).
+   */
+  async shutForwarding(): Promise<void> {
+    const link = this.options.link ?? platformLink();
+    const profiles = await this.sync().catch((error) => {
+      this.log(
+        "the state could not be read, so no forwarding gate was shut at the start: " +
+          (error instanceof Error ? error.message : String(error)),
+      );
+      return [];
+    });
+    for (const profile of profiles) {
+      const problem = await link.holdForwarding?.(profile.interfaceName);
+      if (problem) this.log(`forwarding from ${profile.interfaceName} could not be shut: ${problem}`);
+    }
+  }
+
   /** Without a name: every profile that asked to come up on its own. */
   async up(name?: string): Promise<Notice | null> {
     const profiles = await this.sync();
@@ -391,6 +412,14 @@ export class Daemon {
             (wait.cause === "clock-skew"
               ? notice("waiting-for-clock")
               : notice("waiting-for-control", { reason: wait.reason }));
+          runtime.notice = waiting;
+          runtime.message = waiting && englishText(waiting);
+          if (waiting) for (const wake of runtime.onWaiting.splice(0)) wake();
+          void this.publish();
+        },
+        // The same: waiting, not failed, and `up` must not stand in line for it.
+        onForwardingWait: (reason) => {
+          const waiting = reason === null ? null : notice("waiting-for-filter", { reason });
           runtime.notice = waiting;
           runtime.message = waiting && englishText(waiting);
           if (waiting) for (const wake of runtime.onWaiting.splice(0)) wake();

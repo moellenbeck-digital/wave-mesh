@@ -32,8 +32,14 @@ services:
 
   daemon:
     <<: *wave
-    command: ["wave", "daemon"]
+    # Erst die Sperre für alles aus dem Tunnel, dann der Daemon: so gibt es in
+    # einem frischen Netzraum keinen Tunnel ohne sie. Steht sie schon (Neustart
+    # des Daemons), bleibt sie samt den Freigaben des Connectors, wie sie ist.
+    command: ["sh", "-c", "wave-connector guard && exec wave daemon"]
     restart: unless-stopped
+    # Zeit, beim Anhalten eine laufende Netzkarte abzuwarten (höchstens 10 s)
+    # und die Sperre zu setzen, auch wenn die iptables-Sperre gehalten wird.
+    stop_grace_period: 30s
     network_mode: "service:net"
     depends_on: [net]
     cap_add: [NET_ADMIN, NET_RAW]
@@ -41,6 +47,7 @@ services:
       - /dev/net/tun:/dev/net/tun
     environment:
       WAVE_NETFILTER: ${WAVE_NETFILTER:-auto}
+      WAVE_INTERFACE: ${WAVE_INTERFACE:-}
       # Eine Sperre für beide, die iptables-Regeln schreiben.
       XTABLES_LOCKFILE: /run/wave/xtables.lock
     volumes:

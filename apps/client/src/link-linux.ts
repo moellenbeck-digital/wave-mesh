@@ -1,6 +1,14 @@
 /** The iproute2 backend. */
 
 import type { FilterRule } from "@wave/proto";
+import {
+  type Forwards,
+  lacksDnatStatus,
+  nftGate,
+  shutIptablesGate,
+  systemForwards,
+  withoutInputDrop,
+} from "./forward-gate.ts";
 import { type HostFirewallBlock, linuxHostFirewall } from "./host-firewall.ts";
 import {
   type CommandRunner,
@@ -47,10 +55,81 @@ export class LinuxLink implements LinkBackend {
       spawnRunner(binary, { LC_ALL: "C", LANG: "C" }),
     private readonly netfilter: () => Promise<Netfilter> = netfilterSelector(),
     private readonly hasIpv6: () => boolean = ipv6Present,
+    private readonly forwards: Forwards = systemForwards,
+    private readonly log: (message: string) => void = console.log,
   ) {}
 
   async hostFirewall(iface: string, port: number): Promise<HostFirewallBlock | null> {
     return linuxHostFirewall(this.tool, iface, port).catch(() => null);
+  }
+
+  private forwardsAny(iface: string): boolean {
+    return this.forwards("ip", iface) || this.forwards("ip6", iface);
+  }
+
+  /**
+   * What a gate that was not written amounts to: where something is forwarded,
+   * the problem to wait on; elsewhere nothing to wait for, but not nothing to
+   * say -- a held lock is worth knowing about before forwarding is switched on.
+   */
+  private notShut(iface: string, forwarding: boolean, problem: string): string | null {
+    if (forwarding) return problem;
+    this.log(
+      `the forwarding gate for ${iface} was not written (${problem}); ` +
+        "nothing is forwarded here, so it goes on without",
+    );
+    return null;
+  }
+
+  /** The nft gate shut; a kernel that cannot match the DNAT status still gets the forward drop. */
+  private async shutNftGate(iface: string) {
+    const first = await this.nft(["-f", "-"], nftGate(iface, true));
+    if (first.code === 0 || first.code === 127 || !lacksDnatStatus(first)) return first;
+    const second = await this.nft(["-f", "-"], nftGate(iface, true, false));
+    if (second.code === 0) this.log(withoutInputDrop("nft", iface, firstLine(first.stderr)));
+    return second;
+  }
+
+  async holdForwarding(iface: string): Promise<string | null> {
+    try {
+      const backend = await this.netfilter();
+      if (backend.kind === "none") {
+        return backend.transient ? this.notShut(iface, this.forwardsAny(iface), backend.reason) : null;
+      }
+      if (backend.kind === "nft") {
+        const result = await this.shutNftGate(iface);
+        // Without nft there is nothing here that could forward by rule either.
+        if (result.code === 0 || result.code === 127) return null;
+        return this.notShut(
+          iface,
+          this.forwardsAny(iface),
+          `nft refused the gate: ${firstLine(result.stderr)}`,
+        );
+      }
+      const problems: string[] = [];
+      for (const [fam, tool] of [
+        ["ip", backend.v4],
+        ["ip6", backend.v6],
+      ] as const) {
+        let problem: string | undefined;
+        try {
+          if (tool) await shutIptablesGate(tool, iface, this.log);
+          else if (backend.v6Transient) problem = backend.v6Problem ?? "ip6tables is not usable";
+        } catch (error) {
+          problem = error instanceof Error ? error.message : String(error);
+        }
+        if (problem === undefined) continue;
+        const waited = this.notShut(iface, this.forwards(fam, iface), problem);
+        if (waited !== null) problems.push(waited);
+      }
+      return problems.length > 0 ? problems.join("; ") : null;
+    } catch (error) {
+      return this.notShut(
+        iface,
+        this.forwardsAny(iface),
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
 
   /** Whatever is on the interface is replaced whole; see packet-filter.ts. */
@@ -60,25 +139,39 @@ export class LinuxLink implements LinkBackend {
       backend = await this.netfilter();
     } catch (error) {
       // A WAVE_NETFILTER nobody understands: the tunnel stays, and it is said.
+      // The gate was never open then: the same error kept holdForwarding waiting
+      // wherever this machine forwards.
       return rules === null
         ? { enforced: true }
         : { enforced: false, reason: error instanceof Error ? error.message : String(error) };
     }
-    if (backend.kind === "iptables") return syncIptablesFilter(backend, iface, rules, this.hasIpv6);
+    if (backend.kind === "iptables") {
+      return syncIptablesFilter(backend, iface, rules, this.hasIpv6, this.forwards, this.log);
+    }
     if (backend.kind === "none") {
+      if (backend.transient && this.forwardsAny(iface)) {
+        return { enforced: false, reason: backend.reason, forwarding: "open" };
+      }
       // Nothing usable, so nothing an earlier policy could have left behind.
       return rules === null ? { enforced: true } : { enforced: false, reason: backend.reason };
     }
-    const result = await this.nft(["-f", "-"], nftFilterRuleset(iface, rules));
+    // One document: the gate opens in the commit that installs the policy.
+    const result = await this.nft(["-f", "-"], nftFilterRuleset(iface, rules) + nftGate(iface, false));
     if (result.code === 0) return { enforced: true };
     // Without nft there is no table an earlier policy could have left, so
     // "no policy" is already true -- and saying otherwise would have the
     // engine try again with every netmap on every machine without nftables.
     if (rules === null && result.code === 127) return { enforced: true };
+    if (result.code === 127) return { enforced: false, reason: "nft is not installed" };
+    const shut = await this.shutNftGate(iface);
+    const refused = `nft refused the rules: ${firstLine(result.stderr)}`;
+    if (shut.code === 0) return { enforced: false, reason: refused, forwarding: "held" };
+    if (this.forwardsAny(iface)) return { enforced: false, reason: refused, forwarding: "open" };
     return {
       enforced: false,
-      reason:
-        result.code === 127 ? "nft is not installed" : `nft refused the rules: ${firstLine(result.stderr)}`,
+      // In the reason, which is said once per change: a retry does not repeat it.
+      reason: `${refused}; gate not written, nothing is forwarded here anyway: ${firstLine(shut.stderr)}`,
+      forwarding: "held",
     };
   }
 
@@ -177,12 +270,15 @@ export class LinuxLink implements LinkBackend {
   }
 
   async remove(iface: string): Promise<void> {
-    // The table is not part of the interface and would outlive it. Harmless
-    // -- it matches a name that no longer exists -- but a leftover all the same.
-    await this.syncFilter(iface, null);
+    // Shut before anything is taken away: as long as the interface is there,
+    // removing its policy must not open it. If the deletion fails, both stay.
+    await this.holdForwarding(iface);
     const result = await this.run(["link", "del", "dev", iface]);
     if (result.code !== 0 && !result.stderr.includes("Cannot find device")) {
       throw new Error(`ip link del ${iface} failed: ${result.stderr.trim()}`);
     }
+    // Neither table is part of the interface and both would outlive it. Harmless
+    // -- they match a name that no longer exists -- but leftovers all the same.
+    await this.syncFilter(iface, null);
   }
 }

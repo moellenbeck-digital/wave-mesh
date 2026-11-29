@@ -15,6 +15,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 - **Der Connector leitet aus dem Tunnel nur zu seinem Backend weiter:** Vom Start an, auch vor dem ersten Abgleich und
   nach dem Anhalten, wird alles andere verworfen. `WAVE_INTERFACE` ändert die gesperrten Schnittstellen (Standard
   `wave+`).
+- **Nichts aus dem Tunnel wird weitergeleitet, bevor die Policy angewendet ist:** Unter Linux sperrt der Daemon beim
+  Start, beim Anhalten und nach einem Fehler beim Anwenden die Weiterleitung aus seinem Tunnel und öffnet sie erst
+  mit der nächsten gelungenen Policy; ein Wave ohne Policy öffnet mit der ersten Netzkarte. Die Sperre gilt auch für
+  Dienstadressen eines Connectors. Lässt sie sich auf einer weiterleitenden Maschine nicht setzen, kommt der Tunnel
+  erst hoch, wenn es gelingt. Ein **laufender** Tunnel kann dabei alle Peers verlieren: Scheitert die neue Policy und
+  lässt sich auch die Sperre nicht schreiben, entfernt der Daemon die Peers, bis eines von beidem gelingt (erneuter
+  Versuch nach 5 bis 60 Sekunden). Auf der Synology setzt zusätzlich `wave-connector guard` die Sperre des Connectors vor
+  dem Start des Daemons; dafür Image und `docker-compose.yml` gemeinsam erneuern.
 - **Ohne nftables mit iptables:** Fehlt dem Kernel nftables, setzen Connector und Daemon unter Linux ihre Regeln mit
   iptables. Damit gelten die Port-Regeln einer Policy auch dort. `WAVE_NETFILTER=auto|nft|iptables` legt die Wahl
   fest.

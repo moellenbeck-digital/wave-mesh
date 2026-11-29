@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { IptablesNetfilter, IptablesTool } from "@wave/client/netfilter";
-import { forwarderFor, type Ipv6State, iptablesForwarder, nftForwarder } from "../src/forward.ts";
+import {
+  forwarderFor,
+  type Ipv6State,
+  iptablesForwarder,
+  nftForwarder,
+  nftGuardPresent,
+} from "../src/forward.ts";
 import { clearOnStop, guardFirst, guardFromEnv } from "../src/main.ts";
 import { nftGuardRuleset, nftRuleset } from "../src/rules.ts";
 
@@ -211,6 +217,7 @@ describe("the guard", () => {
         guard: async () => {
           if (++attempts < 3) throw new Error("lock");
         },
+        ensureGuard: async () => {},
         render: () => "",
         apply: async () => {},
         clear: async () => {},
@@ -319,6 +326,7 @@ describe("taking it out again", () => {
       {
         name: "iptables",
         guard: async () => {},
+        ensureGuard: async () => {},
         render: () => "",
         apply: async () => {},
         clear: async () => {
@@ -344,4 +352,130 @@ describe("taking it out again", () => {
       "neither nft nor iptables",
     );
   });
+});
+
+describe("the guard for whoever starts beside a connector", () => {
+  const present = [
+    "-N WAVE-CONN-FWD",
+    "-A FORWARD -j WAVE-CONN-FWD",
+    "-A WAVE-CONN-FWD -d 10.43.0.80/32 -i wave0 -p tcp -m tcp --dport 80 -j RETURN",
+    "-A WAVE-CONN-FWD -i wave+ -j DROP",
+  ].join("\n");
+
+  test("iptables: puts the drop in where there is none", async () => {
+    const { netfilter, commits, documents } = setup({ listing: "" });
+    await iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) }).ensureGuard();
+    expect(commits).toEqual(["iptables-legacy *filter", "ip6tables-legacy *filter"]);
+    expect(forwardRules(documents[0] ?? "")).toEqual(ONLY_THE_DROP);
+  });
+
+  test("iptables: leaves a running connector's paths alone", async () => {
+    const { netfilter, commits } = setup({ listing: present });
+    await iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) }).ensureGuard();
+    expect(commits).toEqual([]);
+  });
+
+  test("iptables: a chain nothing leads into is no guard", async () => {
+    const { netfilter, commits } = setup({ listing: present.replace("-A FORWARD -j WAVE-CONN-FWD\n", "") });
+    await iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) }).ensureGuard();
+    expect(commits).toHaveLength(2);
+  });
+
+  test("iptables: a refusal is an error, not a start without the drop", async () => {
+    const { netfilter } = setup({ listing: "", refuse: () => true });
+    const forwarder = iptablesForwarder(netfilter, { log: quiet, ipv6: ipv6(false) });
+    await expect(forwarder.ensureGuard()).rejects.toThrow("refused the filter rules");
+  });
+
+  test("nft: only where the table is missing", async () => {
+    const loaded: string[] = [];
+    let there = false;
+    const forwarder = nftForwarder({
+      load: async (ruleset) => void loaded.push(ruleset),
+      present: async () => there,
+    });
+    await forwarder.ensureGuard();
+    there = true;
+    await forwarder.ensureGuard();
+    expect(loaded).toEqual([nftGuardRuleset(["wave+"])]);
+  });
+});
+
+describe("a drop that cannot be looked up is not a missing one", () => {
+  const nft =
+    (code: number, stderr = "") =>
+    async () => ({ code, stdout: "", stderr });
+
+  test("nft: there, or the table or chain is not", async () => {
+    expect(await nftGuardPresent(nft(0))).toBe(true);
+    expect(
+      await nftGuardPresent(
+        nft(1, "Error: No such file or directory\nlist chain inet wave-connector forward\n         ^^^^"),
+      ),
+    ).toBe(false);
+  });
+
+  test.each([
+    [1, "netlink: Error: cache initialization failed: Cannot allocate memory"],
+    [1, "netlink: Error: cache initialization failed: Interrupted system call"],
+    [1, "Operation not permitted (you must be root)"],
+    [137, ""],
+  ])("nft: exit %d (%s) throws", async (code, said) => {
+    await expect(nftGuardPresent(nft(code, said))).rejects.toThrow("cannot say");
+  });
+
+  test("nft: a running connector's rules survive a failed question, which is asked again", async () => {
+    const loaded: string[] = [];
+    let asked = 0;
+    const forwarder = nftForwarder({
+      load: async (ruleset) => void loaded.push(ruleset),
+      present: () =>
+        nftGuardPresent(async () =>
+          ++asked < 3
+            ? { code: 1, stdout: "", stderr: "Error: Cannot allocate memory" }
+            : { code: 0, stdout: "", stderr: "" },
+        ),
+    });
+    await guardFirst({ ...forwarder, guard: forwarder.ensureGuard }, quiet, async () => {});
+    expect(asked).toBe(3);
+    expect(loaded).toEqual([]);
+  });
+
+  const locked = { code: 4, stdout: "", stderr: "Another app is currently holding the xtables lock." };
+  const present = [
+    "-A FORWARD -j WAVE-CONN-FWD",
+    "-A WAVE-CONN-FWD -d 10.43.0.80/32 -i wave0 -p tcp -m tcp --dport 80 -j RETURN",
+    "-A WAVE-CONN-FWD -i wave+ -j DROP",
+  ].join("\n");
+
+  test.each(["v4", "v6"])(
+    "iptables: a failed %s listing writes nothing, and is asked again",
+    async (busy) => {
+      const commits: string[] = [];
+      let failures = 2;
+      const tool = (name: string): IptablesTool => ({
+        name,
+        // Only the read fails: a write right after it would go through.
+        run: async () =>
+          name === busy && failures-- > 0 ? locked : { code: 0, stdout: present, stderr: "" },
+        restore: async (_args, input) => {
+          commits.push(input);
+          return { code: 0, stdout: "", stderr: "" };
+        },
+      });
+      const forwarder = iptablesForwarder(
+        { kind: "iptables", v4: tool("v4"), v6: tool("v6") },
+        { log: quiet, ipv6: ipv6(true) },
+      );
+      const said: string[] = [];
+      await guardFirst(
+        { ...forwarder, guard: forwarder.ensureGuard },
+        (line) => said.push(line),
+        async () => {},
+      );
+      expect(said).toHaveLength(2);
+      expect(said[0]).toContain("cannot read the filter table");
+      expect(commits).toEqual([]);
+    },
+  );
 });
