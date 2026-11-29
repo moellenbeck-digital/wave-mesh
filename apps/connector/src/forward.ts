@@ -8,9 +8,11 @@
  * takes the paths out again and leaves the drop where it is.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { type CommandRunner, firstLine, spawnRunner } from "@wave/client/link";
 import {
   type IptablesNetfilter,
   type IptablesTool,
+  isTransient,
   type Netfilter,
   syncChains,
 } from "@wave/client/netfilter";
@@ -72,13 +74,24 @@ function inTurn() {
   };
 }
 
-/** Whether the connector's forward chain is there -- guard or ruleset, both end in the drop. */
-export async function nftGuardPresent(): Promise<boolean> {
-  const child = Bun.spawn(["nft", "list", "chain", "inet", "wave-connector", "forward"], {
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  return (await child.exited) === 0;
+/** nft's answer for a table or a chain that is not there. */
+const NFT_ABSENT = /^Error: No such file or directory/im;
+
+/**
+ * Whether the connector's forward chain is there -- guard or ruleset, both end
+ * in the drop. Only "no such table or chain" is a no: a question that failed
+ * for any other reason is thrown, because taking it for a missing drop would
+ * replace a running connector's rules with the bare guard.
+ */
+export async function nftGuardPresent(
+  run: CommandRunner = spawnRunner("nft", { LC_ALL: "C", LANG: "C" }),
+): Promise<boolean> {
+  const result = await run(["list", "chain", "inet", "wave-connector", "forward"]);
+  if (result.code === 0) return true;
+  if (!isTransient(result) && NFT_ABSENT.test(result.stderr)) return false;
+  throw new Error(
+    `nft cannot say whether the drop is in place: ${firstLine(result.stderr) || `exit code ${result.code}`}`,
+  );
 }
 
 export function nftForwarder(
@@ -231,10 +244,17 @@ export function iptablesForwarder(
       { chain: IPTABLES_CHAINS.reject, hooks: [], rules: null },
     ]);
 
-  /** Whether the jump and the drop for every covered interface are already there. */
+  /**
+   * Whether the jump and the drop for every covered interface are already
+   * there. Throws when the table cannot be read: not knowing is not "missing".
+   */
   const inPlace = async (tool: IptablesTool): Promise<boolean> => {
     const listing = await tool.run(["-t", "filter", "-S"]);
-    if (listing.code !== 0) return false;
+    if (listing.code !== 0) {
+      throw new Error(
+        `${tool.name} cannot read the filter table: ${firstLine(listing.stderr) || `exit code ${listing.code}`}`,
+      );
+    }
     const lines = new Set(listing.stdout.split("\n").map((line) => line.trim()));
     const chain = IPTABLES_CHAINS.forward;
     return (

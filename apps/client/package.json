@@ -26,6 +26,7 @@
     "./api": "./src/api.ts",
     "./state": "./src/state.ts",
     "./certs": "./src/certs.ts",
+    "./link": "./src/link.ts",
     "./netfilter": "./src/netfilter.ts"
   }
 }
