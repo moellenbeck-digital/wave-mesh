@@ -39,6 +39,21 @@ const FILTER_RETRY_MAX_MS = 60_000;
  * period in deploy/synology is reckoned from this.
  */
 export const STOP_WAIT_MS = 10_000;
+/**
+ * How long after its begin a stop stays at a gate that does not hold, or waits
+ * for a netmap that may open it again. What follows at the most is one removal
+ * of the peers; both have to fit into what a service manager gives the daemon
+ * (STOP_TIMEOUT_SECONDS, and stop_grace_period in deploy/synology).
+ */
+export const STOP_DEADLINE_MS = 110_000;
+/** Between two tries; a held xtables lock makes each try wait on its own. */
+const STOP_RETRY_MS = 1_000;
+
+export interface StopTimes {
+  waitMs: number;
+  deadlineMs: number;
+  retryMs: number;
+}
 /** The first and the longest wait for the forwarding gate before a tunnel is made. */
 const HOLD_RETRY_MS = 1_000;
 const HOLD_RETRY_MAX_MS = 30_000;
@@ -565,12 +580,15 @@ export class Tunnel {
   /** What the link was last told, so a change is seen and exactly that is taken back. */
   private dnsApplied?: DnsSettings;
   private dnsFingerprint = "";
+  /** Names are served and routed one netmap at a time, too. */
+  private resolving: Promise<unknown> = Promise.resolve();
   /** The filter and the peers are written one netmap at a time, in order. */
   private configuring: Promise<unknown> = Promise.resolve();
   private filterRetry?: ReturnType<typeof setTimeout>;
   private filterRetryDelay: number;
   private stopped = false;
   private stopping?: Promise<void>;
+  private readonly stopTimes: StopTimes;
 
   constructor(
     readonly state: Profile,
@@ -586,8 +604,14 @@ export class Tunnel {
     private readonly link: LinkBackend = platformLink(),
     private readonly dnsEnabled: boolean = true,
     private readonly filterRetryMs: number = FILTER_RETRY_MS,
-    private readonly stopWaitMs: number = STOP_WAIT_MS,
+    stopTimes: Partial<StopTimes> = {},
   ) {
+    this.stopTimes = {
+      waitMs: STOP_WAIT_MS,
+      deadlineMs: STOP_DEADLINE_MS,
+      retryMs: STOP_RETRY_MS,
+      ...stopTimes,
+    };
     this.filterRetryDelay = filterRetryMs;
     owners.set(linkName, this);
   }
@@ -652,7 +676,9 @@ export class Tunnel {
     result.routesAdded = routes.added;
     result.routesRemoved = routes.removed;
     // After the addresses exist: the resolver binds to one of them.
-    if (!this.stopped) await this.syncDns(netmap);
+    await this.resolveInTurn(async () => {
+      if (!this.stopped) await this.syncDns(netmap);
+    });
 
     return result;
   }
@@ -710,6 +736,35 @@ export class Tunnel {
     } catch (error) {
       this.log(`the peers could not be removed: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  private resolveInTurn(work: () => Promise<void>): Promise<void> {
+    const next = this.resolving.then(work);
+    this.resolving = next.catch(() => {});
+    return next;
+  }
+
+  /**
+   * An earlier tunnel's late DNS call may have written over this one's, or
+   * taken it back. Queued behind a write under way, so that one cannot record
+   * as in place what is no longer there.
+   */
+  private resolveAgain(): void {
+    void this.resolveInTurn(async () => {
+      // Without a resolver yet nothing is written yet either; the write to come lands after.
+      if (this.stopped || !this.netmap || !this.dns) return;
+      this.dnsFingerprint = "";
+      await this.syncDns(this.netmap);
+    }).catch((error) => {
+      this.log(`dns retry failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  /** Takes DNS settings back, unless the interface is a later tunnel's by now. */
+  private async revertOwnDns(settings: DnsSettings): Promise<void> {
+    if (!this.successor()) await this.link.revertDns(this.linkName, settings).catch(() => {});
+    // Asked again: one may have taken the interface while the system was being told.
+    this.successor()?.resolveAgain();
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
@@ -947,7 +1002,7 @@ export class Tunnel {
       // Take back what points at the old address -- on macOS the files carry the
       // port -- and force the link to be told again; the names did not change,
       // but where to send them did.
-      if (this.dnsApplied) await this.link.revertDns(this.linkName, this.dnsApplied).catch(() => {});
+      if (this.dnsApplied) await this.revertOwnDns(this.dnsApplied);
       this.dnsApplied = undefined;
       this.dnsFingerprint = "";
     }
@@ -1005,7 +1060,7 @@ export class Tunnel {
     // Stopped while the system was being told: it is taken back here, because
     // stop() may be past that already.
     if (this.stopped) {
-      if (!this.successor()) await this.link.revertDns(this.linkName, settings).catch(() => {});
+      await this.revertOwnDns(settings);
       return;
     }
 
@@ -1171,33 +1226,77 @@ export class Tunnel {
   }
 
   /**
-   * Whatever outlives this process -- a wireguard-go that forked away -- must
-   * not keep forwarding until a daemon has applied a policy again. Where the
-   * gate cannot be shut, it is left without peers instead.
+   * Shuts the gate behind this tunnel: whatever outlives this process -- a
+   * wireguard-go that forked away -- must not keep forwarding until a daemon has
+   * applied a policy again. Stays at it until the gate holds and no netmap under
+   * way (`writing`) can open it again, at the longest until `deadline`.
+   *
+   * Where the gate does not hold, the peers go, after every try: whoever ends
+   * this process before the deadline finds them gone. The same where the netmap
+   * is still being written when the time is up.
+   *
+   * Not where a later tunnel has the interface: its gate would stay shut until
+   * its policy next changes. It writes everything again instead, over whatever
+   * this one still put there.
    */
-  private async shutOnStop(): Promise<void> {
-    const problem = await this.link.holdForwarding?.(this.linkName);
-    if (!problem || this.successor()) return;
-    this.log(`forwarding from ${this.linkName} could not be shut (${problem}); removing all peers`);
-    await this.removePeers();
+  private async shutBehind(writing: Promise<unknown>, deadline: number): Promise<void> {
+    const iface = this.linkName;
+    let said = false;
+    // Without a gate on this platform there is nothing to stay at.
+    while (this.link.holdForwarding && !this.successor()) {
+      // Asked before the try: only a netmap written by then cannot undo it.
+      const written = await settlesWithin(writing, 0);
+      const problem = await this.holdWithin(deadline - Date.now());
+      if (this.successor()) break;
+      if (problem === null) {
+        if (written) break;
+        if (await settlesWithin(writing, deadline - Date.now())) continue;
+        if (this.successor()) break;
+        this.log(
+          `the netmap is still not written; a call still running may open forwarding from ${iface} again; ` +
+            "removing all peers",
+        );
+        await this.removePeers();
+        break;
+      }
+      if (!said) this.log(`forwarding from ${iface} could not be shut (${problem}); removing all peers`);
+      said = true;
+      await this.removePeers();
+      const left = deadline - Date.now();
+      if (left <= 0) {
+        this.log(
+          `forwarding from ${iface} was not shut in the time a stop has (${problem}); ` +
+            "it is left without peers",
+        );
+        break;
+      }
+      await Bun.sleep(Math.min(this.stopTimes.retryMs, left));
+    }
+    // Also after the loop: one may have taken the interface during a try.
+    this.writeSuccessorAgain();
+  }
+
+  /**
+   * One try at the gate, given no longer than the stop has left: a tool that
+   * never returns must not keep the peers from being removed.
+   */
+  private async holdWithin(ms: number): Promise<string | null> {
+    const attempt = this.link.holdForwarding?.(this.linkName) ?? Promise.resolve(null);
+    if (await settlesWithin(attempt, Math.max(0, ms))) return attempt;
+    // Should it land after all, what it shuts may be a later tunnel's by then.
+    void attempt.then(() => this.writeSuccessorAgain());
+    return "no answer in time";
+  }
+
+  private writeSuccessorAgain(): void {
+    const next = this.successor();
+    if (next?.netmap) next.writeAgain(true);
   }
 
   /** The running tunnel that has taken this one's interface since, if any. */
   private successor(): Tunnel | undefined {
     const owner = owners.get(this.linkName);
     return owner && owner !== this && !owner.stopped ? owner : undefined;
-  }
-
-  /**
-   * Shuts the gate behind this tunnel. Not where a later one has the interface:
-   * its gate would stay shut until its policy next changes. It writes
-   * everything again instead, over whatever this one still put there.
-   */
-  private async shutBehind(): Promise<void> {
-    if (!this.successor()) await this.shutOnStop();
-    // Asked again: one may have taken the interface while the gate was being shut.
-    const next = this.successor();
-    if (next?.netmap) next.writeAgain(true);
   }
 
   /** Asked twice -- a second signal, say -- it is the same stop. */
@@ -1209,28 +1308,22 @@ export class Tunnel {
   private async shutDown(): Promise<void> {
     this.stopped = true;
     this.retryFilter(false);
+    const { waitMs, deadlineMs } = this.stopTimes;
+    const deadline = Date.now() + deadlineMs;
     // A netmap still being written would open the gate again behind our back.
-    // Not waited for without end: something that hangs must not keep the gate
-    // from being shut before this process is killed.
+    // Waited for before the first try only so long: something that hangs must
+    // not keep the gate from being shut before this process is killed.
     const pending = this.configuring;
-    const inTime = await settlesWithin(pending, this.stopWaitMs);
-    if (!inTime) {
+    if (!(await settlesWithin(pending, waitMs))) {
       this.log(
-        `a netmap is still being written after ${this.stopWaitMs} ms; shutting forwarding from ` +
+        `a netmap is still being written after ${waitMs} ms; shutting forwarding from ` +
           `${this.linkName} without waiting for it`,
       );
     }
-    await this.shutBehind();
-    if (!inTime) {
-      // Should it finish after all, it may have opened the gate. Waited for once
-      // more, because the process may end as soon as this returns.
-      if (await settlesWithin(pending, this.stopWaitMs)) await this.shutBehind();
-      else {
-        this.log(
-          `the netmap is still not written; a call still running may open forwarding from ${this.linkName} again`,
-        );
-        void pending.then(() => this.shutBehind());
-      }
+    await this.shutBehind(pending, deadline);
+    // Not written even now: should it finish after all, shut behind it again.
+    if (!(await settlesWithin(pending, 0))) {
+      void pending.then(() => this.shutBehind(pending, Date.now() + deadlineMs));
     }
     if (this.stunTimer) clearInterval(this.stunTimer);
     if (this.rebindTimer) clearInterval(this.rebindTimer);
@@ -1238,7 +1331,7 @@ export class Tunnel {
       // Exactly what was set, names included: a stale list would leave files or
       // rules behind that nothing else removes.
       const applied = this.dnsApplied ?? { resolver: this.dns.address, port: this.dns.port, suffixes: [] };
-      if (!this.successor()) await this.link.revertDns(this.linkName, applied).catch(() => {});
+      await this.revertOwnDns(applied);
       this.dns.close();
     }
     this.relay?.client.close();

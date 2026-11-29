@@ -37,13 +37,12 @@ services:
     # des Daemons), bleibt sie samt den Freigaben des Connectors, wie sie ist.
     command: ["sh", "-c", "wave-connector guard && exec wave daemon"]
     restart: unless-stopped
-    # Beim Anhalten setzt der Daemon die Sperre. Ungünstigster Fall 140 s: eine
-    # laufende Netzkarte 10 s abwarten, sperren, noch einmal 10 s warten und
-    # erneut sperren. Jedes Sperren wartet bei gehaltener iptables-Sperre bis zu
-    # 40 s (IPv4 und IPv6, je zwei Aufrufe zu 10 s); gelingt es nicht, entfernt
-    # der Daemon die Peers, bei hängendem WireGuard bis zu 20 s (zwei Aufrufe zu
-    # 10 s). Normal endet er sofort. Wird er vorher beendet, kann die Sperre
-    # offen bleiben und die Peers stehen.
+    # Beim Anhalten setzt der Daemon die Sperre. Gelingt das nicht (gehaltene
+    # iptables-Sperre), entfernt er die Peers und versucht es weiter, bis 110 s
+    # nach Beginn des Anhaltens. Danach kann noch ein Entfernen der Peers
+    # laufen, bei hängendem WireGuard bis zu 20 s (zwei Aufrufe zu 10 s):
+    # ungünstigster Fall 130 s. Normal endet er sofort. Wird er früher beendet,
+    # kann die Sperre offen bleiben.
     stop_grace_period: 150s
     network_mode: "service:net"
     depends_on: [net]

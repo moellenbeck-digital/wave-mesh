@@ -241,7 +241,8 @@ Sperre kommt eines an), eine gehaltene xtables-Sperre, eine Policy, die der Conn
 iptables-legacy durchsetzt, Neustarts und Abräumen. Die Sperre des Daemons muss in beiden
 Familien stehen: beim ersten Login ohne erreichbaren Control-Server, nach dem Anhalten,
 nach einem Neustart (die Sperre vom Anhalten wird vorher von Hand gelöscht) und nach
-`kill -s KILL`, jeweils solange keine Netzkarte kommt. Der Kernel ist der des
+`kill -s KILL`, jeweils solange keine Netzkarte kommt. Dazu ein Anhalten, während die
+xtables-Sperre 25 s gehalten wird: der Daemon wartet sie ab und sperrt, bevor er endet. Der Kernel ist der des
 Docker-Hosts: ein Lauf hier ersetzt keinen auf dem NAS.
 
 ```bash

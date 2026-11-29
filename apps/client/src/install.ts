@@ -394,8 +394,8 @@ export function windowsTrayTaskXml(binary: string, user: string): string {
 
 /**
  * How long a service manager gives the daemon to stop before it kills it. A
- * daemon killed while it is still shutting forwarding leaves the gate open; see
- * stop-budget.test.ts for the sum.
+ * daemon killed while it is still shutting forwarding leaves the gate open, so
+ * this covers STOP_DEADLINE_MS and what follows it; see stop-budget.test.ts.
  */
 export const STOP_TIMEOUT_SECONDS = 150;
 

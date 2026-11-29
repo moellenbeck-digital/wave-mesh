@@ -6,8 +6,9 @@
 # static service list, forwarding through Caddy to stand-in services, the drop
 # for everything else (before the connector ran at all, before the first sync and
 # after it stops), the daemon's forwarding gate at a first login without a
-# control server, after its stop, its restart and a SIGKILL, a policy enforced
-# with iptables-legacy on the connector, a held xtables lock, and a clean stop.
+# control server, after its stop (also while the xtables lock is held), its
+# restart and a SIGKILL, a policy enforced with iptables-legacy on the
+# connector, a held xtables lock, and a clean stop.
 # A second device in the wave does the asking.
 #
 #   ./test/e2e/synology.sh
@@ -290,6 +291,31 @@ compose unpause control >/dev/null 2>&1
 until_ok "ha answers after a daemon restart" answers ha "$ha" stub-ha
 ungated || fail "the gate stayed after the policy was applied: $(rules)"
 ok "the first netmap's policy opened it"
+
+# One try at the gate waits 10 s for the lock and gives up; the stop has far
+# longer, and must use it.
+step "the daemon is stopped while the xtables lock is held"
+ungated || fail "a gate before the stop: $(rules)"
+# Held from the connector's container: the daemon's goes with the stop.
+compose exec -d connector flock /run/wave/xtables.lock sleep 25
+sleep 1
+code=0
+compose exec -T daemon iptables-legacy -w 1 -S >/dev/null 2>&1 || code=$?
+[[ $code == 4 ]] || fail "the lock is not held (exit $code)"
+daemon_id=$(compose ps -q daemon)
+before=$SECONDS
+compose stop daemon >/dev/null 2>&1
+took=$((SECONDS - before))
+gated || fail "the daemon stopped under a held lock and left forwarding open (${took} s): $(rules)"
+((took >= 20)) || fail "the stop took ${took} s: the lock was not in its way"
+((took < 110)) || fail "the stop took ${took} s"
+[[ $(docker inspect -f '{{.State.ExitCode}}' "$daemon_id") == 0 ]] || fail "the daemon was killed"
+daemon_says 'could not be shut \(.*[Ll]ock' || fail "no word of the try that failed"
+daemon_says 'in the time a stop has' && fail "the daemon says it ran out of time"
+ok "lock held 25 s: the stop took ${took} s and shut forwarding from wave0 in both families"
+compose start daemon >/dev/null 2>&1
+until_ok "ha answers once the daemon is back" answers ha "$ha" stub-ha
+ungated || fail "the gate stayed after the policy was applied: $(rules)"
 
 step "the daemon is killed while the control server cannot be reached"
 compose pause control >/dev/null 2>&1
