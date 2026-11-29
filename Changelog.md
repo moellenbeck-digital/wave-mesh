@@ -6,6 +6,8 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+- iOS-Einreichung: Apples aktueller Status `READY_FOR_DISTRIBUTION` wird als bereits veröffentlicht erkannt. Update-Texte werden dadurch auch nach der Freigabe von 0.18.1 gesetzt.
+
 ---
 
 ## ✅ Stable v0.19.1 (29.11.2026)

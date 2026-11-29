@@ -33,7 +33,8 @@ export const EDITABLE = [
 ];
 // A version in one of these has been in the store; before the first one,
 // App Store Connect takes no "What's New".
-const RELEASED = ["READY_FOR_SALE", "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE", "PROCESSING_FOR_APP_STORE"];
+// Apple now returns READY_FOR_DISTRIBUTION in appVersionState; older responses use READY_FOR_SALE.
+const RELEASED = ["READY_FOR_DISTRIBUTION", "READY_FOR_SALE", "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE", "PROCESSING_FOR_APP_STORE"];
 
 const b64u = (value) => Buffer.from(value).toString("base64url");
 
