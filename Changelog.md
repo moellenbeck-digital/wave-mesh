@@ -8,6 +8,7 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ### Fehlerbehebungen
 
+- iOS-Bedienungstest: Schalter werden vor dem Tippen vollständig zwischen Navigations- und Tab-Leiste gescrollt. So trifft der Test bei zwei Waves nicht versehentlich „Trennen“. Die Prüfungen für unabhängiges Pausieren bleiben erhalten.
 - iOS-Einreichung: Apples aktueller Status `READY_FOR_DISTRIBUTION` wird als bereits veröffentlicht erkannt. Update-Texte werden dadurch auch nach der Freigabe von 0.18.1 gesetzt.
 - **Sperre aus dem Tunnel: Lücken beim Anhalten, bei `down` und `up` und beim Entfernen von Peers geschlossen
   (#172):** Beim Anhalten sperrt der Daemon ein zweites Mal, bevor er endet, wenn eine Netzkarte noch geschrieben
