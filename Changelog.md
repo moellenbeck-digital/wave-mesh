@@ -21,10 +21,13 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
   Dienstadressen eines Connectors. Lässt sie sich auf einer weiterleitenden Maschine nicht setzen, kommt der Tunnel
   erst hoch, wenn es gelingt. Ein **laufender** Tunnel kann dabei alle Peers verlieren: Scheitert die neue Policy und
   lässt sich auch die Sperre nicht schreiben, entfernt der Daemon die Peers, bis eines von beidem gelingt (erneuter
-  Versuch nach 5 bis 60 Sekunden). Dasselbe gilt beim Anhalten: Ohne Sperre entfernt der Daemon alle Peers. Zum
+  Versuch nach 5 bis 60 Sekunden). Dasselbe gilt beim Anhalten: Ohne Sperre entfernt der Daemon alle Peers und
+  versucht bis zu 110 Sekunden lang weiter zu sperren, etwa während ein anderes Programm die iptables-Sperre hält. Zum
   Anhalten gibt ihm die systemd-Unit jetzt 150 Sekunden (bei bestehenden Installationen erst nach erneutem
   `sudo wave install`). Entfallene Peers und Adressen werden vor dem Öffnen entfernt; gelingt das nicht,
-  bleibt die Weiterleitung gesperrt. Auf der Synology setzt zusätzlich `wave-connector guard` die Sperre des Connectors
+  bleibt die Weiterleitung gesperrt. Kann der Kernel
+  DNATete Pakete nicht erkennen und leitet eine NAT-Regel auf die Maschine selbst, gilt die Sperre mit iptables als
+  nicht gesetzt. Auf der Synology setzt zusätzlich `wave-connector guard` die Sperre des Connectors
   vor dem Start des Daemons und der Daemon bekommt zum Anhalten bis zu 150 Sekunden; dafür Image und
   `docker-compose.yml` gemeinsam erneuern.
 - **Ohne nftables mit iptables:** Fehlt dem Kernel nftables, setzen Connector und Daemon unter Linux ihre Regeln mit

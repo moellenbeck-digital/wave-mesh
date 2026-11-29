@@ -2025,27 +2025,44 @@ Was daran festliegt:
     Eine unbeantwortete Erkennung (`transient`, auch von `nft` allein) ist nicht
     „ohne Werkzeug“.
   - **Ohne die `INPUT`-Hälfte geht die Sperre nur, wo es den Match nicht gibt**
-    (`lacksConntrackMatch()`, `lacksDnatStatus()`), und das steht im Log. Nach
-    jedem anderen Fehler wird nichts geschrieben: ein zweiter Versuch ohne
-    `INPUT` löschte beim nächsten Gelingen den Drop, der schon steht.
+    (`lacksConntrackMatch()`, `lacksDnatStatus()`), und das steht als Warnung im
+    Log. Nach jedem anderen Fehler wird nichts geschrieben: ein zweiter Versuch
+    ohne `INPUT` löschte beim nächsten Gelingen den Drop, der schon steht.
+    Weil „Invalid argument“ den fehlenden Match nicht beweist, gilt mit
+    iptables zusätzlich: **ein stehender `INPUT`-Sprung wird nie entfernt**, und
+    führt eine `nat`-Regel auf diese Maschine selbst (`localRewrite()`: DNAT auf
+    eine eigene Adresse, REDIRECT, nicht eindeutig lesbar) oder ist `nat` nicht
+    lesbar, geht zwar der `FORWARD`-Drop hinein, die Sperre gilt aber als
+    **nicht gesetzt** (Tunnel wartet bzw. keine Peers). Eine solche Regel, die
+    erst danach entsteht, fällt erst beim nächsten Sperren auf; native
+    nft-Tabellen sieht die Abfrage nicht, und der nft-Weg (`ct status` fehlt)
+    prüft nicht.
     `iptables-nft` beendet auch eine Ablehnung durch den Kernel mit
     **Exit-Code 4** („RULE_INSERT failed (…)“, der Grund in der zweiten Zeile):
     `isTransient()` nimmt „gibt es nicht“, „nicht unterstützt“ und „ungültig“
     beim Einfügen einer Regel aus, sonst wartete der Tunnel ewig. Sperre, Lock
     und Speicher bleiben vorübergehend.
-  - **Das Anhalten wartet höchstens 10 s** auf eine Netzkarte, die noch
-    geschrieben wird (`STOP_WAIT_MS`), sperrt dann, wartet **noch einmal
-    höchstens 10 s** auf sie und sperrt wieder, bevor `stop()` zurückkehrt —
-    danach darf der Prozess enden. Wird sie auch dann nicht fertig, steht das
-    im Log; ein noch laufender Werkzeugaufruf kann die Sperre wieder öffnen.
-    **Lässt sich dabei nicht sperren, gehen alle Peers** — sie sind dann die
-    letzte Sperre vor einem `wireguard-go`, das den Daemon überlebt.
+  - **Das Anhalten hat eine Frist** (`STOP_DEADLINE_MS`, 110 s ab Beginn). Auf
+    eine Netzkarte, die noch geschrieben wird, wartet es zuerst höchstens 10 s
+    (`STOP_WAIT_MS`) und sperrt dann. **Gelingt das nicht** (gehaltene
+    xtables-Sperre), **gehen nach jedem Versuch alle Peers** — wer den Prozess
+    vorher beendet, findet sie nicht mehr — und es wird bis zur Frist wieder
+    versucht; ein Versuch, der bis dahin nicht zurückkehrt, wird aufgegeben.
+    Ist die Sperre gesetzt, die Netzkarte aber noch unterwegs, wird auf sie
+    gewartet und erneut gesperrt; ist sie an der Frist nicht fertig, gehen die
+    Peers, und nach ihrem Ende wird noch einmal gesperrt. Ein einziger Versuch
+    reicht nicht: jeder Aufruf wartet nur 10 s auf die Sperrdatei, ein Daemon
+    endete sonst mit offener Sperre, während ihm die Grace-Periode noch blieb.
     Der Daemon hält alle Tunnel **gleichzeitig** an, in `stop()` wie in
-    `down()`. Ungünstigster Fall bei gehaltener xtables-Sperre und hängendem
-    UAPI sind 140 s (zweimal 10 s warten, 40 s sperren, 20 s Peers entfernen),
-    deshalb `stop_grace_period: 150s` in `deploy/synology` und
-    `TimeoutStopSec=150` in der systemd-Unit (`stop-budget.test.ts` hält beides
-    mit den Konstanten zusammen).
+    `down()`, und `Daemon.stop()` wartet auch auf die Stops, die ein `down`
+    noch laufen hat. Ungünstigster Fall je Tunnel 130 s (Frist, dazu ein
+    Entfernen der Peers über ein hängendes UAPI), deshalb
+    `stop_grace_period: 150s` in `deploy/synology` und `TimeoutStopSec=150` in
+    der systemd-Unit (`stop-budget.test.ts` hält beides mit den Konstanten
+    zusammen). Das Entfernen des Interfaces nach einem `down` liegt außerhalb
+    dieser Rechnung; gesperrt ist dann schon. Der Updater wartet nur 15 s und
+    kann den Prozess vor dem ersten Ergebnis beenden — dann sperrt erst der
+    nächste Daemon.
   - **Nach `stop()` öffnet eine Netzkarte nichts und fügt nichts hinzu** — keine
     neuen Peers, keine Adressen, kein DNS; gefragt wird nach jedem Warten.
     **Wegnehmen** (Takeaway, alle Peers ohne Sperre) unterbleibt erst, wenn ein
@@ -2054,7 +2071,10 @@ Was daran festliegt:
     verspätetes Nachsperren eines früheren wird verworfen, und der Nachfolger
     sperrt, vergisst `filterApplied` und schreibt Filter und Peers neu — alles
     in **einem** Platz seiner Warteschlange, sonst erklärte ein gerade
-    laufender Schreibvorgang das Überschriebene wieder für installiert.
+    laufender Schreibvorgang das Überschriebene wieder für installiert. Für die
+    Namen gilt dasselbe in einer eigenen Reihe (`resolveInTurn()`,
+    `resolveAgain()`): nach einem späten `configureDns` oder `revertDns` eines
+    früheren Tunnels schreibt der Nachfolger sein DNS neu.
   - **Die eigenen Ports des Geräts sind nicht Teil davon.** Für sie gilt weiter
     „policy NOT enforced“ und die Netzkarte.
   - Filter und Peers werden nacheinander und immer mit der neuesten Netzkarte
