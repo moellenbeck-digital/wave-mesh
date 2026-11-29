@@ -39,8 +39,14 @@ auf:
 | Connector angehalten oder abgestürzt | angehalten: nichts. Abgestürzt: höchstens der Weg zu Caddy |
 
 `WAVE_INTERFACE` ändert, welche Schnittstellen die Sperre des Connectors deckt
-(`+` = Präfix). Image und `docker-compose.yml` gehören zusammen: ein älteres
-Image kennt `wave-connector guard` nicht, der Daemon startet dann nie.
+(`+` = Präfix).
+
+**Image und `docker-compose.yml` gehören zusammen**, immer beide erneuern. Ein
+älteres Image kennt `wave-connector guard` nicht und startet mit dieser
+Compose-Datei im Container `daemon` stattdessen einen zweiten Connector: Der
+setzt seine Sperre, endet mit „WAVE_BACKEND_IPV4 is required“ und wird von
+vorn gestartet. Der Container läuft in dieser Schleife, der Daemon startet nie,
+und `login` wartet vergeblich auf ihn.
 
 **Stand:** Die Regeln sind in einem Linux-Container mit ausschließlich
 iptables-legacy gefahren (`test/e2e/iptables.sh`). Auf einem echten NAS ist
@@ -111,13 +117,15 @@ Code 0 ist dort richtig. Der Schlüssel steht nur in `.env`.
 Im Protokoll des Containers `connector` stehen nacheinander:
 
 ```
-forwarding with iptables (iptables-legacy), everything else from wave+ is dropped
+forwarding with iptables (iptables), everything else from wave+ is dropped
 services: ha 100.x.y.z, paperless …, openclaw …
 forwarding wave0 to 172.31.250.10, own addresses …
 ```
 
 Das Protokoll des `daemon` beginnt mit
-`forwarding with iptables (iptables-legacy): the drop for wave+ is in place`.
+`forwarding with iptables (iptables): the drop for wave+ is in place`.
+`iptables` ist in diesem Image die Legacy-Variante (`iptables --version` endet
+auf `(legacy)`).
 Dort darf unter einer Policy **nicht**
 `policy NOT enforced here` stehen; der Grund steht in derselben Zeile.
 

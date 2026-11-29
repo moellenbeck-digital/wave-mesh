@@ -1967,7 +1967,11 @@ Was daran festliegt:
   iptables`). Synologys DSM 7 hat auf 4.4 kein `nf_tables`. `auto` fragt den
   **Kernel** (`nft list tables`), nicht den PATH — ein Image bringt `nft` auch
   dorthin, wo es nichts kann — und probiert bei iptables erst `iptables`, dann
-  `iptables-legacy`. Fünf Dinge daran:
+  `iptables-legacy`. Die nft-Fassung endet auf so einem Kernel mit **Exit-Code 4**
+  wie bei einer gehaltenen Sperre („Could not fetch rule set generation id“):
+  `isTransient()` nimmt diesen Wortlaut aus, außer der Grund dahinter ist selbst
+  vorübergehend (Speicher), sonst käme `-legacy` nie dran. Das NAS-Image stellt
+  `iptables` außerdem per `update-alternatives` auf legacy. Fünf Dinge daran:
   - **`mangle`/`PREROUTING` ist die Stelle der nft-Kette** (−150, nach
     conntrack, vor dem DNAT). Fehlt dem Kernel die Tabelle, liegt die Kette in
     `filter` auf `INPUT` und `FORWARD` und vergleicht `--ctorigdst` und
@@ -2028,7 +2032,15 @@ Was daran festliegt:
   - **Die eigenen Ports des Geräts sind nicht Teil davon.** Für sie gilt weiter
     „policy NOT enforced“ und die Netzkarte.
   - Filter und Peers werden nacheinander und immer mit der neuesten Netzkarte
-    geschrieben (`Tunnel.inTurn()`).
+    geschrieben (`Tunnel.inTurn()`). Scheitert das Schreiben der Peers, nachdem
+    der Filter die Sperre geöffnet hat, wird wieder gesperrt und beides neu
+    geschrieben (`holdBack()`): WireGuard hat dann noch die Peers von vorher.
+  - **Ob eine Maschine weiterleitet**, fragt `systemForwards` je Familie bei
+    `all`, `default` und dem Interface selbst. Wo nichts weitergeleitet wird,
+    wird eine nicht geschriebene Sperre gemeldet, nicht abgewartet.
+  - **`wave down` und `logout` nehmen Sperre und Policy nur mit einem laufenden
+    Tunnel weg.** Ohne einen bleibt, was Start oder Anhalten gesetzt haben, bis
+    zum nächsten `up` oder Neustart der Maschine.
 - **Der Punch-Hinweis geht nur an die, die sich begegnen dürfen.** Er trägt die
   Kandidaten des Absenders, also genau die Adressen, die eine Netzkarte vor
   einem ausgeschlossenen Gerät verbirgt.

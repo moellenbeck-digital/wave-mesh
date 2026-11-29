@@ -228,7 +228,12 @@ test/e2e/docker/run.sh fail-closed-nft.sh
 
 ## `synology.sh` — `deploy/synology` als Ganzes
 
-Das Image und das Compose-File des NAS, dazu ein Control-Server, Platzhalter für die
+Zuerst das Image allein: `iptables` ist darin die Legacy-Variante, und eine nft-Variante,
+die wie auf einem Kernel ohne `nf_tables` mit Exit-Code 4 endet (`synology/nft-broken.sh`:
+einmal das echte `iptables-nft` ohne `NET_ADMIN`, einmal mit dem Wortlaut der DS920+),
+wird übergangen — `wave-connector guard` nimmt `iptables-legacy`.
+
+Dann das Image und das Compose-File des NAS, dazu ein Control-Server, Platzhalter für die
 Dienste und ein zweites Gerät. Anmeldung mit Pre-Auth-Key, Dienste aus `WAVE_SERVICES`,
 Abruf durch Tunnel, Connector und Caddy, ein fremdes Ziel hinter dem Netzraum (das zweite
 Gerät routet es selbst in seinen Tunnel: kein SYN, auch ohne laufenden Connector; ohne die
