@@ -300,7 +300,14 @@ export class Daemon {
    */
   async shutForwarding(): Promise<void> {
     const link = this.options.link ?? platformLink();
-    for (const profile of await this.sync().catch(() => [])) {
+    const profiles = await this.sync().catch((error) => {
+      this.log(
+        "the state could not be read, so no forwarding gate was shut at the start: " +
+          (error instanceof Error ? error.message : String(error)),
+      );
+      return [];
+    });
+    for (const profile of profiles) {
       const problem = await link.holdForwarding?.(profile.interfaceName);
       if (problem) this.log(`forwarding from ${profile.interfaceName} could not be shut: ${problem}`);
     }

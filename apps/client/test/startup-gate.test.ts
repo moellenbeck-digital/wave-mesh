@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -132,5 +132,30 @@ describe("a start of the daemon", () => {
     expect(existsSync(controlSocketPath)).toBe(true);
     await until(() => events.length === 4);
     expect(events).toEqual(["shut wave0", "shut wave1", "up http://one.example", "up http://two.example"]);
+  });
+
+  test("says when the state cannot be read, instead of shutting nothing in silence", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wave-start-"));
+    const statePath = join(dir, "state.json");
+    await writeFile(statePath, "{ not json");
+    const logged: string[] = [];
+    const asked: string[] = [];
+    const daemon = new Daemon({
+      statePath,
+      controlSocketPath: join(dir, "waved.sock"),
+      log: (line) => void logged.push(line),
+      link: {
+        holdForwarding: async (iface: string) => {
+          asked.push(iface);
+          return null;
+        },
+      } as unknown as LinkBackend,
+    });
+    await daemon.shutForwarding();
+    expect(asked).toEqual([]);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toStartWith(
+      "the state could not be read, so no forwarding gate was shut at the start: ",
+    );
   });
 });
