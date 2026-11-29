@@ -34,10 +34,19 @@ const MAX_REBINDS = 3;
 const FILTER_RETRY_MS = 5_000;
 const FILTER_RETRY_MAX_MS = 60_000;
 /**
- * How long stop() waits for a netmap that is still being written, well inside
- * the 30 s a container is given to stop (deploy/synology).
+ * How long stop() waits for a netmap that is still being written. Only the
+ * first part of what a stop can take: shutting the gate comes after it, and
+ * waits for the xtables lock itself. `stop_grace_period` of the daemon in
+ * deploy/synology is worked out from both (see stop-time.test.ts).
  */
-const STOP_WAIT_MS = 10_000;
+export const STOP_WAIT_MS = 10_000;
+/**
+ * How long one write of the peers may take before it counts as failed. A
+ * WireGuard that does not answer must not keep a gate open that the filter has
+ * just opened: after this the gate is shut again (holdBack), whatever the write
+ * is still doing.
+ */
+const PEER_WRITE_MS = 10_000;
 /** The first and the longest wait for the forwarding gate before a tunnel is made. */
 const HOLD_RETRY_MS = 1_000;
 const HOLD_RETRY_MAX_MS = 30_000;
@@ -539,6 +548,26 @@ export interface ApplyResult {
 }
 
 /**
+ * Which tunnel the gate of an interface belongs to: the last one made for that
+ * name. `down` and `up` make a new tunnel for the same interface while the old
+ * one may still be finishing -- a netmap it was writing when it was stopped --
+ * and whatever the old one does to the gate then is not its to do any more:
+ * shutting it would close the new tunnel, which has opened it with its own
+ * policy and does not know.
+ */
+const gateOwners = new Map<string, symbol>();
+
+/** Rejects after `ms`; `work` is left to finish or hang, its outcome is dropped. */
+function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms} ms`)), ms);
+  });
+  work.catch(() => {});
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/**
  * A running tunnel: userspace WireGuard, the magic socket in front of it, and
  * the control connection that keeps both in sync.
  */
@@ -563,6 +592,14 @@ export class Tunnel {
   private filterRetry?: ReturnType<typeof setTimeout>;
   private filterRetryDelay: number;
   private stopped = false;
+  private readonly gateToken = Symbol("gate");
+  /**
+   * The gate was shut by {@link holdBack} and the peers have not been written
+   * since. While it is, the peers go in first and the filter -- which opens the
+   * gate -- after them: a gate that opened before could stay open for as long as
+   * the write takes, with peers behind it that the policy does not cover.
+   */
+  private gateShut = false;
 
   constructor(
     readonly state: Profile,
@@ -579,8 +616,15 @@ export class Tunnel {
     private readonly dnsEnabled: boolean = true,
     private readonly filterRetryMs: number = FILTER_RETRY_MS,
     private readonly stopWaitMs: number = STOP_WAIT_MS,
+    private readonly peerWriteMs: number = PEER_WRITE_MS,
   ) {
     this.filterRetryDelay = filterRetryMs;
+    gateOwners.set(linkName, this.gateToken);
+  }
+
+  /** Whether the gate of this tunnel's interface is still this tunnel's to touch. */
+  private ownsGate(): boolean {
+    return gateOwners.get(this.linkName) === this.gateToken;
   }
 
   currentNetmap(): Netmap | undefined {
@@ -656,10 +700,18 @@ export class Tunnel {
    */
   private async holdBack(shut: string, unshut: string): Promise<void> {
     this.filterApplied = undefined;
+    this.gateShut = false;
+    // A stopped tunnel whose interface a newer one has taken over: its late
+    // failure is no reason to shut the gate of the one that runs.
+    if (!this.ownsGate()) {
+      this.log(`not shutting forwarding from ${this.linkName}: a newer tunnel owns it`);
+      return;
+    }
     const problem = await this.link.holdForwarding?.(this.linkName);
     // Before the peers: whatever happens to them, it is tried again.
     this.retryFilter(true);
     if (!problem) {
+      this.gateShut = Boolean(this.link.holdForwarding);
       // Without a gate on this platform there is nothing to claim about it.
       const held = this.link.holdForwarding
         ? `nothing is forwarded from ${this.linkName} until it is`
@@ -690,6 +742,11 @@ export class Tunnel {
    * place. Always the newest netmap: one that waited for its turn must not put
    * an older policy back.
    *
+   * After a failed write the order is the other way round (see
+   * {@link gateShut}): with the gate shut the peers cannot forward anything,
+   * and the filter opens it only once they are in. A write that fails or hangs
+   * again leaves the gate shut.
+   *
    * Where the filter failed *and* forwarding could not be shut, WireGuard gets
    * no peer at all: that is the one gate left.
    */
@@ -698,32 +755,57 @@ export class Tunnel {
     // not open the gate that stop() has just shut.
     if (this.stopped) return { update: { upsert: [], remove: [] } as SetDeviceRequest, peers: 0 };
     const netmap = this.netmap as Netmap;
+    const peersFirst = this.gateShut;
+    let update: SetDeviceRequest | undefined;
+    if (peersFirst) update = await this.writePeers(netmap);
     const result = await this.syncFilter(netmap);
-    const allowed = result?.forwarding === "open" ? { ...netmap, peers: [] } : netmap;
-    if (allowed !== netmap) {
+    let allowed = netmap;
+    if (result?.forwarding === "open") {
+      if (peersFirst) {
+        // The peers are in, the policy is not, and the gate cannot be shut again.
+        await this.holdBack("the policy was not applied", "the policy is not in");
+        return { update: update as SetDeviceRequest, peers: 0 };
+      }
+      allowed = { ...netmap, peers: [] };
       this.log("no peers are configured: forwarding from the tunnel cannot be shut and the policy is not in");
     }
-    let update: SetDeviceRequest;
+    if (!peersFirst) update = await this.writePeers(allowed);
+    // Shut still, and peers in: the next try starts with the peers, too.
+    this.gateShut = result?.forwarding === "held";
+    this.retryFilter(Boolean(result?.forwarding));
+    return { update: update as SetDeviceRequest, peers: allowed.peers.length };
+  }
+
+  /**
+   * Writes the peers the netmap asks for. Any failure -- a write that hangs
+   * included, after {@link peerWriteMs} -- shuts the gate again: the filter may
+   * just have opened it, and WireGuard still holds whatever peers it had
+   * before, ones this netmap takes away included. Then throws.
+   */
+  private async writePeers(netmap: Netmap): Promise<SetDeviceRequest> {
     try {
-      const current = await this.wg.getDevice();
-      update = planDeviceUpdate(
-        current,
-        allowed,
-        { privateKey: this.state.nodeKey.privateKey, listenPort: this.wireguardPort },
-        (peer) => {
-          const endpoint = this.magic.endpointForWireguard(peer.nodeKey);
-          return endpoint ? formatEndpoint(endpoint) : undefined;
-        },
+      return await within(
+        (async () => {
+          const current = await this.wg.getDevice();
+          const update = planDeviceUpdate(
+            current,
+            netmap,
+            { privateKey: this.state.nodeKey.privateKey, listenPort: this.wireguardPort },
+            (peer) => {
+              const endpoint = this.magic.endpointForWireguard(peer.nodeKey);
+              return endpoint ? formatEndpoint(endpoint) : undefined;
+            },
+          );
+          await this.wg.setDevice(update);
+          return update;
+        })(),
+        this.peerWriteMs,
+        "writing the peers",
       );
-      await this.wg.setDevice(update);
     } catch (error) {
-      // The filter may just have opened the gate, and WireGuard still holds
-      // whatever peers it had before -- ones this netmap takes away included.
       await this.holdBack("the peers were not written", "the peers are not written");
       throw error;
     }
-    this.retryFilter(Boolean(result?.forwarding));
-    return { update, peers: allowed.peers.length };
   }
 
   /** The next netmap may be hours away; a filter that holds something up does not wait for it. */
@@ -1080,6 +1162,12 @@ export class Tunnel {
    * not keep forwarding until a daemon has applied a policy again.
    */
   private async shutOnStop(): Promise<void> {
+    // Only the own gate: a tunnel made since for the same interface has opened
+    // it with its own policy, and shuts it itself when it is stopped.
+    if (!this.ownsGate()) {
+      this.log(`not shutting forwarding from ${this.linkName}: a newer tunnel owns it`);
+      return;
+    }
     const problem = await this.link.holdForwarding?.(this.linkName);
     if (problem) this.log(`forwarding from ${this.linkName} could not be shut: ${problem}`);
   }
@@ -1096,7 +1184,13 @@ export class Tunnel {
         `a netmap is still being written after ${this.stopWaitMs} ms; shutting forwarding from ` +
           `${this.linkName} without waiting for it`,
       );
-      // Should it finish after all, it may have opened the gate.
+      // Should it finish after all, it may have opened the gate. For a
+      // process that lives on, the daemon. The CLI without one ends with
+      // process.exit as soon as stop() returns (cli.ts), and this callback is
+      // lost there -- which does no harm: with the process gone no further step
+      // of that netmap runs, and of the ones already started only a child
+      // (iptables, nft) can finish. An iptables child holds the xtables lock,
+      // and the shut above waited for it; an nft commit is one atomic call.
       void pending.then(() => this.shutOnStop());
     }
     await this.shutOnStop();

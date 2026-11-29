@@ -27,6 +27,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
   iptables. Damit gelten die Port-Regeln einer Policy auch dort. `WAVE_NETFILTER=auto|nft|iptables` legt die Wahl
   fest.
 
+### Fehlerbehebungen
+
+- **Sperre aus dem Tunnel bleibt auch bei Fehlern beim Schreiben der Peers zu (#172):** Scheitert das Schreiben der
+  Peers, öffnet der Daemon die Weiterleitung beim erneuten Versuch erst, nachdem die Peers geschrieben sind. Ein
+  Schreiben, das hängt, gilt nach 10 Sekunden als gescheitert und lässt die Sperre nicht offen. Ein verspätetes
+  Schließen beim Anhalten trifft nur noch den eigenen Tunnel, nie den, der nach `down` und `up` entstanden ist.
+  Auf der Synology gibt `stop_grace_period` des Daemons (360 s) dem Anhalten Zeit für den schlimmsten Fall.
+
 ---
 
 ## ✅ Stable v0.18.1 (26.11.2026)
