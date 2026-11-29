@@ -2011,9 +2011,20 @@ Was daran festliegt:
   - **Lässt sich nicht sperren**, obwohl die Maschine weiterleitet und ein
     Filterwerkzeug da ist (Sperrdatei, abgelehnter Commit), kommt der Tunnel
     nicht hoch (`holdUntilShut()`, Notice `waiting-for-filter`); im laufenden
-    Betrieb bekommt WireGuard dann keinen Peer. Ohne jedes Werkzeug wird nichts
-    zurückgehalten: dort schreibt auch kein Connector ein DNAT, und ein Tunnel
-    ohne `nft` bleibt wie bisher ein Tunnel.
+    Betrieb bekommt WireGuard dann keinen Peer — auch, wenn eine Netzkarte mit
+    neuer Policy schon vor dem Filterschritt scheitert (`holdForUnapplied()`).
+    Ohne jedes Werkzeug wird nichts zurückgehalten: dort schreibt auch kein
+    Connector ein DNAT, und ein Tunnel ohne `nft` bleibt wie bisher ein Tunnel.
+    Eine unbeantwortete Erkennung (`transient`, auch von `nft` allein) ist nicht
+    „ohne Werkzeug“.
+  - **Ohne die `INPUT`-Hälfte geht die Sperre nur, wo es den Match nicht gibt**
+    (`lacksConntrackMatch()`, `lacksDnatStatus()`), und das steht im Log. Nach
+    jedem anderen Fehler wird nichts geschrieben: ein zweiter Versuch ohne
+    `INPUT` löschte beim nächsten Gelingen den Drop, der schon steht.
+  - **Das Anhalten wartet höchstens 10 s** auf eine Netzkarte, die noch
+    geschrieben wird (`STOP_WAIT_MS`), sperrt dann und sperrt noch einmal, falls
+    sie doch fertig wird. Deshalb `stop_grace_period: 30s` in
+    `deploy/synology`.
   - **Die eigenen Ports des Geräts sind nicht Teil davon.** Für sie gilt weiter
     „policy NOT enforced“ und die Netzkarte.
   - Filter und Peers werden nacheinander und immer mit der neuesten Netzkarte
@@ -2313,7 +2324,8 @@ im Ordner). Was daran festliegt:
   Backends**, nicht nur den Port, gelten also nur für den Weg des DNAT. Ein
   abgelehnter Commit lässt die Sperre stehen; beim Anhalten wird erst
   geschlossen, dann das DNAT entfernt, und die Sperre bleibt. `wave-connector
-  guard` setzt sie nur dort, wo sie fehlt, und endet — `deploy/synology` startet
+  guard` setzt sie nur dort, wo sie fehlt (eine gescheiterte Abfrage ist kein
+  „fehlt“: sie wirft und wird wiederholt), und endet — `deploy/synology` startet
   den Daemon dahinter, in einem frischen Netzraum gibt es also keinen Tunnel
   ohne sie. Im Cluster gilt das nicht: dort deckt bis zum ersten Lauf des
   Connectors nur die Sperre des Daemons, bis zu dessen erster Policy.
