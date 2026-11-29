@@ -231,12 +231,21 @@ export interface DnsResult {
 export function canonicalAddress(cidr: string): string {
   const [address, prefix] = cidr.split("/");
   if (!address?.includes(":")) return cidr;
-  const normalized = address
-    .toLowerCase()
-    .split(":")
-    .map((group) => (group ? group.replace(/^0+(?=.)/, "") : ""))
-    .join(":");
+  const normalized = canonicalIpv6(address);
   return prefix ? `${normalized}/${prefix}` : normalized;
+}
+
+/**
+ * The one spelling of an IPv6 address (RFC 5952), as the URL parser writes it:
+ * `fd7a:1:0::2` and `fd7a:1::2` are the same address. What it does not read --
+ * a zone, say -- is only lower-cased.
+ */
+function canonicalIpv6(address: string): string {
+  try {
+    return new URL(`http://[${address}]`).hostname.slice(1, -1);
+  } catch {
+    return address.toLowerCase();
+  }
 }
 
 /**

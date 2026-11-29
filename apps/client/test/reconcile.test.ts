@@ -139,6 +139,16 @@ describe("planTakeaway", () => {
     ).toBeNull();
   });
 
+  // wireguard-go compresses a zero group; the control server writes it out.
+  test("a compressed and a written-out zero group are the same address", () => {
+    expect(
+      planTakeaway(
+        held(["100.64.0.2/32", "fd7a:1::2/128"]),
+        netmap([peer({ allowedIps: ["100.64.0.2/32", "fd7a:1:0::2/128"] })]),
+      ),
+    ).toBeNull();
+  });
+
   test("a peer that is gone is removed", () => {
     expect(planTakeaway(configured(), netmap([]))).toEqual({ remove: [peerKey], upsert: [] });
   });
