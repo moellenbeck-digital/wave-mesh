@@ -4,6 +4,7 @@ import {
   detectNetfilter,
   type IptablesTool,
   iptablesTool,
+  isTransient,
   netfilterMode,
   netfilterSelector,
   restoreDocument,
@@ -165,6 +166,20 @@ describe("the xtables lock", () => {
     expect(asked).toBe(0);
   });
 
+  test.each([
+    [4, LOCKED],
+    [4, "iptables v1.8.9 (nf_tables): Could not fetch rule set generation id: Cannot allocate memory"],
+    [
+      4,
+      "iptables v1.8.9 (nf_tables): Could not fetch rule set generation id: Resource temporarily unavailable",
+    ],
+    [4, "iptables v1.8.9 (nf_tables): Could not fetch rule set generation id: No buffer space available"],
+    [4, ""],
+    [1, "iptables-restore: line 8 failed: Memory allocation problem."],
+  ])("in passing (%d): %s", (code, said) => {
+    expect(isTransient(answer(code, said))).toBe(true);
+  });
+
   test("IPv6 missing because of the lock is marked, and not remembered", async () => {
     let busy = true;
     const select = netfilterSelector({ WAVE_NETFILTER: "iptables" }, () => ({
@@ -191,6 +206,57 @@ describe("the xtables lock", () => {
     expect(await select()).not.toHaveProperty("v6Transient");
     await select();
     expect(calls).toBe(1);
+  });
+});
+
+/**
+ * Synology DSM 7 (kernel 4.4) with an image whose `iptables` is the nftables
+ * flavour: exit code 4, like a held lock, but it will never work.
+ */
+describe("the nftables flavour on a kernel without nf_tables", () => {
+  const SAID = "iptables v1.8.9 (nf_tables): Could not fetch rule set generation id: Invalid argument\n";
+  const broken = (name: string) => tool(name, 4, SAID);
+  const synology = () => ({
+    nft: async () => answer(127),
+    iptables: [broken("iptables"), tool("iptables-legacy")],
+    ip6tables: [broken("ip6tables"), tool("ip6tables-legacy")],
+  });
+
+  test("is not a held lock", () => {
+    expect(isTransient(answer(4, SAID))).toBe(false);
+  });
+
+  test.each(["auto", "iptables"] as const)("the legacy flavour is taken (%s)", async (mode) => {
+    const found = await detectNetfilter(mode, synology());
+    expect(found).toMatchObject({
+      kind: "iptables",
+      v4: { name: "iptables-legacy" },
+      v6: { name: "ip6tables-legacy" },
+    });
+    expect(found).not.toHaveProperty("v6Transient");
+  });
+
+  test("and remembered", async () => {
+    let asked = 0;
+    const select = netfilterSelector({ WAVE_NETFILTER: "iptables" }, () => {
+      asked++;
+      return synology();
+    });
+    const first = await select();
+    expect(await select()).toBe(first);
+    expect(asked).toBe(1);
+  });
+
+  test("with no legacy flavour beside it, there is none -- and nothing to wait for", async () => {
+    const found = await detectNetfilter("iptables", {
+      nft: async () => answer(127),
+      iptables: [broken("iptables"), tool("iptables-legacy", 127)],
+      ip6tables: [],
+    });
+    expect(found).toEqual({
+      kind: "none",
+      reason: `iptables is not usable (iptables: ${SAID.trim()}; iptables-legacy: not installed)`,
+    });
   });
 });
 

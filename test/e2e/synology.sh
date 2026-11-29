@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # deploy/synology end to end, as it would run on the NAS but on this Docker
-# host's kernel: the image, the compose file, login with a pre-auth key, the
+# host's kernel: the image (and that a broken nftables flavour of iptables is
+# passed over for the legacy one), the compose file, login with a pre-auth key, the
 # static service list, forwarding through Caddy to stand-in services, the drop
 # for everything else (before the connector ran at all, before the first sync and
 # after it stops), the daemon's forwarding gate at a first login without a
@@ -71,6 +72,18 @@ docker build -q -f "$repo/deploy/synology/Dockerfile" -t wave-synology:e2e "$rep
 docker build -q --build-arg IMAGE=wave-synology:e2e -t wave-e2e-synology:latest "$here/synology" >/dev/null
 ok "built"
 
+step "iptables in the image"
+for tool in iptables ip6tables iptables-restore; do
+  version=$(docker run --rm wave-synology:e2e "$tool" --version)
+  grep -q '(legacy)' <<<"$version" || fail "$tool is not the legacy flavour: $version"
+done
+ok "iptables is the legacy flavour"
+for flavour in real said; do
+  docker run --rm --cap-add NET_ADMIN -v "$here/synology/nft-broken.sh:/nft-broken.sh:ro" \
+    wave-synology:e2e sh /nft-broken.sh "$flavour" || fail "a broken nftables flavour ($flavour)"
+  ok "an nftables flavour that cannot work ($flavour): iptables-legacy is taken"
+done
+
 step "control server and a wave"
 write_env unset
 compose up -d control tool >/dev/null 2>&1 || fail "control did not start"
@@ -132,7 +145,7 @@ write_env "$(auth_key)"
 compose up -d --no-deps net daemon >"$work/up.log" 2>&1 || { tail -30 "$work/up.log"; fail "the daemon did not start"; }
 until_ok "daemon alone, fresh namespace: the drop is in, nothing else" only_the_drop
 compose up -d --no-deps net daemon connector >"$work/up.log" 2>&1 || { tail -30 "$work/up.log"; fail "the stack did not start"; }
-until_ok "connector forwards with iptables-legacy" connector_says 'forwarding with iptables \(iptables-legacy\)'
+until_ok "connector forwards with iptables-legacy" connector_says 'forwarding with iptables \(iptables\)'
 until_ok "before the first sync: the drop is in, nothing else" only_the_drop
 
 step "a first login while the control server cannot be reached"

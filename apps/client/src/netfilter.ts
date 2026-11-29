@@ -96,11 +96,18 @@ export const iptablesTool = (
  * are the kernel's and the tools' own, libiptc's included.
  */
 const TRANSIENT =
-  /xtables lock|resource temporarily unavailable|resource busy|interrupted system call|cannot allocate memory|memory allocation problem|EAGAIN|ENOMEM/i;
+  /xtables lock|resource temporarily unavailable|resource busy|interrupted system call|cannot allocate memory|memory allocation problem|no buffer space available|EAGAIN|ENOMEM|ENOBUFS/i;
+
+/**
+ * An exit code 4 that is neither, unless the words above say so: the nftables
+ * flavour of iptables on a kernel without nf_tables (Synology DSM 7, 4.4)
+ * cannot even ask for the ruleset's generation, and never will.
+ */
+const NO_NF_TABLES = /could not fetch rule set generation id/i;
 
 /** A failure that says nothing about what this machine can do: the next try may well work. */
 export const isTransient = (result: CommandResult): boolean =>
-  result.code === 4 || TRANSIENT.test(result.stderr);
+  TRANSIENT.test(result.stderr) || (result.code === 4 && !NO_NF_TABLES.test(result.stderr));
 
 /**
  * The distribution's own `iptables` first: where it works, it is the one the
