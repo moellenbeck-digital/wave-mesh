@@ -239,7 +239,8 @@ Abruf durch Tunnel, Connector und Caddy, ein fremdes Ziel hinter dem Netzraum (d
 Gerät routet es selbst in seinen Tunnel: kein SYN, auch ohne laufenden Connector; ohne die
 Sperre kommt eines an), eine gehaltene xtables-Sperre, eine Policy, die der Connector mit
 iptables-legacy durchsetzt, Neustarts und Abräumen. Die Sperre des Daemons muss in beiden
-Familien stehen: beim ersten Login ohne erreichbaren Control-Server, nach dem Anhalten,
+Familien stehen: beim ersten Login ohne erreichbaren Control-Server, nach dem Anhalten
+(auch während die xtables-Sperre 25 s gehalten wird: der Daemon wartet sie ab),
 nach einem Neustart (die Sperre vom Anhalten wird vorher von Hand gelöscht) und nach
 `kill -s KILL`, jeweils solange keine Netzkarte kommt. Der Kernel ist der des
 Docker-Hosts: ein Lauf hier ersetzt keinen auf dem NAS.
@@ -247,6 +248,10 @@ Docker-Hosts: ein Lauf hier ersetzt keinen auf dem NAS.
 ```bash
 ./test/e2e/synology.sh
 WAVE_SUBNET_PREFIX=172.29.250 ./test/e2e/synology.sh   # wenn 172.31.250.0/24 belegt ist
+# Nur die Stopps unter gehaltener Sperre, 20 s und 60 s, mit Bericht je Lauf;
+# das Image unter Test auf Wunsch für eine andere Architektur, emuliert.
+WAVE_E2E_LOCK_STOP="20 60" ./test/e2e/synology.sh
+WAVE_E2E_PLATFORM=linux/amd64 WAVE_E2E_LOCK_STOP="20 60" ./test/e2e/synology.sh
 ```
 
 ## `shared-pier.sh` — M17

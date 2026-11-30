@@ -14,15 +14,26 @@
  * no address (none is known before the first netmap), no conntrack match and no
  * table a small kernel may lack. A backend on this very machine is the one case
  * that leads to INPUT instead; there only what was DNATed is dropped, so the
- * device's own ports stay the policy's business.
+ * device's own ports stay the policy's business. Where the kernel cannot tell
+ * (no conntrack match), the gate goes without that half -- and counts as shut
+ * only while no nat rule leads to this machine itself.
  *
  * Shut is the presence of the chain, open is its absence: a machine under a
  * policy that holds looks exactly as it did before. It is separate from the
  * connector's guard, which says *where* forwarding may lead; this says *when*.
  */
 import { existsSync, readFileSync } from "node:fs";
-import type { CommandResult } from "./link.ts";
-import { type ChainSpec, type IptablesTool, isTransient, syncChains, ToolError } from "./netfilter.ts";
+import { isIP } from "node:net";
+import { networkInterfaces } from "node:os";
+import { type CommandResult, canonicalAddress, firstLine } from "./link.ts";
+import {
+  type ChainSpec,
+  type IptablesTool,
+  isTransient,
+  NO_TABLE,
+  syncChains,
+  ToolError,
+} from "./netfilter.ts";
 
 export type Family = "ip" | "ip6";
 
@@ -126,25 +137,101 @@ export const lacksDnatStatus = (result: CommandResult): boolean =>
 
 /** What is said when the gate goes in without its INPUT half. */
 export const withoutInputDrop = (tool: string, iface: string, said: string): string =>
-  `${tool} cannot match DNATed packets here (${said}); forwarding from ${iface} is shut, ` +
+  `WARNING: ${tool} cannot match DNATed packets here (${said}); forwarding from ${iface} is shut, ` +
   "but what is DNATed to this machine itself is not";
+
+/** The addresses of this machine, in their one spelling. */
+export type LocalAddresses = () => string[];
+
+export const systemAddresses: LocalAddresses = () =>
+  Object.values(networkInterfaces()).flatMap((entries) =>
+    (entries ?? []).map((entry) => canonicalAddress(entry.address.split("%")[0] as string)),
+  );
+
+/** The address of a `--to-destination`; undefined for what is not exactly one. */
+function destinationAddress(to: string): string | undefined {
+  const bracketed = /^\[([^\]]+)\](?::[\d-]+)?$/.exec(to)?.[1];
+  const bare = bracketed ?? (isIP(to) ? to : to.replace(/:[\d-]+$/, ""));
+  return isIP(bare) ? canonicalAddress(bare) : undefined;
+}
+
+/**
+ * The first rule of a `nat -S` listing that may send a packet arriving on an
+ * interface to this machine itself: a REDIRECT, or a DNAT to one of its
+ * addresses -- or to anything that cannot be read as one other address. Only
+ * the chains such a packet passes are asked, PREROUTING and what it leads into:
+ * Docker keeps a DNAT to 127.0.0.11 for the container's own lookups, behind
+ * OUTPUT.
+ */
+export function localRewrite(listing: string, local: string[]): string | undefined {
+  const rules = listing
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("-A "));
+  const reached = new Set(["PREROUTING"]);
+  // A set that grows while it is walked is walked to its end.
+  for (const chain of reached) {
+    for (const rule of rules) {
+      if (rule.split(" ")[1] !== chain) continue;
+      const target = / -[jg] (\S+)/.exec(rule)?.[1];
+      if (target) reached.add(target);
+    }
+  }
+  return rules.find((rule) => {
+    if (!reached.has(rule.split(" ")[1] as string)) return false;
+    if (/ -j REDIRECT\b/.test(rule)) return true;
+    if (!/ -j DNAT\b/.test(rule)) return false;
+    const address = destinationAddress(/ --to-destination (\S+)/.exec(rule)?.[1] ?? "");
+    if (address === undefined) return true;
+    return /^(?:127\.|0\.0\.0\.0$|::1?$)/.test(address) || local.includes(address);
+  });
+}
+
+const hasInputDrop = (listing: string, chain: string): boolean =>
+  listing.split("\n").some((line) => line.startsWith("-A INPUT ") && line.trim().endsWith(` -j ${chain}`));
 
 /**
  * Shuts one family's gate, in one commit. A kernel that cannot match on
  * conntrack still gets the FORWARD drop, and that is logged. Throws on every
- * other failure, and when not even the FORWARD drop holds.
+ * other failure, when not even the FORWARD drop holds -- and, with that drop
+ * in, where a nat rule leads to this machine itself or that cannot be ruled
+ * out: the half that is missing is the one that would stop it.
+ *
+ * "Invalid argument" and its like do not prove that the match is missing. So an
+ * INPUT drop that stands is never taken away for one.
  */
 export async function shutIptablesGate(
   tool: IptablesTool,
   iface: string,
   log: (message: string) => void = console.log,
+  local: LocalAddresses = systemAddresses,
 ): Promise<void> {
   try {
     await syncChains(tool, "filter", [iptablesGateChain(iface, true)]);
   } catch (error) {
     if (!(error instanceof ToolError) || !lacksConntrackMatch(error.result)) throw error;
+    const standing = await tool.run(["-t", "filter", "-S"]);
+    if (standing.code !== 0 || hasInputDrop(standing.stdout, gateChainName(iface))) throw error;
     await syncChains(tool, "filter", [iptablesGateChain(iface, true, false)]);
-    log(withoutInputDrop(tool.name, iface, error.message));
+    const nat = await tool.run(["-t", "nat", "-S"]);
+    let open: string | undefined;
+    if (nat.code === 0) {
+      const rule = localRewrite(nat.stdout, local());
+      if (rule) open = `a nat rule leads to this machine itself (${rule})`;
+    } else if (!NO_TABLE.test(nat.stderr)) {
+      open = `the nat table cannot be read (${firstLine(nat.stderr)})`;
+    }
+    if (open) {
+      throw new ToolError(
+        `${tool.name} cannot match DNATed packets here (${error.message}) and ${open}; ` +
+          `what is forwarded from ${iface} is dropped, what is DNATed to this machine is not`,
+        error.result,
+      );
+    }
+    log(
+      `${withoutInputDrop(tool.name, iface, error.message)}. No nat rule leads here now; ` +
+        "one added later is seen only when the gate is next shut",
+    );
   }
 }
 

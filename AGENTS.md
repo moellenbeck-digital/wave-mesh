@@ -2047,15 +2047,40 @@ Was daran festliegt:
   - **Ohne die `INPUT`-Hälfte geht die Sperre nur, wo es den Match nicht gibt**
     (`lacksConntrackMatch()`, `lacksDnatStatus()`), und das steht im Log. Nach
     jedem anderen Fehler wird nichts geschrieben: ein zweiter Versuch ohne
-    `INPUT` löschte beim nächsten Gelingen den Drop, der schon steht.
-  - **Das Anhalten wartet höchstens 10 s** auf eine Netzkarte, die noch
-    geschrieben wird (`STOP_WAIT_MS`), und sperrt dann. War sie nicht fertig,
-    wartet es noch einmal höchstens 10 s und sperrt erneut, **bevor** `stop()`
-    zurückkehrt: danach kann der Prozess enden. Lässt sich nicht sperren,
-    entfernt es alle Peers. Ein zweites `stop()` ist derselbe. Deshalb
-    `stop_grace_period: 654s` in `deploy/synology` und `TimeoutStopSec` in der
-    systemd-Unit (`STOP_TIMEOUT_SECONDS`); `stop-time.test.ts` rechnet beides
-    aus den Konstanten.
+    `INPUT` löschte beim nächsten Gelingen den Drop, der schon steht. Mit
+    iptables gilt dasselbe, solange ein `INPUT`-Sprung der Sperre steht: er wird
+    nie für „den Match gibt es nicht“ entfernt.
+  - **Ohne die Hälfte gilt die Sperre nicht als gesetzt, wo ein Backend auf
+    derselben Maschine liegen kann** (nur iptables, `localRewrite()`): führt
+    eine `nat`-Regel, die ein ankommendes Paket durchläuft (`PREROUTING` und was
+    davon erreicht wird — nicht Dockers `DOCKER_OUTPUT` hinter `OUTPUT`), per
+    `REDIRECT` oder `DNAT` auf eine eigene Adresse, oder lässt sich `nat` nicht
+    lesen, meldet `holdForwarding()` ein Problem; der `FORWARD`-Drop steht
+    trotzdem. Eine später hinzugefügte Regel sieht erst das nächste Sperren.
+    Der nft-Weg prüft das nicht.
+  - **IPv6 wird in einer Schreibweise verglichen** (`canonicalAddress()`,
+    RFC 5952 über den URL-Parser): `fd7a:1:0::2` und `fd7a:1::2` sind dieselbe
+    Adresse, sonst nähme `planTakeaway()` sie mit jeder Netzkarte weg.
+  - **Das Anhalten bleibt an der Sperre bis zu einer Frist** (`shutBehind()`,
+    `STOP_DEADLINE_MS` = 204 s ab Beginn des `stop()`). Auf eine Netzkarte, die
+    noch geschrieben wird, wartet es vor dem ersten Versuch höchstens 10 s
+    (`STOP_WAIT_MS`). Gelingt das Sperren nicht (gehaltene xtables-Sperre: jeder
+    Aufruf gibt nach 10 s auf), entfernt es **ab dem ersten Fehlschlag** alle
+    Peers und versucht es jede Sekunde neu; jeder Versuch bekommt höchstens die
+    Restzeit. Fertig ist es erst, wenn die Sperre hält **und** nichts mehr
+    geschrieben wird, was sie wieder öffnen könnte; ist das bei Fristende nicht
+    so, gehen die Peers. Ein Nachfolger beendet die Versuche. Ein zweites
+    `stop()` ist derselbe. Deshalb `stop_grace_period: 654s` in
+    `deploy/synology` und `TimeoutStopSec` in der systemd-Unit
+    (`STOP_TIMEOUT_SECONDS`): 3 Tunnel nacheinander × (204 s + 4 s letztes
+    Entfernen) + 30 s; `stop-time.test.ts` rechnet beides aus den Konstanten.
+    Auch ein dauerhafter Fehler hält das Anhalten damit bis zur Frist auf, und
+    `wave down` wartet so lange (die CLI gibt nach 20 s auf, der Daemon macht
+    weiter). `test/e2e/synology.sh` hält dafür die Sperre und stoppt den
+    Container (`WAVE_E2E_LOCK_STOP="20 60"` nur diese Probe).
+  - **`down` vergisst keinen Tunnel, der noch anhält.** `Daemon.stop()` wartet
+    auch auf die, die `down` schon aus ihrem `Runtime` genommen hat
+    (`stoppingDone()`), samt dem Entfernen ihres Interfaces.
   - **Nach `stop()` schreibt eine laufende Netzkarte nur noch, was sie
     wegnimmt** – keinen Filter, keinen neuen Peer, keine Adressen, Routen oder
     DNS-Einstellung, die noch nicht begonnen sind. Ein schon begonnenes
@@ -2066,8 +2091,21 @@ Was daran festliegt:
   - **Ein Interface hat einen Eigentümer** (`gateOwners`), den zuletzt gebauten
     Tunnel, solange er läuft. Der alte fasst dann Sperre, Gerät und DNS nicht
     mehr an. Was von ihm doch noch ankommt (ein Aufruf, der schon lief),
-    schreibt der neue mit seiner Netzkarte neu (`writeOver()`); hat er noch
-    keine, sperrt er.
+    schreibt der neue neu (`writeOver()`): Filter, Peers, Adressen, Routen und
+    Namen; hat er noch keine Netzkarte, sperrt er.
+  - **Auch das Interface wird dem Nachfolger nicht weggenommen**
+    (`newerTunnel()`, bei `down` und bei einem gescheiterten Start). Ein neuer
+    Start, der noch keinen Tunnel gebaut hat, zählt dabei nicht.
+  - **Namen, die nach `stop()` ankommen**, werden zurückgenommen: ein Resolver,
+    der noch startete, wird geschlossen, ein verspätetes `configureDns` wird
+    rückgängig gemacht. Kommt während des Zurücknehmens ein Nachfolger,
+    schreibt er seine Namen erneut (`revertOwnDns()`).
+  - **Ein Wiederholversuch holt nach, was die Netzkarte nicht erreicht hat**
+    (`retryWrite()`): Adressen, Routen, Namen und lokale Dienste.
+  - **Ein aufgegebenes Schreiben der Peers** (nach `PEER_WRITE_MS`) beginnt kein
+    `set` mehr; kommt ein schon begonnenes bei laufendem Tunnel an, wird die
+    neueste Netzkarte darüber geschrieben. `stop()` wartet nicht darauf. Mit dem
+    echten `WgControl` greift vorher dessen eigener 2-s-Abbruch.
   - **Die eigenen Ports des Geräts sind nicht Teil davon.** Für sie gilt weiter
     „policy NOT enforced“ und die Netzkarte.
   - Filter und Peers werden nacheinander und immer mit der neuesten Netzkarte

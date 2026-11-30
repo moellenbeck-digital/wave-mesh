@@ -6,8 +6,9 @@
 # static service list, forwarding through Caddy to stand-in services, the drop
 # for everything else (before the connector ran at all, before the first sync and
 # after it stops), the daemon's forwarding gate at a first login without a
-# control server, after its stop, its restart and a SIGKILL, a policy enforced
-# with iptables-legacy on the connector, a held xtables lock, and a clean stop.
+# control server, after its stop (also while the xtables lock is held), its
+# restart and a SIGKILL, a policy enforced with iptables-legacy on the
+# connector, a held xtables lock, and a clean stop.
 # A second device in the wave does the asking.
 #
 #   ./test/e2e/synology.sh
@@ -15,6 +16,10 @@
 # Needs Docker with compose. Builds the image for the host's architecture.
 # WAVE_SUBNET_PREFIX (default 172.31.250) where that range is taken.
 # WAVE_E2E_KEEP=1 leaves the stack running.
+# WAVE_E2E_LOCK_STOP="20 60" runs only the stops under an xtables lock held that
+# many seconds, once the stack is up, and reports every one before it ends.
+# WAVE_E2E_PLATFORM=linux/amd64 builds the image under test for that platform,
+# to run it emulated; everything around it stays the host's.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -68,9 +73,10 @@ until_ok() { # <what> <command...>
 }
 
 step "image"
-docker build -q -f "$repo/deploy/synology/Dockerfile" -t wave-synology:e2e "$repo" >/dev/null
-docker build -q --build-arg IMAGE=wave-synology:e2e -t wave-e2e-synology:latest "$here/synology" >/dev/null
-ok "built"
+platform=(${WAVE_E2E_PLATFORM:+--platform "$WAVE_E2E_PLATFORM"})
+docker build -q ${platform[@]+"${platform[@]}"} -f "$repo/deploy/synology/Dockerfile" -t wave-synology:e2e "$repo" >/dev/null
+docker build -q ${platform[@]+"${platform[@]}"} --build-arg IMAGE=wave-synology:e2e -t wave-e2e-synology:latest "$here/synology" >/dev/null
+ok "built for $(docker image inspect -f '{{.Os}}/{{.Architecture}}' wave-e2e-synology:latest)"
 
 step "iptables in the image"
 for tool in iptables ip6tables iptables-restore; do
@@ -192,6 +198,75 @@ step "through the tunnel, the connector and Caddy"
 until_ok "ha answers" answers ha "$ha" stub-ha
 until_ok "paperless answers" answers paperless "$paperless" stub-paperless
 
+# The daemon's gate in one family: the drop and both ways into it.
+gate_of() { # <iptables-legacy|ip6tables-legacy>
+  local all
+  all=$(compose exec -T connector "$1-save") &&
+    grep -qx -- '-A WAVE-GATE-wave0 -j DROP' <<<"$all" &&
+    grep -qx -- '-A FORWARD -i wave0 -j WAVE-GATE-wave0' <<<"$all" &&
+    grep -q -- '^-A INPUT -i wave0 .*--ctstate DNAT.* -j WAVE-GATE-wave0$' <<<"$all"
+}
+daemon_peers() { compose exec -T daemon wg show wave0 peers 2>/dev/null | grep -c . || true; }
+
+# One try at the gate waits 10 s for the lock in each family and gives up; the
+# stop has far longer, and must use it. Reports what it found; false where the
+# gate was not shut behind the daemon.
+lock_stop() { # <seconds the lock is held>
+  local held=$1 code=0 since before took v4=open v6=open peers_during="not asked" daemon_id status
+  step "the daemon is stopped while the xtables lock is held for $held s"
+  ungated || fail "a gate before the stop: $(saved)"
+  [[ $(daemon_peers) -gt 0 ]] || fail "no peer before the stop"
+  daemon_id=$(compose ps -q daemon)
+  # Held from the connector's container: the daemon's goes with the stop.
+  compose exec -d connector flock /run/wave/xtables.lock sleep "$held"
+  sleep 1
+  compose exec -T daemon iptables-legacy -w 1 -S >/dev/null 2>&1 || code=$?
+  [[ $code == 4 ]] || fail "the lock is not held (exit $code)"
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  before=$SECONDS
+  compose stop daemon >/dev/null 2>&1 &
+  local stopping=$!
+  # Behind the first try of both families, and with the lock still held.
+  if ((held >= 40)); then
+    sleep 30
+    peers_during=$(daemon_peers)
+    docker inspect -f '{{.State.Running}}' "$daemon_id" | grep -q true || peers_during="daemon gone"
+  fi
+  wait "$stopping" || fail "compose stop"
+  took=$((SECONDS - before))
+  # Whatever the daemon left: the lock may outlast it.
+  while ! compose exec -T connector iptables-legacy -w 1 -S >/dev/null 2>&1; do sleep 1; done
+  gate_of iptables-legacy && v4=shut
+  gate_of ip6tables-legacy && v6=shut
+  status=$(docker inspect -f '{{.State.ExitCode}}' "$daemon_id")
+  printf '  lock %s s: stop took %s s, exit %s, gate IPv4 %s, IPv6 %s, peers 30 s into the stop: %s\n' \
+    "$held" "$took" "$status" "$v4" "$v6" "$peers_during"
+  compose logs --since "$since" daemon 2>&1 | grep -E 'could not be shut|in the time a stop has|peers could not' |
+    cut -c1-220 | sed 's/^/    /' || true
+  local good=1
+  [[ $v4 == shut && $v6 == shut && $status == 0 ]] || good=0
+  ((took >= held - 3 && took < held + 60)) || good=0
+  [[ $peers_during == "not asked" || $peers_during == 0 ]] || good=0
+  compose start daemon >/dev/null 2>&1
+  until_ok "ha answers once the daemon is back" answers ha "$ha" stub-ha
+  ungated || fail "the gate stayed after the policy was applied: $(saved)"
+  if ((good)); then
+    ok "lock held $held s: forwarding from wave0 shut in both families"
+  else
+    printf '  NOT SHUT or not as expected after a lock of %s s\n' "$held"
+    return 1
+  fi
+}
+
+if [[ -n "${WAVE_E2E_LOCK_STOP:-}" ]]; then
+  printf '\n  image under test runs as %s\n' "$(compose exec -T daemon uname -m)"
+  result=0
+  for held in $WAVE_E2E_LOCK_STOP; do lock_stop "$held" || result=1; done
+  ((result == 0)) || fail "a stop under a held lock left forwarding open"
+  printf '\nPASS: every stop under a held xtables lock shut forwarding\n'
+  exit 0
+fi
+
 step "a foreign target behind the NAS network"
 foreign=$(compose exec -T foreign sh -c "ip -4 -o addr show eth0 | awk '{print \$4}' | cut -d/ -f1")
 [[ -n "$foreign" ]] || fail "no address for the foreign target"
@@ -290,6 +365,8 @@ compose unpause control >/dev/null 2>&1
 until_ok "ha answers after a daemon restart" answers ha "$ha" stub-ha
 ungated || fail "the gate stayed after the policy was applied: $(rules)"
 ok "the first netmap's policy opened it"
+
+lock_stop 25 || fail "a stop under a held lock"
 
 step "the daemon is killed while the control server cannot be reached"
 compose pause control >/dev/null 2>&1

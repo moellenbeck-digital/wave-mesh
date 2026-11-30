@@ -37,18 +37,18 @@ services:
     # des Daemons), bleibt sie samt den Freigaben des Connectors, wie sie ist.
     command: ["sh", "-c", "wave-connector guard && exec wave daemon"]
     restart: unless-stopped
-    # Zeit, beim Anhalten je Tunnel eine laufende Netzkarte abzuwarten und die
-    # Sperre zu setzen, auch wenn die iptables-Sperre ununterbrochen gehalten
-    # wird. Schlimmster Fall, je Tunnel nacheinander (stop-time.test.ts):
-    #    10 s  Netzkarte abwarten (STOP_WAIT_MS)
-    #   +20 s  iptables und ip6tables erkennen, falls noch nicht bekannt
-    #   +80 s  Sperre setzen: 2 Familien × 4 Aufrufe × 10 s -- Lesen und
-    #          Schreiben, auf Kerneln ohne conntrack (DSM 7) noch einmal
-    #    +4 s  gelingt das nicht: Peers entfernen, 2 Aufrufe an WireGuard × 2 s
-    #   +94 s  war die Netzkarte nicht fertig: noch einmal 10 s warten, dann
-    #          erneut sperren (80 s) und Peers entfernen (4 s)
-    #   = 208 s; für bis zu 3 Tunnel 624 s, dazu 30 s für DNS und Sockets.
-    # Normal endet der Daemon sofort.
+    # Zeit, beim Anhalten je Tunnel die Sperre zu setzen. Gelingt das nicht
+    # (gehaltene iptables-Sperre), entfernt der Daemon die Peers und versucht es
+    # weiter, bis die Frist abläuft. Schlimmster Fall, je Tunnel nacheinander
+    # (stop-time.test.ts):
+    #   204 s  Frist ab Beginn des Anhaltens (STOP_DEADLINE_MS). Darin: eine
+    #          laufende Netzkarte abwarten, iptables erkennen und die Sperre
+    #          setzen, so oft es passt
+    #    +4 s  danach noch einmal Peers entfernen, 2 Aufrufe an WireGuard × 2 s
+    #   = 208 s; für bis zu 3 Tunnel 624 s, dazu 30 s für DNS, Sockets und das
+    #          Entfernen eines Interfaces, das `wave down` gerade wegnimmt.
+    # Normal endet der Daemon sofort. Wird er früher beendet, kann die Sperre
+    # offen bleiben.
     stop_grace_period: 654s
     network_mode: "service:net"
     depends_on: [net]

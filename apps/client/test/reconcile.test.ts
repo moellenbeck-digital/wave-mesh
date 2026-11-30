@@ -138,6 +138,19 @@ describe("planTakeaway", () => {
     });
   });
 
+  // wireguard-go compresses a zero group; the control server writes it out.
+  test("a compressed and a written-out zero group are the same address", () => {
+    const held = configured({ allowedIps: ["100.64.0.2/32", "fd7a:1::2/128"] });
+    const written = peer({ allowedIps: ["100.64.0.2/32", "fd7a:1:0::2/128"] });
+    expect(planTakeaway(held, netmap([written]))).toBeNull();
+  });
+
+  test("another spelling of an address costs no update of the peer", () => {
+    const held = configured({ allowedIps: ["100.64.0.2/32", "fd7a:1::2/128"] });
+    const written = peer({ allowedIps: ["100.64.0.2/32", "FD7A:1:0:0::0002/128"] });
+    expect(planDeviceUpdate(held, netmap([written]), local).upsert).toEqual([]);
+  });
+
   test("does not take another spelling of an address for a removal", () => {
     const spelled = configured({ allowedIps: ["100.64.0.2/32", "fd7a:1:2::2/128"] });
     const long = peer({ allowedIps: ["100.64.0.2/32", "FD7A:0001:0002::0002/128"] });

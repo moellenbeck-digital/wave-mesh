@@ -1171,3 +1171,167 @@ describe("shutting before a tunnel is made", () => {
     await holdUntilShut({} as LinkBackend, "utun3", () => {});
   });
 });
+
+/** @t172 A stop stays at a gate that does not hold, until its deadline. */
+describe("@t172 a stop while the gate cannot be shut", () => {
+  /** A gate that cannot be shut for the first `locked` tries of the stop. */
+  async function lockedStop(
+    locked: number,
+    options: { stopDeadlineMs?: number; hold?: () => Promise<string | null> } = {},
+  ) {
+    let stopping = false;
+    let tries = 0;
+    const made = harness(() => ({ enforced: true }), 60_000, undefined, {
+      stopDeadlineMs: options.stopDeadlineMs ?? 2_000,
+      hold: () => {
+        if (!stopping) return null;
+        if (options.hold) return options.hold();
+        return ++tries <= locked ? "xtables lock" : null;
+      },
+    });
+    await made.tunnel.apply(netmapWith(rules(80)));
+    stopping = true;
+    return { ...made, tries: () => tries };
+  }
+
+  test("tries again until the lock is gone, and ends with the gate shut", async () => {
+    const { tunnel, gate, events, tries } = await lockedStop(3);
+    await tunnel.stop();
+    expect(tries()).toBe(4);
+    expect(gate.open).toBe(false);
+    expect(events.at(-1)).toBe("hold");
+  });
+
+  test("removes the peers with the first try that fails, not at the end", async () => {
+    const { tunnel, events, peers, logged } = await lockedStop(3);
+    await tunnel.stop();
+    expect(peers.size).toBe(0);
+    expect(events.slice(events.indexOf("hold"), events.indexOf("hold") + 3)).toEqual([
+      "hold",
+      "peers 0",
+      "hold",
+    ]);
+    // Said once, however often it is tried.
+    expect(logged.filter((line) => line.includes("could not be shut (xtables lock)"))).toHaveLength(1);
+  });
+
+  test("gives up at the deadline, with the peers gone, and says so", async () => {
+    const { tunnel, peers, logged, tries } = await lockedStop(Number.POSITIVE_INFINITY, {
+      stopDeadlineMs: 80,
+    });
+    const before = Date.now();
+    await tunnel.stop();
+    expect(Date.now() - before).toBeGreaterThanOrEqual(75);
+    expect(tries()).toBeGreaterThan(2);
+    expect(peers.size).toBe(0);
+    expect(logged).toContain("forwarding from wave0 was not shut in the time a stop has (xtables lock)");
+  });
+
+  test("a try that never returns does not keep the peers", async () => {
+    const { tunnel, peers } = await lockedStop(0, {
+      stopDeadlineMs: 60,
+      hold: () => new Promise<string | null>(() => {}),
+    });
+    await tunnel.stop();
+    expect(peers.size).toBe(0);
+  });
+
+  test("stops trying once a newer tunnel runs on the interface", async () => {
+    const { tunnel, make, gate, peers, tries } = await lockedStop(Number.POSITIVE_INFINITY);
+    const stopping = tunnel.stop();
+    await until(() => tries() >= 2);
+    const fresh = make();
+    await fresh.apply(netmapWith(rules(443), 2));
+    await stopping;
+    const seen = tries();
+    await Bun.sleep(30);
+    // The successor's own writing over may hold once; no retry follows.
+    expect(tries()).toBeLessThanOrEqual(seen + 1);
+    expect(gate.open).toBe(true);
+    expect([...peers]).toEqual(["peer-key"]);
+  });
+
+  test("a netmap that stays unwritten until the deadline costs the peers", async () => {
+    const hung = latch();
+    let calls = 0;
+    const { tunnel, peers, logged } = harness(
+      async () => {
+        if (++calls > 1) await hung.waiting;
+        return { enforced: true };
+      },
+      60_000,
+      undefined,
+      { stopWaitMs: 10, stopDeadlineMs: 60 },
+    );
+    await tunnel.apply(netmapWith(rules(80)));
+    const applying = tunnel.apply(netmapWith(rules(443), 2));
+    await until(() => calls === 2);
+    await tunnel.stop();
+    expect(peers.size).toBe(0);
+    expect(logged.some((line) => line.startsWith("the netmap is still not written"))).toBe(true);
+    hung.release();
+    await applying;
+  });
+});
+
+/** @t172 F8: DNS that lands after the stop, with or without a successor. */
+describe("@t172 name resolution that lands after the stop", () => {
+  test("a late DNS call is taken back where no tunnel followed", async () => {
+    const hung = latch();
+    let asked = false;
+    const { tunnel, linked } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      dns: true,
+      stopWaitMs: 10,
+      configureDns: async () => {
+        asked = true;
+        await hung.waiting;
+      },
+    });
+    const applying = tunnel.apply(netmapWith(rules(80)));
+    await until(() => asked);
+    await tunnel.stop();
+    hung.release();
+    await applying;
+    expect(linked.slice(-2)).toEqual(["dns", "revert dns"]);
+  });
+
+  test("a resolver that was still starting is closed, and the link not told of it", async () => {
+    const { tunnel, link, linked } = harness(() => ({ enforced: true }), 60_000, undefined, { dns: true });
+    let stopping: Promise<void> | undefined;
+    // Asked for right before the resolver is started.
+    Object.assign(link, {
+      resolverEndpoint: () => {
+        stopping = tunnel.stop();
+        return { address: "127.0.0.1", port: 0 };
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80)));
+    await stopping;
+    expect(linked).not.toContain("dns");
+    expect((tunnel as unknown as { dns?: unknown }).dns).toBeUndefined();
+  });
+
+  test("a successor that came during the revert writes its names again", async () => {
+    const hung = latch();
+    let reverting = false;
+    const { tunnel, make, link, linked } = harness(() => ({ enforced: true }), 60_000, undefined, {
+      dns: true,
+    });
+    Object.assign(link, {
+      revertDns: async () => {
+        reverting = true;
+        await hung.waiting;
+        linked.push("revert dns");
+      },
+    });
+    await tunnel.apply(netmapWith(rules(80)));
+    const stopping = tunnel.stop();
+    await until(() => reverting);
+    const fresh = make();
+    await fresh.apply(netmapWith(rules(443), 2));
+    hung.release();
+    await stopping;
+    await until(() => linked.at(-1) === "dns");
+    await fresh.stop();
+  });
+});

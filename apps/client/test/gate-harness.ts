@@ -48,6 +48,9 @@ export function harness(
     read?: () => void | Promise<void>;
     stopWaitMs?: number;
     peerWriteMs?: number;
+    /** How long a stop stays at it, and how soon it tries again; short here. */
+    stopDeadlineMs?: number;
+    stopRetryMs?: number;
     write?: () => void | Promise<void>;
     /** Awaited before the link answers; a call that hangs here is one still under way. */
     setUp?: () => void | Promise<void>;
@@ -155,6 +158,8 @@ export function harness(
       retryMs,
       options.stopWaitMs,
       options.peerWriteMs,
+      options.stopDeadlineMs ?? 60,
+      options.stopRetryMs ?? 5,
     );
   return { tunnel: make(), make, link, events, logged, linked, removed, peers, gate };
 }
