@@ -1,149 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { FilterRule, Netmap } from "@wave/proto";
-import { holdUntilShut, Tunnel } from "../src/engine.ts";
+import { holdUntilShut } from "../src/engine.ts";
 import type { FilterResult, LinkBackend } from "../src/link.ts";
 import { LinuxLink } from "../src/link-linux.ts";
 import type { IptablesNetfilter, IptablesTool } from "../src/netfilter.ts";
-import type { Profile } from "../src/state.ts";
-import type { SetDeviceRequest } from "../src/wgctl.ts";
+import { harness, latch, netmapWith, rules, until } from "./gate-harness.ts";
 
 /** The engine's side of failing closed: order, peers and retries. */
-
-const rules = (port: number): FilterRule[] => [
-  { src: ["10.64.0.2/32"], dst: ["10.64.0.1/32"], ports: [{ proto: "tcp", from: port, to: port }] },
-];
-
-const peerWith = (nodeKey: string) => ({
-  id: nodeKey,
-  nodeKey,
-  discoKey: "d",
-  candidates: [],
-  allowedIps: ["10.64.0.2/32"],
-});
-
-const netmapWith = (
-  packetFilter: FilterRule[] | undefined,
-  version = 1,
-  peerKeys: string[] = ["peer-key"],
-): Netmap =>
-  ({
-    version,
-    self: {
-      ipv4: "10.64.0.1",
-      ipv6: "fd7a::1",
-      dnsName: "nas.w.internal",
-      addresses: ["10.64.0.1/32"],
-      candidates: [],
-    },
-    peers: peerKeys.map(peerWith),
-    relays: [],
-    dns: { suffix: "w.internal", routes: [] },
-    packetFilter,
-  }) as unknown as Netmap;
-
-function harness(
-  answers: () => FilterResult | Promise<FilterResult>,
-  retryMs = 5,
-  setPeers: () => Promise<void> = async () => {},
-  options: {
-    hold?: () => string | null | Promise<string | null>;
-    read?: () => void | Promise<void>;
-    stopWaitMs?: number;
-    peerWriteMs?: number;
-    write?: () => void | Promise<void>;
-    /** Instead of the link of this harness, whose gate and events then stay empty. */
-    link?: LinkBackend;
-  } = {},
-) {
-  const events: string[] = [];
-  const logged: string[] = [];
-  const peers = new Set<string>();
-  /** What the link was asked for besides the gate and the filter. */
-  const linked: string[] = [];
-  /** What the link has done to the gate last: a filter that holds opens it, a hold or a refusal shuts it. */
-  const gate = { open: false, opened: 0 };
-  const fake = {
-    syncFilter: async (_iface: string, wanted: FilterRule[] | null, how?: { keepShut?: boolean }) => {
-      const answer = await answers();
-      const kept = how?.keepShut ? " kept shut" : "";
-      events.push(`filter ${wanted?.[0]?.ports[0]?.from ?? "none"} ${answer.enforced}${kept}`);
-      // Written with the gate left as it is, a filter that holds opens nothing.
-      if (!(how?.keepShut && answer.enforced)) gate.open = answer.enforced;
-      if (gate.open && !how?.keepShut) gate.opened++;
-      return answer;
-    },
-    holdForwarding: async () => {
-      events.push("hold");
-      const problem = (await options.hold?.()) ?? null;
-      if (!problem) gate.open = false;
-      return problem;
-    },
-    setUp: async () => void linked.push("up"),
-    syncAddresses: async () => {
-      linked.push("addresses");
-      return { added: [], removed: [] };
-    },
-    syncRoutes: async () => {
-      linked.push("routes");
-      return { added: [], removed: [] };
-    },
-    revertDns: async () => void linked.push("revert dns"),
-  } as unknown as LinkBackend;
-  const link = options.link ?? fake;
-  const wg = {
-    getDevice: async () => {
-      await options.read?.();
-      return {
-        privateKey: "key",
-        listenPort: 1,
-        peers: [...peers].map((publicKey) => ({
-          publicKey,
-          allowedIps: ["10.64.0.2/32"],
-          persistentKeepalive: 0,
-          lastHandshakeSeconds: 0,
-        })),
-      };
-    },
-    setDevice: async (update: SetDeviceRequest) => {
-      await options.write?.();
-      for (const peer of update.upsert) peers.add(peer.publicKey);
-      for (const key of update.remove) peers.delete(key);
-      events.push(`peers ${peers.size}`);
-    },
-  };
-  const magic = {
-    setPeers,
-    setStunServers: () => {},
-    setRelay: () => {},
-    enableProbing: () => {},
-    endpointForWireguard: () => undefined,
-    close: async () => {},
-  };
-  /** Another tunnel for the same interface, as `down` and `up` make one. */
-  const make = () =>
-    new Tunnel(
-      { interfaceName: "wave0", nodeKey: { privateKey: "key" }, localServices: [] } as unknown as Profile,
-      wg as never,
-      magic as never,
-      1,
-      1280,
-      (message) => void logged.push(message),
-      [],
-      undefined,
-      "wave0",
-      link,
-      false,
-      retryMs,
-      options.stopWaitMs,
-      options.peerWriteMs,
-    );
-  return { tunnel: make(), make, link, events, logged, linked, peers, gate };
-}
-
-const until = async (condition: () => boolean) => {
-  for (let i = 0; i < 200 && !condition(); i++) await Bun.sleep(5);
-  expect(condition()).toBe(true);
-};
 
 describe("a netmap and the forwarding gate", () => {
   test("the filter is in before WireGuard learns a peer", async () => {
@@ -594,15 +456,6 @@ describe("@t172 a stopped tunnel that finishes late", () => {
     await fresh.stop();
   });
 });
-
-/** Something that waits until it is let go. */
-function latch() {
-  let release = () => {};
-  const waiting = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { waiting, release };
-}
 
 /** @t172 What #174 left open: stopping, a netmap that finishes late, removals and the successor. */
 describe("@t172 a netmap still under way when the tunnel is stopped", () => {

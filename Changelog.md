@@ -19,6 +19,12 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 - **Längere Zeit zum Anhalten:** `stop_grace_period` des Daemons auf der Synology steht auf 654 s (vorher 360 s), die
   systemd-Unit bekommt `TimeoutStopSec=654`. Normal endet der Daemon sofort. Bestehende Linux-Installationen bekommen
   den Wert erst mit erneutem `sudo wave install`.
+- **Sperre aus dem Tunnel: Folgepunkte aus der Prüfung von #176 (#177):** Ein Beenden des Daemons (SIGTERM) während
+  `down` wartet jetzt, bis der Tunnel angehalten und gesperrt ist. Ein neuerer Tunnel behält sein Interface, wenn der
+  alte danach angehalten wird oder ein Start scheitert. Ein Schreibzugriff auf die Peers, der erst nach Ablauf der
+  Wartezeit eintrifft, wird überschrieben und hinterlässt keinen veralteten Stand mehr. Was ein später Aufruf des alten
+  Tunnels an Adressen, Routen und DNS ändert, stellt der Nachfolger sofort wieder her. Scheitert das Schreiben der
+  Peers, holt der erneute Versuch auch Adressen, Routen, DNS und lokale Dienste nach.
 
 ---
 

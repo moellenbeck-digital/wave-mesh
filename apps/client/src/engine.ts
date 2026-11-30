@@ -563,6 +563,16 @@ export interface ApplyResult {
  */
 const gateOwners = new Map<string, Tunnel>();
 
+/**
+ * The running tunnel, other than `than`, that has taken the interface `linkName`.
+ * What takes the interface away -- `link.remove` -- is not the business of a
+ * tunnel that is gone while one is there: it would remove the new one's device.
+ */
+export function newerTunnel(linkName: string, than?: Tunnel): Tunnel | undefined {
+  const owner = gateOwners.get(linkName);
+  return owner && owner !== than && owner.isRunning() ? owner : undefined;
+}
+
 /** A write of the device that writes nothing. */
 const NO_UPDATE = (): SetDeviceRequest => ({ upsert: [], remove: [] });
 
@@ -606,6 +616,12 @@ export class Tunnel {
   private stopped = false;
   private stopping?: Promise<void>;
   /**
+   * What a netmap leaves on the link -- addresses, routes, DNS, the local
+   * services -- is not all in: its device write failed, or the link was being
+   * set up when it did. The retry of the device writes it too.
+   */
+  private owed = false;
+  /**
    * The gate was shut by {@link holdBack} and the peers have not been written
    * since. While it is, the peers go in first and the filter -- which opens the
    * gate -- after them: a gate that opened before could stay open for as long as
@@ -636,8 +652,12 @@ export class Tunnel {
 
   /** The running tunnel that has taken this one's interface since, if any. */
   private successor(): Tunnel | undefined {
-    const owner = gateOwners.get(this.linkName);
-    return owner && owner !== this && !owner.stopped ? owner : undefined;
+    return newerTunnel(this.linkName, this);
+  }
+
+  /** False once {@link stop} has been asked for. */
+  isRunning(): boolean {
+    return !this.stopped;
   }
 
   /** Whether the gate of this tunnel's interface is still this tunnel's to touch. */
@@ -695,6 +715,7 @@ export class Tunnel {
         })),
       );
     } catch (error) {
+      this.owed = true;
       await this.holdForUnapplied(netmap);
       throw error;
     }
@@ -705,24 +726,60 @@ export class Tunnel {
     if (netmap.self.candidates.length > 0) this.magic.enableProbing();
     for (const [nodeId, candidates] of [...this.pendingHints]) this.punch(nodeId, candidates);
 
-    const { update, peers, removed } = await this.inTurn(() => this.configureDevice());
+    let written: { update: SetDeviceRequest; peers: number; removed: number };
+    try {
+      written = await this.inTurn(() => this.configureDevice());
+    } catch (error) {
+      // Nothing of the link was done: the retry of the device does it.
+      this.owed = true;
+      throw error;
+    }
+    const { update, peers, removed } = written;
     result.peers = peers;
     result.peersUpserted = update.upsert.length;
     result.peersRemoved = removed + update.remove.length;
 
-    if (this.stopped) return result;
-    await this.link.setUp(this.linkName, this.mtu);
-    if (this.stopped) return result;
-    result.addressesAdded = (await this.link.syncAddresses(this.linkName, desiredAddresses(netmap))).added;
-    if (this.stopped) return result;
-    const routes = await this.link.syncRoutes(this.linkName, desiredRoutes(netmap));
-    result.routesAdded = routes.added;
-    result.routesRemoved = routes.removed;
-    // After the addresses exist: the resolver binds to one of them.
-    if (!this.stopped) await this.syncDns(netmap);
-    await this.updateLocalServices(this.state.localServices);
+    try {
+      await this.syncLink(netmap, result);
+      this.owed = false;
+    } catch (error) {
+      this.owed = true;
+      throw error;
+    }
 
     return result;
+  }
+
+  /**
+   * Interface, addresses, routes, DNS, then the local services: each step only
+   * while the tunnel runs, and after the addresses exist -- the resolver binds
+   * to one of them. `force` has DNS handed to the link again even where the
+   * names did not change: something else may have set it in the meantime.
+   */
+  private async syncLink(netmap: Netmap, result?: ApplyResult, force = false): Promise<void> {
+    if (this.stopped) return;
+    try {
+      await this.link.setUp(this.linkName, this.mtu);
+      if (this.stopped) return;
+      const addresses = await this.link.syncAddresses(this.linkName, desiredAddresses(netmap));
+      if (result) result.addressesAdded = addresses.added;
+      if (this.stopped) return;
+      const routes = await this.link.syncRoutes(this.linkName, desiredRoutes(netmap));
+      if (result) {
+        result.routesAdded = routes.added;
+        result.routesRemoved = routes.removed;
+      }
+      if (!this.stopped) {
+        if (force) this.dnsFingerprint = "";
+        await this.syncDns(netmap);
+      }
+      await this.updateLocalServices(this.state.localServices);
+    } finally {
+      // A call of this tunnel that was still under way when a newer one took
+      // the interface may be the last to change addresses, routes or DNS: the
+      // newer one puts its own back at once.
+      this.successor()?.writeOver();
+    }
   }
 
   /**
@@ -816,7 +873,26 @@ export class Tunnel {
         await this.holdBack("an earlier tunnel wrote to the interface", "the netmap is not in");
       }
       await this.configureDevice();
+      // And the link: a call of the earlier tunnel that was still under way may
+      // have set addresses, routes or DNS of its own netmap. Not left for the
+      // next netmap, which may be hours away.
+      const newest = this.netmap;
+      if (newest && !this.stopped) {
+        this.owed = true;
+        await this.syncLink(newest, undefined, true);
+        this.owed = false;
+      }
     });
+  }
+
+  /** What a retry writes: the device, and the link where {@link owed} says it is not in. */
+  private async retryWrite(): Promise<void> {
+    await this.configureDevice();
+    const netmap = this.netmap;
+    if (this.owed && netmap && !this.stopped) {
+      await this.syncLink(netmap);
+      this.owed = false;
+    }
   }
 
   /** Writes in turn, outside a netmap's arrival; a failure is tried again. */
@@ -908,10 +984,14 @@ export class Tunnel {
    * netmap takes away included. Then throws.
    */
   private async writePeers(netmap: Netmap, takeawayOnly = false): Promise<SetDeviceRequest> {
+    // Set once `within` has given up: the call it leaves behind goes on, and
+    // must not write what it planned from a netmap that is out of date by then.
+    let abandoned = false;
     try {
       return await within(
         (async () => {
           const current = await this.wg.getDevice();
+          if (abandoned) return NO_UPDATE();
           if (this.stopped && !this.ownsGate()) return NO_UPDATE();
           const update =
             takeawayOnly || this.stopped
@@ -930,6 +1010,9 @@ export class Tunnel {
             await this.wg.setDevice(update);
           } finally {
             this.successor()?.writeOver();
+            // It may have arrived after a later write of this tunnel, with or
+            // without a newer tunnel behind it: what it set is written over.
+            if (abandoned) this.writeOver();
           }
           return update;
         })(),
@@ -937,6 +1020,7 @@ export class Tunnel {
         "writing the peers",
       );
     } catch (error) {
+      abandoned = true;
       await this.holdBack("the peers were not written", "the peers are not written");
       throw error;
     }
@@ -952,7 +1036,7 @@ export class Tunnel {
     }
     this.filterRetry = setTimeout(() => {
       this.filterRetry = undefined;
-      this.writeAgain(() => this.configureDevice());
+      this.writeAgain(() => this.retryWrite());
     }, this.filterRetryDelay);
     this.filterRetryDelay = Math.min(this.filterRetryDelay * 2, FILTER_RETRY_MAX_MS);
   }
@@ -1592,7 +1676,12 @@ export async function unwind(
   if (started.tunnel) await started.tunnel.stop().catch((error) => failed("stop the tunnel", error));
   else if (started.magic) await started.magic.close().catch((error) => failed("close the socket", error));
   if (started.linkName) {
-    await link.remove(started.linkName).catch((error) => failed("remove the interface", error));
+    // Not under a newer tunnel of this interface: the device is its own by now.
+    if (newerTunnel(started.linkName, started.tunnel)) {
+      log(`not removing ${started.linkName} after a failed start: a newer tunnel holds it`);
+    } else {
+      await link.remove(started.linkName).catch((error) => failed("remove the interface", error));
+    }
   }
 }
 
