@@ -446,15 +446,52 @@ Umsetzung und Screens: `docs/PRODUCT-COLORS-2026-11-29.md`.
 
 Die PDF `docs/design/wavemesh-design.pdf` ergänzt auf Seite 12 und 13 echte
 GTK-Aufnahmen auf Deutsch und Englisch. Sie dokumentieren die bisherige
-Linux-Tray-Karte; die neue Produktpalette und das Verwaltungsfenster fehlen
-unter Linux weiterhin. Es sind keine Omarchy-/Hyprland-Aufnahmen.
+Linux-Tray-Karte vor der Übertragung des Verwaltungsfensters. Es sind keine
+Omarchy-/Hyprland-Aufnahmen. Den neueren lokalen Stand beschreibt
+[`docs/LINUX-UI-UMSETZUNG.md`](docs/LINUX-UI-UMSETZUNG.md).
 
 Quellen: `docs/design/linux/` (PNG und Prüfergebnisse), Docker-Test unter
 `test/e2e/docker-ui/`. Die Website bietet macOS und Linux als getrennte
-Ansichten an und beschreibt die noch offene Übertragung ausdrücklich.
+Ansichten an; ihre Linux-Bilder beziehen sich auf diesen früheren Teststand.
 
 PDF neu erzeugen: `python3 scripts/build-design-pdf.py` (ReportLab, Pillow,
 fontTools, Brotli). Ausgabe: `output/pdf/wavemesh-design.pdf`; nach Sichtprüfung
 nach `docs/design/wavemesh-design.pdf` übernehmen. Der Generator verwendet die
 Schriften und Aufnahmen dieses Repositories. Die bisherigen elf Seiten bleiben
 als datierter Teststand vom 29.11.2026 erhalten.
+
+
+## Natives Linux-Hauptfenster (30.11.2026)
+
+Linux verwendet jetzt ein persistentes GTK4-Hauptfenster mit derselben
+Aufgabenstruktur wie macOS und Windows: Geräte & Dienste, Freigaben dieses
+Geräts, Diagnose, Einstellungen und Wave hinzufügen. Das Tray-Menü ist kompakt;
+Linksklick oder „wavemesh öffnen“ präsentiert dasselbe Fenster. Schließen und
+Escape verbergen es, der Tunnel läuft weiter. Die bisherige Overlay-Karte wird
+neben dem Hauptfenster nicht mehr erzeugt.
+
+Der Hintergrund, die Sidebar, Auswahl und Aktionen lesen ausschließlich
+`design/product-colors.json`. Die transparente Wortmarke zeigt „wave“ weiß und
+„mesh“ in Produkttürkis. Native GTK-Eingaben, Dropdowns, Listen und Buttons
+liefern die Tastaturbedienung. Strg+F fokussiert die Suche. Fenstergröße zunächst
+1040 × 700, mindestens 780 × 480; der Arbeitsbereich und lange Listen scrollen,
+Sidebar und Wave-Kopf bleiben stehen. Einstellungen sind geräteweit.
+
+Im Freigabebereich markieren Segmente „Im Wave“, „Öffentlich über Pier“ und
+„Zertifikate“ die aktuelle Aufgabe. Die Veröffentlichung erhält eine eigene
+Prüfansicht mit Publikum, öffentlicher Adresse, lokalem Ziel, endgültiger
+Bestätigung und Abbrechen. Verlassen ist ebenfalls zweistufig. Eingaben bleiben
+bei Statusmeldungen und Navigation erhalten. Veraltete Daten werden benannt;
+bei unterbrochener Daemon-Verbindung sind schreibende Aktionen gesperrt.
+
+GTK-Steuerelemente werden anhand ihrer Identität weiterverwendet. Ein
+Strukturwechsel löst den Fokus vor dem Entfernen alter Widgets; Neuzeichnen
+läuft nach dem nativen Signalaufruf. Nur eine explizite Aktualisierung fragt
+Pier-/Zertifikatsdaten ab, da eine Pier-Abfrage eine gemeinsame Zone anlegen kann.
+
+Das Hauptfenster ist eine normale X11-/Wayland-Anwendung mit App-ID `wavemesh`,
+keine bildschirmfüllende Layer-Surface. Die Abnahme in Docker nutzt GTK4/X11;
+Omarchy/Hyprland, Wayland, ein echtes Tray-Panel, Screenreader und VPN-Verbindungen
+brauchen weiterhin einen eigenen Lauf. Die historischen PDF-Seiten bleiben als
+früherer Teststand erhalten; neue Aufnahmen und Prüfergebnisse stehen im
+[Linux-Umsetzungsbericht](docs/LINUX-UI-UMSETZUNG.md).

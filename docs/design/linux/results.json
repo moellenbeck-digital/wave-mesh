@@ -15,9 +15,5 @@
     "German and English native screenshots captured",
     "Escape hides the window; reopening renders the latest empty state"
   ],
-  "limitations": [
-    "No Omarchy/Hyprland compositor",
-    "No real VPN",
-    "No tray bar or screenreader acceptance"
-  ]
+  "limitations": ["No Omarchy/Hyprland compositor", "No real VPN", "No tray bar or screenreader acceptance"]
 }

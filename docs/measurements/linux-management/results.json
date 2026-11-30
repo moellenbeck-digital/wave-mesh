@@ -1,0 +1,19 @@
+{
+  "platform": "linux",
+  "arch": "arm64",
+  "bun": "1.4.2",
+  "backend": "GTK4 / X11 / Xvfb",
+  "layerShellLoaded": false,
+  "checks": [
+    "Window opens on X11 without a layer-shell compositor",
+    "Real mouse click expands the connector's services",
+    "Service click forwards the exact URL (browser opening is intercepted)",
+    "Copy button writes the device DNS name to the real X11 clipboard",
+    "Connection switch emits one command; status refresh emits none",
+    "100 latency updates retain the expanded row and service widgets",
+    "Busy connection switch rejects clicks",
+    "German and English native screenshots captured",
+    "Escape hides the window; reopening renders the latest empty state"
+  ],
+  "limitations": ["No Omarchy/Hyprland compositor", "No real VPN", "No tray bar or screenreader acceptance"]
+}

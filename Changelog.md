@@ -6,6 +6,16 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+---
+
+## ✅ Stable v0.20.0 (30.11.2026)
+
+### Neue Funktionen
+
+- **Linux-Hauptfenster:** Geräte und Dienste, lokale Freigaben, öffentliche Freigaben über Pier, Zertifikate, Diagnose und Updates sind jetzt in einem nativen GTK4-Fenster erreichbar. Die Navigation und Produktfarben folgen der neuen Desktop-Oberfläche. Eingaben bleiben bei Statusmeldungen erhalten; öffentliche Freigaben und das Verlassen eines Waves benötigen eine Bestätigung.
+- **Linux-Bedienung:** Suche mit Strg+F, kopierbare Adressen, auswählbare Diagnosedaten und scrollbare Formulare. Der Tray-Klick öffnet stets dasselbe Fenster; Schließen und Escape lassen den Tunnel weiterlaufen. Deutsch und Englisch sind verfügbar.
+- Docker-Prüfung mit echter GTK4-Oberfläche und kompiliertem ARM64-Client. Omarchy/Hyprland, echte VPN-Verbindungen und Screenreader sind noch nicht abgenommen.
+
 ### Fehlerbehebungen
 
 - iOS-Bedienungstest: Schalter werden vor dem Tippen vollständig zwischen Navigations- und Tab-Leiste gescrollt. So trifft der Test bei zwei Waves nicht versehentlich „Trennen“. Die Prüfungen für unabhängiges Pausieren bleiben erhalten.

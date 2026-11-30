@@ -3669,6 +3669,25 @@ Zwei Dinge sind dort anders als unter Linux, weil die Plattform sie anders löst
   das Item das Menü nicht mehr hält, muss der Austausch in `update()` das alte
   freigeben, sonst bleibt bei jedem Status-Push eines liegen.
 
+**Seit 30.11.2026 ist das Linux-Hauptfenster ein persistentes GTK4-Fenster**
+(`management-gtk.ts`, gemeinsame Abläufe in `management-desktop.ts`). Die
+Plattformweiche `management-window.ts` wählt es aus. Im Tray gibt es die kompakte
+Navigation; kein zweites Gerätefenster. Es ist absichtlich ein gewöhnliches
+Toplevel mit App-ID `wavemesh`, das der Window-Manager kacheln darf. Schließen
+versteckt es. Eine fehlende GTK-Laufzeit bzw. ein fehlendes Display lässt das
+D-Bus-Menü bestehen; `gtk_init_check` darf dabei den Prozess nicht beenden.
+
+Widgets bleiben bei Statusmeldungen erhalten. Strukturänderungen werden per
+Timer nach dem nativen Signal abgearbeitet, nicht aus dessen Callback heraus.
+Vor dem Entfernen fokussierter Widgets wird der Fensterfokus gelöst. Der native
+Docker-Test (`test/e2e/docker-ui/run.sh`) behandelt GTK-Criticals als Fehler und
+prüft auch Formulare, Pier-Bestätigung und das Verlassen. Kein Nachweis für
+Omarchy/Hyprland oder echte VPN-Verbindungen. Details: `docs/LINUX-UI-UMSETZUNG.md`.
+
+Die folgenden Regeln betreffen weiterhin die **bisherige Overlay-Karte** in
+`window-gtk.ts`, nicht das neue Hauptfenster. Die Bibliotheksreihenfolge in
+`gtk.ts` bleibt für diese Karte relevant.
+
 Drei Fallen, die GTK dabei stellt — zwei davon dieselben wie bei Cocoa:
 
 - **Die Ereignisschleife muss von Hand gepumpt werden.** `gtk_main` würde nie

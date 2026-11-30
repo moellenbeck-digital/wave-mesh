@@ -369,6 +369,21 @@ const de: typeof en = {
 
 export const managementWords = (platform: NodeJS.Platform = process.platform): typeof en => {
   const words = locale() === "de" ? de : en;
+  if (platform === "linux")
+    return {
+      ...words,
+      navigation: [
+        words.navigation[0] ?? "",
+        locale() === "de" ? "Freigaben dieses Geräts" : "Sharing from this device",
+        ...words.navigation.slice(2),
+      ],
+      thisMac: locale() === "de" ? "Dieses Gerät · Alle Waves" : "This device · All waves",
+      localDevice: locale() === "de" ? "Dieses Gerät" : "This device",
+      noServices:
+        locale() === "de"
+          ? "Noch keine Dienste in diesem Wave. Wechsle zu Geräte oder gib einen Dienst dieses Geräts frei."
+          : "No services in this wave yet. Switch to Devices or share a service from this device.",
+    };
   if (platform !== "win32") return words;
   return {
     ...words,

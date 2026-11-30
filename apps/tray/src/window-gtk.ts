@@ -122,7 +122,7 @@ export class GtkWindow implements TrayWindow {
     // only handle a compositor has for floating this window instead of tiling
     // it into the session like an editor.
     glib.symbols.g_set_prgname(cstr("wave-tray"));
-    gtk.symbols.gtk_init();
+    if (!gtk.symbols.gtk_init_check()) throw new Error("GTK could not connect to a display");
     this.installCss();
 
     const window = need(gtk.symbols.gtk_window_new(), "a window");

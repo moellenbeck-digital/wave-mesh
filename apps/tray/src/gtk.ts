@@ -53,6 +53,7 @@ export const EDGE = { left: 0, right: 1, top: 2, bottom: 3 } as const;
 export const KEYBOARD = { none: 0, exclusive: 1, onDemand: 2 } as const;
 
 export const gtk = dlopen("libgtk-4.so.1", {
+  gtk_init_check: { args: [], returns: bool },
   gtk_init: { args: [], returns: V },
 
   gtk_window_new: { args: [], returns: P },
@@ -65,8 +66,12 @@ export const gtk = dlopen("libgtk-4.so.1", {
   /** Closing hides the window instead of disposing it, so it can come back. */
   gtk_window_set_hide_on_close: { args: [P, bool], returns: V },
   gtk_window_set_resizable: { args: [P, bool], returns: V },
+  gtk_window_set_focus: { args: [P, P], returns: V },
+  gtk_window_get_focus: { args: [P], returns: P },
   gtk_window_is_active: { args: [P], returns: bool },
 
+  gtk_widget_grab_focus: { args: [P], returns: bool },
+  gtk_widget_set_name: { args: [P, P], returns: V },
   gtk_widget_set_visible: { args: [P, bool], returns: V },
   gtk_widget_set_sensitive: { args: [P, bool], returns: V },
   gtk_widget_get_visible: { args: [P], returns: bool },
@@ -88,6 +93,10 @@ export const gtk = dlopen("libgtk-4.so.1", {
   gtk_box_reorder_child_after: { args: [P, P, P], returns: V },
 
   gtk_label_new: { args: [P], returns: P },
+  gtk_label_set_markup: { args: [P, P], returns: V },
+  gtk_label_set_wrap: { args: [P, bool], returns: V },
+  gtk_label_set_wrap_mode: { args: [P, i32], returns: V },
+  gtk_label_set_mnemonic_widget: { args: [P, P], returns: V },
   gtk_label_set_text: { args: [P, P], returns: V },
   gtk_label_set_xalign: { args: [P, f32], returns: V },
   /** PANGO_ELLIPSIZE_END keeps a long DNS name from stretching the window. */
@@ -100,10 +109,33 @@ export const gtk = dlopen("libgtk-4.so.1", {
   gtk_switch_get_active: { args: [P], returns: bool },
 
   gtk_button_new: { args: [], returns: P },
+  gtk_button_get_child: { args: [P], returns: P },
   gtk_button_set_child: { args: [P, P], returns: V },
   gtk_button_new_from_icon_name: { args: [P], returns: P },
   gtk_button_set_has_frame: { args: [P, bool], returns: V },
 
+  gtk_entry_new: { args: [], returns: P },
+  gtk_editable_set_text: { args: [P, P], returns: V },
+  gtk_editable_get_text: { args: [P], returns: P },
+  gtk_check_button_new_with_label: { args: [P], returns: P },
+  gtk_check_button_set_label: { args: [P, P], returns: V },
+  gtk_check_button_set_active: { args: [P, bool], returns: V },
+  gtk_toggle_button_new: { args: [], returns: P },
+  gtk_toggle_button_set_active: { args: [P, bool], returns: V },
+  gtk_button_set_label: { args: [P, P], returns: V },
+  gtk_drop_down_new_from_strings: { args: [P], returns: P },
+  gtk_drop_down_get_model: { args: [P], returns: P },
+  gtk_drop_down_get_selected: { args: [P], returns: u32 },
+  gtk_drop_down_set_selected: { args: [P, u32], returns: V },
+  gtk_string_list_splice: { args: [P, u32, u32, P], returns: V },
+  gtk_list_box_new: { args: [], returns: P },
+  gtk_list_box_append: { args: [P, P], returns: V },
+  gtk_list_box_remove: { args: [P, P], returns: V },
+  gtk_list_box_select_row: { args: [P, P], returns: V },
+  gtk_list_box_get_selected_row: { args: [P], returns: P },
+  gtk_list_box_row_new: { args: [], returns: P },
+  gtk_list_box_row_set_child: { args: [P, P], returns: V },
+  gtk_list_box_row_get_index: { args: [P], returns: i32 },
   gtk_separator_new: { args: [i32], returns: P },
 
   gtk_event_controller_key_new: { args: [], returns: P },
@@ -122,6 +154,7 @@ export const gtk = dlopen("libgtk-4.so.1", {
   gtk_css_provider_new: { args: [], returns: P },
   // load_from_string requires GTK 4.12; this entry point also works on 4.0–4.10.
   gtk_css_provider_load_from_data: { args: [P, P, FFIType.i64], returns: V },
+  gtk_style_context_remove_provider_for_display: { args: [P, P], returns: V },
   gtk_style_context_add_provider_for_display: { args: [P, P, u32], returns: V },
 });
 
@@ -186,9 +219,13 @@ export const KEY_ESCAPE = 0xff1b;
  * reading whatever happened to be in the register -- so it gets its own helper
  * rather than sharing the void one above.
  */
-export function connectKey(instance: Pointer, handler: (keyval: number) => boolean): JSCallback {
+export function connectKey(
+  instance: Pointer,
+  handler: (keyval: number, modifiers: number) => boolean,
+): JSCallback {
   const callback = new JSCallback(
-    (_controller: unknown, keyval: number) => (handler(Number(keyval)) ? 1 : 0),
+    (_controller: unknown, keyval: number, _keycode: number, modifiers: number) =>
+      handler(Number(keyval), Number(modifiers)) ? 1 : 0,
     { args: [P, u32, u32, u32, P], returns: bool },
   );
   gobject.symbols.g_signal_connect_data(instance, cstr("key-pressed"), callback.ptr, null, null, 0);

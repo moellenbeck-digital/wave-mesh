@@ -1,0 +1,25 @@
+{
+  "environment": "Linux ARM64 / GTK4 / Xvfb X11 / Docker",
+  "checks": [
+    "Native directory opens the exact URL, writes the real clipboard and retains copy feedback through updates",
+    "Ctrl+F searches; 100 status pushes retain entry and list widgets without requests",
+    "Device directory includes this device and expands connector services with a native row click",
+    "Native wave dropdown distinguishes two profiles at the same server without commands",
+    "Private-service draft survives navigation and saves to the selected profile",
+    "Pier publication requires review and explicit confirmation before one IPC write",
+    "Certificate request sends the entered name for the selected profile",
+    "Native update channel and checkbox save device-wide preferences",
+    "Certificates, device-wide settings and labelled connection identity are reachable",
+    "Leaving a wave requires confirmation; cancelling does not remove it",
+    "Joining validates the server, displays the error and sends only a valid URL",
+    "Daemon outage displays stale state and blocks connection writes",
+    "Escape hides and reopening reuses the same native window",
+    "Keyboard focus scrolls service actions into reach at 820 × 520"
+  ],
+  "passed": 14,
+  "limits": [
+    "Fake IPC daemon; no real VPN or publication",
+    "No Hyprland, Omarchy or Wayland compositor",
+    "No screenreader acceptance"
+  ]
+}

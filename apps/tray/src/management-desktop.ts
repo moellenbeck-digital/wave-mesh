@@ -37,6 +37,7 @@ export class DesktopManagement {
     readonly model: ManagementController,
     private readonly openUrl: (url: string) => void,
     private readonly copy: (text: string) => void,
+    private readonly platform: NodeJS.Platform = "win32",
   ) {}
 
   private contextChanged(): void {
@@ -55,7 +56,7 @@ export class DesktopManagement {
     const m = this.model,
       p = m.profile,
       key = m.selected;
-    const words = managementWords("win32");
+    const words = managementWords(this.platform);
     const controls: DesktopControl[] = [];
     const add = (
       id: string,

@@ -19,5 +19,9 @@ export async function createManagementWindow(
     const { WindowsManagementWindow } = await import("./management-win32.ts");
     return new WindowsManagementWindow(model, openUrl);
   }
+  if (platform === "linux") {
+    const { GtkManagementWindow } = await import("./management-gtk.ts");
+    return new GtkManagementWindow(model, openUrl);
+  }
   return null;
 }

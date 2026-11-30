@@ -172,6 +172,7 @@ export class ManagementController {
         throw new Error();
     } catch {
       this.results.set("join", managementWords().invalidServer);
+      this.resultSections.set("join", 1);
       this.changed();
       return;
     }

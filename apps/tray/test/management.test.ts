@@ -213,6 +213,7 @@ test("invalid server and port cause no writes", async () => {
   await model.publish("one", { name: "app", localUrl: "http://localhost:3000", port: "0" });
   expect(calls).toBe(0);
   expect(model.results.get("join")).toContain("URL");
+  expect(model.resultSections.get("join")).toBe(1);
   expect(model.results.get("one")).toContain("65535");
 });
 

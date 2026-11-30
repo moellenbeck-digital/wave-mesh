@@ -46,7 +46,8 @@ kein Dienst geöffnet und keine VPN-Verbindung aufgebaut.
 
 Ausgaben: `tests.log`, `smoke.log`, `results.json`, `linux-de.png`, `linux-en.png`.
 Die PNGs sind unveränderte Aufnahmen des nativen Fensters mit Beispieldaten.
-Sie zeigen den aktuellen Linux-Stand, keine Vorschau des neuen Mac-Layouts.
+Sie dokumentieren die bisherige Overlay-Karte. Das neue Hauptfenster wird
+zusätzlich durch `management-smoke.ts` geprüft (siehe unten).
 
 ### Stand 30.11.2026
 
@@ -56,5 +57,42 @@ Tests übersprungen, keine Fehler; zusätzlich 9 native Bedienungsprüfungen bes
 
 **Grenzen:** Kein Omarchy-/Hyprland-Test, kein Wayland-Layer-Shell, keine reale
 Tray-Leiste, kein Screenreader und kein echter VPN-Tunnel. Linux amd64 wurde in
-diesem Durchlauf nicht geprüft. Die neue Verwaltungsoberfläche und Produktpalette
-sind noch nicht auf Linux übertragen; dafür ist weiterhin Implementierung nötig.
+diesem Durchlauf nicht geprüft. Diese ursprünglichen neun Prüfungen betreffen die frühere Overlay-Karte.
+
+
+## Neues GTK-Hauptfenster
+
+Derselbe Runner führt zusätzlich `management-smoke.ts` aus. Er verwendet echte
+GTK-Controls und X11-Maus-/Tastatureingaben; nur die IPC-Antworten des Daemons
+sind Beispieldaten. Keine echten Netzwerk- oder Veröffentlichungsaktionen.
+Die Screenshots heißen `linux-management-*.png`, der Bericht
+`management-results.json`. `G_DEBUG=fatal-criticals` macht GTK-Criticals zum
+Testfehler. Für Klicks bleibt die Taste über mehrere GTK-Pump-Durchläufe gedrückt;
+GTK kann dadurch Press- und Release-Zustand getrennt verarbeiten.
+
+Geprüft werden Suche mit Strg+F, reale Zwischenablage und genaue Dienstadresse,
+100 Status-Pushes ohne Ersatz der Eingaben/Listen, Wave-Auswahl bei zwei Profilen
+am selben Server, lokale Freigabe mit erhaltenem Entwurf, Pier-Prüfansicht und
+Bestätigung, Zertifikatsanfrage, geräteweite Update-Einstellungen, Abbrechen und
+Bestätigen beim Verlassen, URL-Validierung beim Beitreten, Offline-Sperre,
+Escape/Wiederöffnen und scrollbare Bedienung bei 820 × 520.
+
+Die GTK-Lebenszyklus-Tests unter `apps/tray/test/management-gtk.test.ts` prüfen
+die tatsächliche Plattformweiche und stellen sicher, dass unsichtbare Updates
+keine Widgets aufbauen und keine Netzwerkbefehle auslösen.
+
+
+### Kompilierten Client mitprüfen
+
+Nach `WAVE_BUILD_VERSION=0.19.1+linux-ui.20261130 bun run build:clients`:
+
+```bash
+WAVE_TEST_COMPILED=1 ./test/e2e/docker-ui/run.sh
+```
+
+`compiled-smoke.ts` startet einen lokalen D-Bus-StatusNotifier-Host und das
+kompilierte `wave-linux-arm64` bzw. `wave-linux-amd64` passend zur Container-CPU.
+Es prüft die Registrierung, öffnet über `Activate` das echte Hauptfenster und
+stellt sicher, dass wiederholtes Aktivieren dasselbe Fenster verwendet. Der
+Daemon-Socket fehlt absichtlich; es werden keine Zugangsdaten oder Profile des
+Hosts verwendet. Die Aufnahme heißt `linux-compiled-no-daemon.png`.

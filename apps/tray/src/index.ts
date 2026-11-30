@@ -67,7 +67,14 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
     () => draw(),
   );
   const management = new ManagementController(controller, () => managementWindow?.update());
-  managementWindow = await createManagementWindow(management, (url) => void open(url));
+  managementWindow = await createManagementWindow(management, (url) => void open(url)).catch(
+    (error: unknown) => {
+      // A missing GTK library/display must not remove the D-Bus menu or stop the tunnel.
+      if (process.platform !== "linux") throw error;
+      console.error(error);
+      return null;
+    },
+  );
   const manageMenuId = 30;
   const settingsMenuId = 31;
 
@@ -156,7 +163,7 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
     onActivate: (id) => void activate(id),
     // Legacy card hosts toggle their overlay. A management host uses the
     // compact menu, whose Open action raises its one persistent window.
-    onClick: () => window?.toggle(),
+    onClick: () => (managementWindow ? managementWindow.open() : window?.toggle()),
   }).catch((error: unknown) => {
     console.error(error instanceof UnsupportedPlatform ? error.message : error);
     process.exit(1);
