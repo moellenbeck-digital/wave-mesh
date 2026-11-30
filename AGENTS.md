@@ -2080,7 +2080,7 @@ Was daran festliegt:
     Container (`WAVE_E2E_LOCK_STOP="20 60"` nur diese Probe).
   - **`down` vergisst keinen Tunnel, der noch anhält.** `Daemon.stop()` wartet
     auch auf die, die `down` schon aus ihrem `Runtime` genommen hat
-    (`Daemon.ending`), auf deren Interface-Entfernung danach höchstens 5 s.
+    (`stoppingDone()`), samt dem Entfernen ihres Interfaces.
   - **Nach `stop()` schreibt eine laufende Netzkarte nur noch, was sie
     wegnimmt** – keinen Filter, keinen neuen Peer, keine Adressen, Routen oder
     DNS-Einstellung, die noch nicht begonnen sind. Ein schon begonnenes
@@ -2090,26 +2090,22 @@ Was daran festliegt:
     schon läuft, fängt das zweite Sperren ab.
   - **Ein Interface hat einen Eigentümer** (`gateOwners`), den zuletzt gebauten
     Tunnel, solange er läuft. Der alte fasst dann Sperre, Gerät und DNS nicht
-    mehr an. Was von ihm doch noch ankommt (ein Aufruf, der schon lief:
-    Filter, Peers, Adressen, Routen), schreibt der neue mit seiner Netzkarte neu
-    (`writeOver()`), die Namen eingeschlossen; hat er noch keine, sperrt er. Ein
-    verspätetes `configureDns` oder `revertDns` lässt den neuen seine Namen
-    erneut schreiben (`resolveAgain()`). Adressen und Routen sowie die Namen
-    haben dafür je eine eigene Reihenfolge (`linking`, `resolving`).
+    mehr an. Was von ihm doch noch ankommt (ein Aufruf, der schon lief),
+    schreibt der neue neu (`writeOver()`): Filter, Peers, Adressen, Routen und
+    Namen; hat er noch keine Netzkarte, sperrt er.
   - **Auch das Interface wird dem Nachfolger nicht weggenommen**
-    (`removeInterface()`): nicht, wenn ein neuerer Tunnel läuft, und nicht, wenn
-    ein neuerer Start es schon an sich genommen hat, aber noch keinen Tunnel
-    hat. Läuft die Entfernung bereits, wartet der neue Start sie ab und sperrt
-    danach neu — `link.remove()` nimmt die Sperre mit. Auf macOS ist der Schlüssel
-    der gewünschte Name, nicht das `utun`.
-  - **Ein Wiederholversuch holt nach, was die Netzkarte nicht erreicht hat**:
-    scheiterte sie vor oder an den Peers, setzt er danach Adressen, Routen,
-    Namen und lokale Dienste.
-  - **Ein aufgegebenes Schreiben der Peers ist nicht vergessen.** Nach
-    `PEER_WRITE_MS` beginnt es kein `set` mehr; ein schon begonnenes wird beim
-    Anhalten abgewartet (`allWritten()`), und kommt es im laufenden Betrieb an,
-    wird die neueste Netzkarte darüber geschrieben. Mit dem echten `WgControl`
-    greift vorher dessen eigener 2-s-Abbruch.
+    (`newerTunnel()`, bei `down` und bei einem gescheiterten Start). Ein neuer
+    Start, der noch keinen Tunnel gebaut hat, zählt dabei nicht.
+  - **Namen, die nach `stop()` ankommen**, werden zurückgenommen: ein Resolver,
+    der noch startete, wird geschlossen, ein verspätetes `configureDns` wird
+    rückgängig gemacht. Kommt während des Zurücknehmens ein Nachfolger,
+    schreibt er seine Namen erneut (`revertOwnDns()`).
+  - **Ein Wiederholversuch holt nach, was die Netzkarte nicht erreicht hat**
+    (`retryWrite()`): Adressen, Routen, Namen und lokale Dienste.
+  - **Ein aufgegebenes Schreiben der Peers** (nach `PEER_WRITE_MS`) beginnt kein
+    `set` mehr; kommt ein schon begonnenes bei laufendem Tunnel an, wird die
+    neueste Netzkarte darüber geschrieben. `stop()` wartet nicht darauf. Mit dem
+    echten `WgControl` greift vorher dessen eigener 2-s-Abbruch.
   - **Die eigenen Ports des Geräts sind nicht Teil davon.** Für sie gilt weiter
     „policy NOT enforced“ und die Netzkarte.
   - Filter und Peers werden nacheinander und immer mit der neuesten Netzkarte

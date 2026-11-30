@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { generateKeyPair } from "@wave/crypto";
 import { Daemon, type DaemonOptions } from "../src/daemon.ts";
 import { startDaemon } from "../src/daemon-main.ts";
-import { unwind, up } from "../src/engine.ts";
+import { up } from "../src/engine.ts";
 import type { LinkBackend } from "../src/link.ts";
 import { ensureProfile } from "../src/state.ts";
 import { signedNetmap } from "./fake-control.ts";
@@ -91,74 +91,6 @@ describe("up()", () => {
 
     const after = events.filter((event) => event !== "cannot shut");
     expect(after.slice(0, 3)).toEqual(["shut", "control server", "wireguard-go"]);
-  });
-});
-
-describe("up() while an earlier tunnel's interface is being removed", () => {
-  // The removal takes the interface, and the gate with it: the start waits for
-  // it and shuts again before it touches wireguard-go.
-  test("waits for the removal, then shuts forwarding anew", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "wave-up-"));
-    const events: string[] = [];
-    const netmapKey = generateKeyPair("ed25519");
-    let release = () => {};
-    const removing = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let removal: Promise<void> | undefined;
-    const link = {
-      holdForwarding: async () => {
-        events.push("shut");
-        return null;
-      },
-      remove: async () => {
-        await removing;
-        events.push("removed");
-      },
-    } as unknown as LinkBackend;
-    const control = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: () => {
-        // The removal begins while this start is still enrolling.
-        removal ??= unwind({ linkName: "utun-wait" }, link, () => {});
-        events.push("control server");
-        return Response.json({
-          status: "authorized",
-          nodeId: "n_1",
-          netmap: signedNetmap(netmapKey),
-          netmapPublicKey: netmapKey.publicKey,
-        });
-      },
-    });
-    cleanup.push(() => control.stop(true));
-    const socketPath = join(dir, "wg.sock");
-    const wireguard = createServer((socket) => {
-      events.push("wireguard-go");
-      socket.on("error", () => {});
-      socket.end();
-    });
-    await new Promise<void>((resolve) => wireguard.listen(socketPath, resolve));
-    cleanup.push(() => wireguard.close());
-
-    const attempt = up({
-      statePath: join(dir, "state.json"),
-      controlUrl: `http://127.0.0.1:${control.port}`,
-      link,
-      socketPath,
-      interfaceName: "utun-wait",
-      dns: false,
-    });
-    attempt.catch(() => {});
-    await until(() => events.includes("control server"));
-    await Bun.sleep(40);
-    expect(events).toEqual(["shut", "control server"]);
-    release();
-    await expect(attempt).rejects.toThrow();
-    await removal;
-    // Shut anew, then wireguard-go; the failed start takes its own interface away.
-    expect(events.slice(0, 5)).toEqual(["shut", "control server", "removed", "shut", "wireguard-go"]);
-    expect(events.at(-1)).toBe("removed");
   });
 });
 

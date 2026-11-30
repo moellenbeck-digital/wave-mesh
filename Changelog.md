@@ -19,14 +19,20 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 - **Anhalten bei gehaltener iptables-Sperre (#172):** Der Daemon versucht bis zu 204 s je Tunnel, die Sperre zu
   setzen, und entfernt ab dem ersten Fehlschlag die Peers. Bisher gab er nach einem Versuch auf und endete mit offener
   Weiterleitung.
-- **`down` und `up` kurz hintereinander (#177):** Ein Beenden während `wave down` wartet auf dessen Sperre. Der alte
-  Tunnel entfernt kein Interface mehr, das ein neuer übernommen hat, und was er verspätet an Adressen, Routen oder DNS
-  setzt, schreibt der neue erneut. Ein verspätet ankommendes Schreiben der Peers wird abgewartet oder überschrieben.
+- **Verspätete Namensauflösung beim Anhalten (#172):** DNS-Einstellungen, die erst nach dem Anhalten eines Tunnels
+  ankommen, werden zurückgenommen, und ein noch startender Resolver wird geschlossen. Übernimmt währenddessen ein neuer
+  Tunnel das Interface, schreibt er seine Namen erneut.
 - **Kernel ohne conntrack-Match:** Die Sperre gilt nicht mehr als gesetzt, wenn eine `nat`-Regel auf die Maschine
   selbst führt oder `nat` nicht lesbar ist. Verschiedene Schreibweisen derselben IPv6-Adresse gelten als gleich.
 - **Längere Zeit zum Anhalten:** `stop_grace_period` des Daemons auf der Synology steht auf 654 s (vorher 360 s), die
   systemd-Unit bekommt `TimeoutStopSec=654`. Normal endet der Daemon sofort. Bestehende Linux-Installationen bekommen
   den Wert erst mit erneutem `sudo wave install`.
+- **Sperre aus dem Tunnel: Folgepunkte aus der Prüfung von #176 (#177):** Ein Beenden des Daemons (SIGTERM) während
+  `down` wartet jetzt, bis der Tunnel angehalten und gesperrt ist. Ein neuerer Tunnel behält sein Interface, wenn der
+  alte danach angehalten wird oder ein Start scheitert. Ein Schreibzugriff auf die Peers, der erst nach Ablauf der
+  Wartezeit eintrifft, wird überschrieben und hinterlässt keinen veralteten Stand mehr. Was ein später Aufruf des alten
+  Tunnels an Adressen, Routen und DNS ändert, stellt der Nachfolger sofort wieder her. Scheitert das Schreiben der
+  Peers, holt der erneute Versuch auch Adressen, Routen, DNS und lokale Dienste nach.
 
 ---
 
