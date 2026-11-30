@@ -440,3 +440,21 @@ pro Ereignis liefert, ergänzt die Oberfläche keine erfundenen Zeiten.
    mobilen Farbmodi prüfen. Windows braucht zusätzlich einen echten Lauf.
 
 Umsetzung und Screens: `docs/PRODUCT-COLORS-2026-11-29.md`.
+
+
+### Linux-Teststand im Styleguide · 30.11.2026
+
+Die PDF `docs/design/wavemesh-design.pdf` ergänzt auf Seite 12 und 13 echte
+GTK-Aufnahmen auf Deutsch und Englisch. Sie dokumentieren die bisherige
+Linux-Tray-Karte; die neue Produktpalette und das Verwaltungsfenster fehlen
+unter Linux weiterhin. Es sind keine Omarchy-/Hyprland-Aufnahmen.
+
+Quellen: `docs/design/linux/` (PNG und Prüfergebnisse), Docker-Test unter
+`test/e2e/docker-ui/`. Die Website bietet macOS und Linux als getrennte
+Ansichten an und beschreibt die noch offene Übertragung ausdrücklich.
+
+PDF neu erzeugen: `python3 scripts/build-design-pdf.py` (ReportLab, Pillow,
+fontTools, Brotli). Ausgabe: `output/pdf/wavemesh-design.pdf`; nach Sichtprüfung
+nach `docs/design/wavemesh-design.pdf` übernehmen. Der Generator verwendet die
+Schriften und Aufnahmen dieses Repositories. Die bisherigen elf Seiten bleiben
+als datierter Teststand vom 29.11.2026 erhalten.

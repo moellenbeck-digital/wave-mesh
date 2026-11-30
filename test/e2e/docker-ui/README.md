@@ -21,3 +21,40 @@ docker run --rm -v "$PWD:/repo" \
 Die Host-Abhängigkeiten werden nicht durch Linux-Pakete überschrieben.
 Der Test braucht keine privilegierten Container und keinen Zugriff auf das
 Display des Hosts. Die fehlende AT-SPI-Verbindung im Container ist erwartbar.
+
+## Bedienung und Screenshots
+
+```bash
+./test/e2e/docker-ui/run.sh
+# Optional: eigenes Ausgabeverzeichnis
+./test/e2e/docker-ui/run.sh "$PWD/output/linux-docker-2026-11-30"
+```
+
+Der Runner baut das UI-Image und verwendet dieselben vorhandenen Linux-Volumes
+wie oben. Repository und Abhängigkeiten werden nur lesend eingebunden; nur das
+Ausgabeverzeichnis ist beschreibbar. Der Testcontainer hat kein Netzwerk und
+keine zusätzlichen Capabilities. GTK-Barrierefreiheit ist für diesen Test
+deaktiviert; eine Screenreader-Abnahme ist damit ausdrücklich nicht verbunden.
+
+Er führt die Tray-Tests mit aktiviertem nativen GTK-Test aus. `smoke.ts` bedient
+anschließend die echte GTK-Oberfläche über X11-Mauseingaben (`xdotool`): Dienste
+aufklappen, URL weitergeben, Gerätenamen in die echte Zwischenablage kopieren,
+Verbindung umschalten, gesperrten Schalter prüfen und mit Escape schließen.
+100 Latenzupdates müssen die aufgeklappte Zeile samt Widgets erhalten. Browser-
+und Verbindungsaktionen werden in lokalen Callbacks aufgezeichnet; es wird
+kein Dienst geöffnet und keine VPN-Verbindung aufgebaut.
+
+Ausgaben: `tests.log`, `smoke.log`, `results.json`, `linux-de.png`, `linux-en.png`.
+Die PNGs sind unveränderte Aufnahmen des nativen Fensters mit Beispieldaten.
+Sie zeigen den aktuellen Linux-Stand, keine Vorschau des neuen Mac-Layouts.
+
+### Stand 30.11.2026
+
+Ausgeführt unter Docker Desktop auf einem ARM-Mac: Linux arm64, Bun 1.4.2,
+Debian Bookworm, GTK 4.8.3, Xvfb/X11. 178 Tests bestanden, 13 plattformspezifische
+Tests übersprungen, keine Fehler; zusätzlich 9 native Bedienungsprüfungen bestanden.
+
+**Grenzen:** Kein Omarchy-/Hyprland-Test, kein Wayland-Layer-Shell, keine reale
+Tray-Leiste, kein Screenreader und kein echter VPN-Tunnel. Linux amd64 wurde in
+diesem Durchlauf nicht geprüft. Die neue Verwaltungsoberfläche und Produktpalette
+sind noch nicht auf Linux übertragen; dafür ist weiterhin Implementierung nötig.
