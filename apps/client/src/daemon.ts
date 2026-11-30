@@ -26,7 +26,7 @@ import {
 } from "@wave/ipc";
 import { ControlClient } from "./api.ts";
 import { certPaths, dueCertificates, issueCertificate, namesOf } from "./certs.ts";
-import { up as bringUp, type EngineOptions, type Tunnel } from "./engine.ts";
+import { up as bringUp, type EngineOptions, newerTunnel, type Tunnel } from "./engine.ts";
 import {
   chooseCertificate,
   ExposeListeners,
@@ -189,6 +189,8 @@ export class Daemon {
   /** Keyed by profile name, in the order the state file lists them. */
   private readonly runtimes = new Map<string, Runtime>();
   private readonly changingLocalServices = new Set<string>();
+  /** The stops of tunnels that are under way; see {@link stopTunnel}. */
+  private readonly stopping = new Set<Promise<void>>();
   /** Daemon-level lines, the ones that belong to no single tunnel. */
   private readonly events: string[] = [];
   private readonly watchers = new Set<(status: Status) => void>();
@@ -529,9 +531,32 @@ export class Daemon {
     void this.publish();
   }
 
-  private async stopTunnel(tunnel: Tunnel): Promise<void> {
+  /**
+   * Stops the tunnel and takes its interface away -- unless a newer tunnel has
+   * the interface by now, whose device that would be. Every stop under way is
+   * remembered until it is done: a `down` has already forgotten its tunnel, and
+   * {@link stop} must still wait for the last thing it does to the gate.
+   */
+  private stopTunnel(tunnel: Tunnel): Promise<void> {
+    const stopping = this.haltTunnel(tunnel);
+    this.stopping.add(stopping);
+    const forget = () => void this.stopping.delete(stopping);
+    stopping.then(forget, forget);
+    return stopping;
+  }
+
+  private async haltTunnel(tunnel: Tunnel): Promise<void> {
     await tunnel.stop();
+    if (newerTunnel(tunnel.linkName, tunnel)) {
+      this.log(`not removing ${tunnel.linkName}: a newer tunnel holds it`);
+      return;
+    }
     await (this.options.link ?? platformLink()).remove(tunnel.linkName).catch(() => {});
+  }
+
+  /** Waits for every stop of a tunnel that is under way, those that failed included. */
+  private async stoppingDone(): Promise<void> {
+    while (this.stopping.size > 0) await Promise.allSettled([...this.stopping]);
   }
 
   async down(wanted?: string): Promise<Notice | null> {
@@ -1401,7 +1426,11 @@ export class Daemon {
     this.server?.close();
     // Before the tunnels: a retry timer left behind would keep the process alive.
     for (const runtime of this.runtimes.values()) runtime.cancel?.abort();
+    // A `down` that is stopping its tunnel -- SIGTERM arrives during it -- has
+    // forgotten the tunnel already; its last hold on the gate is waited for here.
+    await this.stoppingDone();
     for (const runtime of this.runtimes.values()) await runtime.expose?.close();
     for (const runtime of this.runtimes.values()) await runtime.tunnel?.stop();
+    await this.stoppingDone();
   }
 }
