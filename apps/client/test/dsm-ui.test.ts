@@ -520,3 +520,105 @@ describe("connecting and disconnecting", () => {
     expect(daemon.sent).toEqual([]);
   });
 });
+
+describe("DSM management actions", () => {
+  const current = () =>
+    Status.parse({
+      ...status([UP]),
+      daemon: {
+        version: "0.20.0",
+        platform: "linux-x64",
+        capabilities: ["private-services", "service-probe"],
+      },
+    });
+  test("requires the same DSM admin, token and origin for new actions", async () => {
+    const daemon = fakeDaemon(current);
+    const body = { command: "serve", id: UP.id, name: "docs", localUrl: "http://127.0.0.1:8000" };
+    for (const [changes, code] of [
+      [{ synoToken: null }, 401],
+      [{ secFetchSite: "cross-site" }, 403],
+      [{ contentType: "text/plain" }, 415],
+    ] as const) {
+      expect((await handle(post("/api/manage", body, changes), deps(daemon.connect))).status).toBe(code);
+    }
+    expect(
+      (await handle(post("/api/manage", body), deps(daemon.connect, { isAdmin: () => false }))).status,
+    ).toBe(403);
+    expect(daemon.sent).toEqual([]);
+  });
+  test("rejects shell hooks, unknown commands, missing publication review and unknown profiles", async () => {
+    const daemon = fakeDaemon(current);
+    for (const body of [
+      { command: "cert", id: UP.id, name: "", hook: "touch /tmp/root" },
+      { command: "login", controlUrl: "https://evil.example" },
+      { command: "expose", id: UP.id, name: "docs", localUrl: "http://localhost:8000" },
+      { command: "serve", id: "another-wave", name: "docs", localUrl: "http://localhost:8000" },
+      { command: "update", install: true, url: "https://evil.example/binary" },
+    ])
+      expect((await handle(post("/api/manage", body), deps(daemon.connect))).status).toBe(400);
+    expect(daemon.sent.filter((r) => r.command !== "status")).toEqual([]);
+    expect(daemon.open).toBe(0);
+  });
+  test("routes a private share to the selected enrolment", async () => {
+    const daemon = fakeDaemon(current, { serve: { type: "local-services", services: [] } });
+    const res = await handle(
+      post("/api/manage", {
+        command: "serve",
+        id: UP.id,
+        name: "paperless",
+        localUrl: "http://127.0.0.1:8000",
+      }),
+      deps(daemon.connect),
+    );
+    expect(res.status).toBe(200);
+    expect(daemon.sent.at(-1)).toEqual({
+      command: "serve",
+      controlUrl: UP.id,
+      name: "paperless",
+      localUrl: "http://127.0.0.1:8000",
+    });
+    expect(daemon.open).toBe(0);
+  });
+  test("rechecks pier permission before a public mutation", async () => {
+    const daemon = fakeDaemon(current, {
+      exposed: {
+        type: "exposed-list",
+        list: { controlUrl: UP.controlUrl, allowed: false, zone: "pier.example", pier: null, names: [] },
+      },
+    });
+    expect(
+      (
+        await handle(
+          post("/api/manage", {
+            command: "expose",
+            id: UP.id,
+            name: "docs",
+            localUrl: "http://localhost:8000",
+            confirmed: true,
+          }),
+          deps(daemon.connect),
+        )
+      ).status,
+    ).toBe(400);
+    expect(daemon.sent.some((r) => r.command === "expose")).toBe(false);
+  });
+  test("filters certificates by enrolment and never returns hooks or key paths", async () => {
+    const cert = {
+      controlUrl: UP.controlUrl,
+      name: "nas.example",
+      notAfter: "2027-01-01",
+      renewAt: "2026-12-15",
+      keyPath: "/secret/key.pem",
+      chainPath: "/secret/cert.pem",
+      hook: "private-command",
+    };
+    const daemon = fakeDaemon(current, {
+      certs: { type: "certs", certs: [cert, { ...cert, profileId: "second-wave", name: "other.example" }] },
+    });
+    const res = await handle(post("/api/manage", { command: "certs", id: UP.id }), deps(daemon.connect));
+    expect(res.body).toContain("nas.example");
+    expect(res.body).not.toContain("other.example");
+    expect(res.body).not.toContain("/secret");
+    expect(res.body).not.toContain("private-command");
+  });
+});

@@ -495,3 +495,16 @@ Omarchy/Hyprland, Wayland, ein echtes Tray-Panel, Screenreader und VPN-Verbindun
 brauchen weiterhin einen eigenen Lauf. Die historischen PDF-Seiten bleiben als
 früherer Teststand erhalten; neue Aufnahmen und Prüfergebnisse stehen im
 [Linux-Umsetzungsbericht](docs/LINUX-UI-UMSETZUNG.md).
+
+### DSM-Arbeitsbereich
+
+Die Synology-Oberfläche verwendet dieselben Aufgaben wie die Desktop-App:
+Dienste, Geräte, Freigaben, Verbindung, Zertifikate, Diagnose und Einstellungen.
+Die persistenten Dialoge bleiben vom austauschbaren Status getrennt, damit
+Aktualisierungen keine Eingaben verwerfen. Formulare sind pro Wave getrennt.
+`dsm-ui-view.ts` bezieht Hell-/Dunkel-Farben direkt aus
+`design/product-colors.json`; die Wortmarke nutzt die transparenten Desktop-
+Ressourcen. Keine eigene DSM-Palette. Die kompakte Seitenleiste wird bei schmalen
+Fenstern zu einer umbrechenden Navigation. Öffnen eines Dienstes verwendet die
+Verbindung des Browser-Geräts; der NAS-Status ist keine Aussage über diese
+Verbindung oder die Anmeldung der Anwendung.

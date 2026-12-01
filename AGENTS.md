@@ -4031,7 +4031,9 @@ Quellen stehen in [`docs/DSM.md`](docs/DSM.md). Was daran Absicht ist:
   Paketzentrum das Paket nicht als abgestürzt zeigt). Vor dem Entfernen des
   Pakets gehört `setup uninstall` ausgeführt; `preuninst` sagt es nur. Die
   Konten, die `wave` bedienen dürfen, gehören in die DSM-Gruppe `wave`.
-  **Nicht auf echter Hardware geprüft**, siehe „Abnahme“ in `docs/DSM.md`.
+  **Installation und Tunnel auf einer DS920+ geprüft**; vollständige
+  Dialogbedienung, Neustart und Zertifikatszuweisung bleiben offen, siehe
+  „Abnahme“ in `docs/DSM.md`.
 - **Das Paket läuft in `release.yml` vor der macOS-Signierung**, und
   `scripts/sign-macos.py` kennt die SPKs beim Neuschreiben von `SHA256SUMS`:
   ein Neuschreiben, das nur die sechs Archive kennt, ließe sie stillschweigend

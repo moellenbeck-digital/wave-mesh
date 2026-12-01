@@ -4,6 +4,67 @@ Das Installationspaket (SPK) und die Zertifikatsablage für DSM. Gebaut wird mit
 `bun scripts/build-spk.ts [dist]` nach `scripts/build-clients.sh --package`;
 im Release übernimmt das `release.yml`.
 
+## Neue Dialogführung ab 0.21.0
+
+Der Stable-Release 0.21.0 enthält die folgende Oberfläche. Die unten
+beschriebene Hardwareprüfung erfolgte mit der lokalen Vorabfassung
+0.20.1-develop.1 vom 01.12.2026.
+
+Die DSM-Oberfläche übernimmt die Aufgabenstruktur von macOS/Linux:
+**Dienste**, **Geräte**, **Freigaben dieser DiskStation**, **Verbindung & Identität**,
+**Zertifikate**, **Diagnose** und **Einstellungen**. Der Wave wird einmal
+gewählt; Suche, private Formularentwürfe und öffentliche Formularentwürfe
+bleiben beim Aktualisieren erhalten und sind je Wave getrennt.
+**Einem Wave beitreten** ist ein eigener Navigationspunkt; Entfernen liegt
+mit Rückfrage bei der Verbindung. Die Produktfarben werden unmittelbar aus
+`design/product-colors.json` gelesen; beide transparenten Wortmarken kommen
+aus derselben Ressource wie auf dem Desktop. Der Systemmodus bestimmt Hell/Dunkel.
+
+Private Freigaben verwenden `serve`/`unserve`, öffentliche Veröffentlichungen
+`expose`/`unexpose`. Die öffentliche Freigabe zeigt Name und Ziel in einer
+Bestätigung; die DSM-API prüft vor der Mutation erneut die Pier-Berechtigung.
+Zertifikate können angefordert, erneuert und aufgelistet werden; private
+Schlüssel, Dateipfade und Shell-Hooks werden nicht an den Browser geliefert.
+Updates erlauben das Umschalten der Automatik und die Installation eines vom
+Daemon geprüften Angebots. Die Zuweisung eines Zertifikats zu einem DSM-Dienst
+bleibt eine Aufgabe der DSM-Systemsteuerung.
+
+Auch die neuen Aktionen verlangen DSM-Token, bestätigte Sitzung und
+Administratorrechte. `/api/manage` akzeptiert ausschließlich die für diese
+Dialoge definierten JSON-Befehle, keine beliebigen IPC-Kommandos, Shell-Hooks
+oder Download-Adressen. Jede Aktion prüft den ausgewählten Profileintrag.
+Statusabfragen überlappen sich nicht und pausieren bei verstecktem Browser-Tab
+sowie während Mutationen. Verbindungswege beschreiben Geräte, nicht die
+Verfügbarkeit oder Anmeldung ihrer Anwendungen. Ein Klick auf „Öffnen“ läuft
+auf dem Gerät des Browsers, das selbst Wave-Zugriff benötigt.
+
+**Prüfstand:** 2324 Tests bestanden, drei native GTK-Tests auf macOS übersprungen;
+Typecheck und Lint ohne Fehler. Browserprüfungen deckten 1440/390 Pixel,
+Deutsch/Englisch, Hell/Dunkel, Suche, Aktualisierung, Wave-Wechsel mit getrennten
+Entwürfen, private Freigaben und abgebrochene öffentliche Veröffentlichungen ab.
+Dabei kamen ein NAS-Status-Snapshot und simulierte DSM-Sitzungen/Aktionen zum
+Einsatz. Das kompilierte x86_64-Binary lief zusätzlich im isolierten
+Linux-Container: Versionsausgabe, deutsche CGI-Seite (HTTP 200) und Ablehnung
+einer unangemeldeten Verwaltungsanfrage (HTTP 401).
+
+**Auf der DS920+ installiert am 01.12.2026:** Das lokale x86_64-SPK
+`0.20.1-develop.1` wurde nach erneuter LAN-Verbindung mit `synopkg install`
+installiert und über `scripts/setup` aktiviert. Paketversion `0.20.1-1001`,
+Binary und laufender Daemon `0.20.1-develop.1`; systemd `active`, `running`
+und `enabled`. Die SHA-256-Summe des installierten Binarys stimmt mit dem
+geprüften Build überein. Das Profil und die Adresse `10.160.0.104` blieben
+erhalten; der Relay war verbunden und ein HTTPS-GET über die Wave-Adresse
+eines Dienstes lieferte HTTP 200 mit gültiger TLS-Prüfung. Die echte DSM-Seite
+lieferte HTTP 200 mit Navigation, neuen Formularen und Produktfarben;
+`POST /api/manage` ohne Sitzung wurde mit HTTP 401 abgewiesen. Die
+Paperless-Container liefen unverändert weiter. Paketdateien, Konfiguration
+und Unit wurden vorher rootgeschützt unter
+`/volume1/wavemesh-backup-20261201-before-dsm-ui` gesichert.
+Die direkte Sichtprüfung in einer angemeldeten DSM-Browsersitzung bleibt
+offen: Die Browseranbindung verweigerte die Navigation wegen fehlender
+Netzwerkrichtlinie. Neue Freigaben, Zertifikatsausstellung und ein kompletter
+NAS-Neustart wurden bei dieser Installation nicht ausgelöst.
+
 ## Inbetriebnahme ohne SSH
 
 1. Das SPK für die Architektur des NAS im **Paketzentrum → Manuelle
@@ -59,6 +120,37 @@ Zertifikatsablage sind noch offen — siehe „Abnahme“.
 DSM bietet diesem Client derzeit keine Schnittstelle für die Weiterleitung
 einzelner DNS-Zonen an den Wave-Resolver; `wave status` meldet deshalb, dass
 Wave-interne Namen auf dem NAS nicht automatisch aufgelöst werden.
+
+**Release-Upgrade vom 30.11.2026:** Auf derselben DS920+ mit DSM
+7.4.1-90080 Update 2 wurde das veröffentlichte x86_64-SPK `0.20.0-3000`
+nach Prüfung seiner SHA-256-Summe installiert. Zuvor lagen Paket
+`0.18.0-1004`, Binary `0.18.0-develop.4` und laufender Daemon `0.17.0`
+auseinander. Nach `synopkg install` und erneutem `scripts/setup` melden
+Binary und Daemon beide `0.20.0`; Paketstatus `running`, systemd `active`
+und `enabled`. Die ausführbaren Dateien gehören root, der Steuersocket
+`wave-pkg:wave` mit Modus 660. Die Stop-Frist der Unit beträgt 654 Sekunden.
+Die vorher gesicherte Anmeldung blieb erhalten. Ein HTTPS-GET über die
+Wave-Dienstadresse antwortete mit HTTP 200 und regulärer TLS-Prüfung;
+wegen der oben beschriebenen DNS-Grenze wurde der Name mit `curl --resolve`
+explizit auf die Dienstadresse aufgelöst. Die DSM-Seite lieferte HTTP 200,
+ihre Status-API ohne Sitzung HTTP 401. Eine neue DSM-API-Anmeldung wurde
+mit Fehlercode 403 abgewiesen; die angemeldete Oberfläche wurde in diesem
+Durchlauf deshalb nicht erneut abgenommen. NAS-Neustart, Zertifikatszuweisung
+und private Dienstfreigaben wurden dabei nicht getestet. Die vorhandenen
+Paperless-Container liefen während des Upgrades weiter.
+
+**SSH-Schlüssel und DSM-ACLs:** Auf dieser DiskStation verweigerte sshd den
+korrekten öffentlichen Schlüssel trotz Modus 700/600 für `.ssh` und
+`authorized_keys`: Das Home-Verzeichnis erbte Schreibrechte eines anderen
+Benutzers. `StrictModes` berücksichtigt unter DSM auch diese ACLs. Die
+bestehenden Freigaberechte und `StrictModes` blieben erhalten. Stattdessen
+wurde der öffentliche Schlüssel in einer root-eigenen Datei unter
+`/etc/ssh/authorized_keys/<benutzer>` abgelegt (Verzeichnis 755, Datei 644)
+und über `AuthorizedKeysFile` in einem benutzerspezifischen `Match`-Block
+ergänzt. Nach Sicherung der SSH-Konfiguration, `sshd -t` und Reload war eine
+neue Verbindung ausschließlich mit Schlüssel erfolgreich. Eine solche
+Anpassung an der DSM-Konfiguration sollte nach einem DSM-Update erneut
+geprüft werden.
 
 **CGI-POST auf echter Hardware:** DSM ließ stdin nach den in `CONTENT_LENGTH`
 gemeldeten Bytes offen. `Bun.stdin.text()` wartete daher auf EOF und hielt

@@ -8,6 +8,29 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.21.0 (01.12.2026)
+
+### Neue Funktionen
+
+- **Synology mit vollständiger Dialogführung:** Die DSM-Seite bietet jetzt Dienste, Geräte, Freigaben dieser DiskStation, Verbindung & Identität, Zertifikate, Diagnose und Einstellungen. Navigation, Produktfarben und transparente Wortmarke folgen macOS und Linux; Hell/Dunkel richtet sich nach dem Systemmodus.
+- **Private NAS-Dienste und Pier:** Lokale Dienste lassen sich im privaten Wave freigeben, prüfen und wieder entfernen. Öffentliche Freigaben über Pier sind getrennt und benötigen eine Bestätigung mit Name und Ziel; vor dem Veröffentlichen wird die Berechtigung erneut geprüft.
+- **Zertifikate und Updates im DSM:** Zertifikate auflisten, anfordern und erneuern, automatische Updates einstellen und ein vom Daemon geprüftes Update installieren. Die Zuordnung von Zertifikaten zu DSM-Diensten bleibt in der DSM-Systemsteuerung.
+
+### Bedienung
+
+- Suche, Wave-Auswahl und Formularentwürfe bleiben bei Statusaktualisierungen erhalten. Entwürfe sind je Wave getrennt. Statusabfragen pausieren bei verstecktem Browser-Tab und während Änderungen.
+- Diagnose zeigt Verbindungswege und aufklappbare Protokolle. Ein Gerätepfad wird nicht als erfolgreicher Anwendungstest dargestellt; das Öffnen eines Dienstes verwendet die Wave-Verbindung des Browser-Geräts.
+- Deutsch und Englisch, schmale Bildschirmansichten, helle und dunkle Produktfarben.
+
+### Technische Änderungen und Prüfung
+
+- `dsm-ui-view.ts` rendert die neue Oberfläche; Browsersteuerung und Produktstil liegen in `dsm-ui-script.ts` und `dsm-ui-style.ts`. `dsm-ui-management.ts` übersetzt eine begrenzte Liste von UI-Aktionen in bestehende Daemon-Kommandos.
+- Alle Verwaltungsaktionen verlangen weiterhin DSM-Token, bestätigte Sitzung, Administratorrechte und den eigenen Ursprung. Die API weist fremde Profile, Shell-Hooks und frei angegebene Update-Adressen ab. Zertifikatsantworten enthalten keine privaten Schlüssel oder Dateipfade.
+- Die Vorabfassung wurde auf einer DS920+ installiert: Daemon und bestehender Tunnel liefen, ein HTTPS-Dienst war über den Wave erreichbar. Browserbedienung wurde mit simulierten DSM-Sitzungen und Aktionen geprüft. **Noch offen:** vollständige Bedienprüfung in einer angemeldeten DSM-Sitzung, neue Freigaben und Zertifikatsausstellung auf dem NAS sowie NAS-Neustart. Details stehen in `docs/DSM.md`.
+- Desktop-Archive für Linux, macOS und Windows sowie DSM-7-Pakete für x86_64 und ARM64 werden aus demselben Quellstand gebaut. Dieser Release enthält keine Änderungen an den mobilen Apps und keinen Store-Upload.
+
+---
+
 ## ✅ Stable v0.20.0 (30.11.2026)
 
 ### Neue Funktionen

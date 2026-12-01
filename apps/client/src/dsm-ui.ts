@@ -11,6 +11,7 @@ import {
   readNotice,
   type Status,
 } from "@wave/ipc";
+import { manage } from "./dsm-ui-management.ts";
 import { page, profileProblem, statusFragment, uiText, unreachableFragment } from "./dsm-ui-view.ts";
 import { normaliseControlUrl } from "./state.ts";
 
@@ -147,7 +148,7 @@ export async function handle(request: CgiRequest, deps: UiDeps): Promise<CgiResp
         // Only what the page itself brings, and only on DSM's origin. The page
         // shows names a control server chose; escaped, they cannot become
         // markup, and if one ever did, this keeps it from running.
-        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`,
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`,
         "Referrer-Policy": "no-referrer",
         ...NO_STORE,
       },
@@ -157,7 +158,7 @@ export async function handle(request: CgiRequest, deps: UiDeps): Promise<CgiResp
     };
   }
 
-  const action = /^\/api\/(view|login|up|down|logout)$/.exec(request.path)?.[1];
+  const action = /^\/api\/(view|login|up|down|logout|manage)$/.exec(request.path)?.[1];
   if (!action) return json(404, { error: "not-found" });
 
   // DSM's token first: without it, authenticate.cgi is not even asked.
@@ -185,6 +186,11 @@ export async function handle(request: CgiRequest, deps: UiDeps): Promise<CgiResp
     body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
   } catch {
     return json(400, { error: "json" });
+  }
+
+  if (action === "manage") {
+    const answer = await manage(body, deps.connect, locale);
+    return json(answer.status, answer.body);
   }
 
   const sleep = deps.sleep ?? delay;

@@ -1,4 +1,4 @@
-import { type Locale, type Messages, messagesFor } from "@wave/i18n";
+import type { Locale } from "@wave/i18n";
 import {
   type ConnectFailure,
   type ProfileStatus,
@@ -10,6 +10,10 @@ import {
   type Status,
   tunnelWords,
 } from "@wave/ipc";
+import palette from "../../../design/product-colors.json";
+import { wordmarkDarkPng, wordmarkLightPng } from "../../tray/src/wordmark-data.ts";
+import { workspaceScript } from "./dsm-ui-script.ts";
+import { workspaceStyle } from "./dsm-ui-style.ts";
 
 /**
  * What the page in DSM shows: the page itself, and the part of it that is
@@ -24,7 +28,85 @@ import {
  */
 
 const en = {
-  subtitle: "on this DiskStation",
+  subtitle: "This DiskStation",
+  serviceTitle: "Services",
+  shares: "DiskStation shares",
+  identity: "Connection & identity",
+  certificates: "Certificates",
+  diagnosis: "Diagnostics",
+  settings: "Settings",
+  refresh: "Refresh",
+  search: "Find services or devices",
+  open: "Open",
+  connected: "Connected",
+  private: "Private in the wave",
+  public: "Public via pier",
+  name: "Name",
+  target: "Local address",
+  add: "Share service",
+  publish: "Review publication",
+  stop: "Stop sharing",
+  probe: "Test local target",
+  copy: "Copy address",
+  copied: "Address copied",
+  privateHint: "Share a service running on this DiskStation. Access follows the wave’s permissions.",
+  publicHint:
+    "A pier makes this service reachable from the internet. Its own authentication remains your responsibility.",
+  browserHint:
+    "Opening a service uses this browser’s device. It needs its own wave connection and permission.",
+  pathHint: "Path and latency describe the connection to the device, not the application’s availability.",
+  noServices: "No services in this wave yet.",
+  emptySearch: "No matching services or devices.",
+  noShares: "No local services shared yet.",
+  noCertificates: "No certificates for this wave yet.",
+  certName: "Certificate name (optional)",
+  certAction: "Request / renew certificate",
+  certHint:
+    "Leave the name empty for this device. Keys stay on the DiskStation; renewal runs automatically. Assign certificates to DSM services in DSM.",
+  renew: "Renewal",
+  expires: "Expires",
+  events: "Connection overview",
+  directLabel: "Direct",
+  relayLabel: "Relay",
+  idleLabel: "Idle / no measured path",
+  noEvents: "No events yet.",
+  details: "Technical log",
+  disconnectHint:
+    "Disconnect keeps your keys. Removing the wave deletes the local enrolment and requires approval to join again.",
+  manage: "Manage wave in browser",
+  autoUpdate: "Automatic updates",
+  install: "Install offered update",
+  save: "Save",
+  on: "On",
+  off: "Off",
+  updateHint: "Updates apply to this DiskStation. Only releases verified by the daemon can be installed.",
+  saved: "Saved",
+  invalid: "Check the entered values.",
+  busy: "Working…",
+  confirmStop: "Stop sharing this service?",
+  confirmPublish:
+    "Publish {name} via the pier? Target: {target}. The service will be reachable from the internet.",
+  confirmInstall: "Install the offered update now? Wave connections will briefly restart.",
+  pierUnavailable: "The pier is not configured or this device has no publishing permission.",
+  pendingDns: "Certificate issuance is waiting for these DNS records:",
+  fresh: "Status updated",
+  waiting: "Waiting for a connection",
+  thisWave: "This wave",
+  thisDevice: "This DiskStation",
+  stateLabels: {
+    listening: "Listening",
+    "not-advertised": "Not advertised",
+    failed: "Failed",
+    "tunnel-down": "Tunnel disconnected",
+    "no-certificate": "Certificate missing",
+    "certificate-expired": "Certificate expired",
+    "no-address": "Address missing",
+    removed: "Removed",
+    unmapped: "No local target",
+    "not-claimed": "Not published",
+    reachable: "Reachable",
+    unreachable: "Unreachable",
+  },
   waves: "Waves",
   devices: "Devices",
   join: "Join a wave",
@@ -59,11 +141,92 @@ const en = {
   loginNoProgress: "The wave service has not started signing in. Please try again.",
   certificateFailure: (url: string) =>
     `The TLS certificate at ${url} could not be verified. Check the control server address and its certificate.`,
-  version: (version: string) => `wave ${version}`,
-} satisfies Messages;
+  version: (version: string) => `wavemesh ${version}`,
+};
 
 const de: typeof en = {
-  subtitle: "auf dieser DiskStation",
+  subtitle: "Diese DiskStation",
+  serviceTitle: "Dienste",
+  shares: "Freigaben dieser DiskStation",
+  identity: "Verbindung & Identität",
+  certificates: "Zertifikate",
+  diagnosis: "Diagnose",
+  settings: "Einstellungen",
+  refresh: "Aktualisieren",
+  search: "Dienste oder Geräte suchen",
+  open: "Öffnen",
+  connected: "Verbunden",
+  private: "Privat im Wave",
+  public: "Öffentlich über Pier",
+  name: "Name",
+  target: "Lokale Adresse",
+  add: "Dienst freigeben",
+  publish: "Veröffentlichung prüfen",
+  stop: "Freigabe beenden",
+  probe: "Lokales Ziel prüfen",
+  copy: "Adresse kopieren",
+  copied: "Adresse kopiert",
+  privateHint:
+    "Gib einen Dienst auf dieser DiskStation frei. Der Zugriff folgt den Berechtigungen des Waves.",
+  publicHint:
+    "Ein Pier macht diesen Dienst aus dem Internet erreichbar. Eine Anmeldung muss der Dienst selbst verlangen.",
+  browserHint:
+    "Öffnen verwendet das Gerät dieses Browsers. Es braucht eine eigene Wave-Verbindung und Berechtigung.",
+  pathHint:
+    "Verbindungsweg und Latenz beschreiben die Verbindung zum Gerät, nicht die Erreichbarkeit der Anwendung.",
+  noServices: "In diesem Wave gibt es noch keine Dienste.",
+  emptySearch: "Keine passenden Dienste oder Geräte.",
+  noShares: "Noch keine lokalen Dienste freigegeben.",
+  noCertificates: "Noch keine Zertifikate für diesen Wave.",
+  certName: "Zertifikatsname (optional)",
+  certAction: "Zertifikat anfordern / erneuern",
+  certHint:
+    "Lass den Namen für dieses Gerät leer. Schlüssel bleiben auf der DiskStation; Erneuerungen laufen automatisch. Die Zuordnung zu DSM-Diensten erfolgt in DSM.",
+  renew: "Erneuerung",
+  expires: "Gültig bis",
+  events: "Verbindungsübersicht",
+  directLabel: "Direkt",
+  relayLabel: "Relay",
+  idleLabel: "Ruhend / kein gemessener Pfad",
+  noEvents: "Noch keine Ereignisse.",
+  details: "Technisches Protokoll",
+  disconnectHint:
+    "Trennen behält deine Schlüssel. Entfernen löscht die lokale Anmeldung; zum erneuten Beitreten brauchst du wieder eine Freigabe.",
+  manage: "Wave im Browser verwalten",
+  autoUpdate: "Automatische Updates",
+  install: "Angebotenes Update installieren",
+  save: "Speichern",
+  on: "Ein",
+  off: "Aus",
+  updateHint: "Updates gelten für diese DiskStation. Installiert werden nur vom Daemon geprüfte Releases.",
+  saved: "Gespeichert",
+  invalid: "Prüfe die eingegebenen Werte.",
+  busy: "Wird ausgeführt…",
+  confirmStop: "Diese Freigabe beenden?",
+  confirmPublish:
+    "{name} über den Pier veröffentlichen? Ziel: {target}. Der Dienst wird aus dem Internet erreichbar.",
+  confirmInstall:
+    "Das angebotene Update jetzt installieren? Die Wave-Verbindungen werden kurz neu gestartet.",
+  pierUnavailable: "Der Pier ist nicht eingerichtet oder dieses Gerät darf nicht veröffentlichen.",
+  pendingDns: "Die Zertifikatsausstellung wartet auf diese DNS-Einträge:",
+  fresh: "Status aktualisiert",
+  waiting: "Wartet auf eine Verbindung",
+  thisWave: "Dieser Wave",
+  thisDevice: "Diese DiskStation",
+  stateLabels: {
+    listening: "Lauscht",
+    "not-advertised": "Nicht angekündigt",
+    failed: "Fehlgeschlagen",
+    "tunnel-down": "Tunnel getrennt",
+    "no-certificate": "Zertifikat fehlt",
+    "certificate-expired": "Zertifikat abgelaufen",
+    "no-address": "Adresse fehlt",
+    removed: "Entfernt",
+    unmapped: "Kein lokales Ziel",
+    "not-claimed": "Nicht veröffentlicht",
+    reachable: "Erreichbar",
+    unreachable: "Nicht erreichbar",
+  },
   waves: "Waves",
   devices: "Geräte",
   join: "Einem Wave beitreten",
@@ -99,11 +262,11 @@ const de: typeof en = {
   loginNoProgress: "Der wave-Dienst hat die Anmeldung noch nicht gestartet. Bitte versuche es erneut.",
   certificateFailure: (url) =>
     `Das TLS-Zertifikat unter ${url} konnte nicht geprüft werden. Prüfe die Adresse und das Zertifikat des Control-Servers.`,
-  version: (version) => `wave ${version}`,
+  version: (version) => `wavemesh ${version}`,
 };
 
 export type UiText = typeof en;
-export const uiText = (locale: Locale): UiText => messagesFor({ en, de }, locale);
+export const uiText = (locale: Locale): UiText => (locale === "de" ? de : en);
 
 const ESCAPES: Record<string, string> = {
   "&": "&amp;",
@@ -124,7 +287,11 @@ export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (ch
 export function safeHref(url: string): string | null {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
+    return !parsed.username &&
+      !parsed.password &&
+      (parsed.protocol === "https:" || parsed.protocol === "http:")
+      ? parsed.href
+      : null;
   } catch {
     return null;
   }
@@ -169,84 +336,75 @@ function waveDetail(profile: ProfileStatus, locale: Locale): string {
   return text.notConnected;
 }
 
-function waveRow(profile: ProfileStatus, locale: Locale): string {
-  const text = uiText(locale);
-  const busy = profile.state === "starting" || profile.state === "waiting-for-approval";
-  const on = profile.state === "up";
-  const dot = on ? "on" : busy ? "busy" : profile.state === "failed" ? "error" : "off";
-  // Down is always offered while something is going on: a wave waiting for an
-  // approval nobody will give is ended the same way as a connected one.
-  const action = on || busy ? "down" : "up";
-  const button = `<button type="button" class="btn secondary" data-action="${action}" data-id="${escapeHtml(
-    profileKeyOf(profile),
-  )}">${escapeHtml(action === "down" ? text.disconnect : text.connect)}</button>`;
-  const remove = `<button type="button" class="btn secondary remove" data-action="logout" data-id="${escapeHtml(
-    profileKeyOf(profile),
-  )}" data-name="${escapeHtml(profileName(profile))}">${escapeHtml(text.remove)}</button>`;
+const e = escapeHtml;
+const button = (action: string, id: string, label: string, name = "") =>
+  `<button class="btn secondary" type="button" data-action="${action}" data-id="${e(id)}" data-name="${e(name)}">${e(label)}</button>`;
+const pane = (name: string, body: string) => `<section data-pane="${name}" hidden>${body}</section>`;
 
-  const approval =
-    profile.state === "waiting-for-approval" && profile.authUrl
-      ? `<div class="approve">${link(profile.authUrl, text.approve, "btn primary")}<p class="hint">${escapeHtml(
-          text.approveHint,
-        )}</p></div>`
-      : "";
-
-  return `<li class="wave"><div class="row"><span class="dot ${dot}"></span><div class="grow"><div class="name">${escapeHtml(
-    profileName(profile),
-  )}</div><div class="meta${profile.state === "failed" ? " error-text" : ""}">${escapeHtml(
-    waveDetail(profile, locale),
-  )}</div></div><div class="actions">${button}${remove}</div></div>${approval}</li>`;
-}
-
-function machineRows(profiles: ProfileStatus[], locale: Locale): string {
-  const text = uiText(locale);
-  // The wave is named on the row only once there are two -- the same short
-  // hostname could otherwise mean two machines. The tray does the same.
-  const named = profiles.length > 1;
-  return profiles
-    .flatMap((profile) =>
-      profile.peers.map((peer) => {
-        const online = pathKind(peer) !== "none";
-        const meta = [peer.ipv4, describePath(peer, locale), named ? profileName(profile) : null]
-          .filter(Boolean)
-          .join(" · ");
-        const services = peer.services.length
-          ? `<div class="count">${escapeHtml(text.services(peer.services.length))}</div><ul class="services">${peer.services
-              .map(
-                (service) =>
-                  `<li>${link(service.url, service.dnsName, "service")}<span class="mono">${escapeHtml(service.ipv4)}</span></li>`,
-              )
-              .join("")}</ul>`
-          : "";
-        return `<li class="machine"><div class="row"><span class="dot ${online ? "on" : "off"}"></span><div class="grow"><div class="name">${escapeHtml(
-          peer.hostname,
-        )} <span class="mono soft">${escapeHtml(peer.dnsName)}</span></div><div class="meta">${escapeHtml(
-          meta,
-        )}</div>${services}</div></div></li>`;
-      }),
-    )
-    .join("");
-}
-
-/** The daemon's status as the two cards the page swaps in. */
+/** Complete snapshots, scoped by profile. The browser retains selection and search. */
 export function statusFragment(status: Status, locale: Locale): string {
-  const text = uiText(locale);
+  const t = uiText(locale);
   const profiles = status.profiles;
-  const up = profiles.filter((profile) => profile.state === "up");
-
-  const waves = profiles.length
-    ? `<ul class="list">${profiles.map((profile) => waveRow(profile, locale)).join("")}</ul>`
-    : `<p class="empty">${escapeHtml(text.noWave)}</p>`;
-
-  const machines = machineRows(up, locale);
-  const devices = machines
-    ? `<ul class="list">${machines}</ul>`
-    : `<p class="empty">${escapeHtml(up.length ? text.alone : text.noDevicesYet)}</p>`;
-
-  const version = status.daemon?.version;
-  return `<section class="card"><h2 class="section">${escapeHtml(text.waves)}</h2>${waves}</section><section class="card"><h2 class="section">${escapeHtml(
-    text.devices,
-  )}</h2>${devices}</section>${version ? `<p class="version">${escapeHtml(text.version(version))}</p>` : ""}`;
+  const select = profiles.length
+    ? `<label class="wave-picker">${e(t.thisWave)}<select id="wave-select">${profiles.map((p) => `<option value="${e(profileKeyOf(p))}">${e(profileName(p))}</option>`).join("")}</select></label>`
+    : "";
+  const content = profiles
+    .map((p) => {
+      const id = profileKeyOf(p);
+      const peers = p.state === "up" ? p.peers : [];
+      const services = peers.flatMap((peer) => peer.services.map((service) => ({ peer, service })));
+      const rows = services
+        .map(
+          ({ peer, service }) =>
+            `<li class="service-row" data-search="${e(`${service.name} ${service.dnsName} ${peer.hostname}`.toLowerCase())}"><span class="service-icon" aria-hidden="true">↗</span><div class="grow"><strong>${e(service.name)}</strong><div class="meta">${e(service.dnsName)}</div><div class="meta">${e(peer.hostname)}</div></div><span class="path ${pathKind(peer)}">${e(describePath(peer, locale))}</span>${link(service.url, t.open, "btn open")}</li>`,
+        )
+        .join("");
+      const devices = peers
+        .map(
+          (peer) =>
+            `<li class="service-row" data-search="${e(`${peer.hostname} ${peer.dnsName} ${peer.ipv4}`.toLowerCase())}"><span class="service-icon" aria-hidden="true">▣</span><div class="grow"><strong>${e(peer.hostname)}</strong><div class="meta">${e(peer.dnsName)}</div><div class="meta">${e(peer.ipv4)} · ${e(t.services(peer.services.length))}</div></div><span class="path ${pathKind(peer)}">${e(describePath(peer, locale))}</span><button class="btn secondary" data-copy="${e(peer.ipv4)}">${e(t.copy)}</button></li>`,
+        )
+        .join("");
+      const local = p.localServices ?? [];
+      const shares = local
+        .map(
+          (service) =>
+            `<li class="service-row"><div class="grow"><strong>${e(service.name)}</strong><div class="meta">${e(service.localUrl)}</div>${service.url ? link(service.url, service.url, "service") : ""}<div class="meta">${e(t.stateLabels[service.state])}${service.detail ? `: ${e(service.detail)}` : ""}</div></div>${button("unserve", id, t.stop, service.name)}${button("probe-private", id, t.probe, service.name)}</li>`,
+        )
+        .join("");
+      const facts = [
+        [t.thisWave, profileName(p)],
+        [t.controlUrl, p.controlUrl],
+        [t.devices, p.self?.hostname ?? "—"],
+        ["DNS", p.self?.dnsName ?? "—"],
+        ["IPv4", p.self?.ipv4 ?? "—"],
+        ["IPv6", p.self?.ipv6 ?? "—"],
+      ];
+      const info = `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${e(k ?? "")}</dt><dd>${e(v ?? "")}</dd></div>`).join("")}</dl>`;
+      return `<article data-wave="${e(id)}" hidden><div class="connection"><span class="dot ${p.state === "up" ? "on" : "off"}"></span><div class="grow"><strong>${e(p.state === "up" ? t.connected : waveDetail(p, locale))}</strong><div class="meta">${e(waveDetail(p, locale))}</div></div>${button(p.state === "up" || p.state === "starting" || p.state === "waiting-for-approval" ? "down" : "up", id, p.state === "up" || p.state === "starting" || p.state === "waiting-for-approval" ? t.disconnect : t.connect)}</div>
+    ${p.authUrl && p.state === "waiting-for-approval" ? `<div class="notice">${link(p.authUrl, t.approve, "btn primary")}<p>${e(t.approveHint)}</p></div>` : ""}
+    ${pane("services", `<p class="hint">${e(t.pathHint)}</p><ul class="list">${rows || `<li class="empty">${e(t.noServices)}</li>`}</ul><p class="search-empty" hidden>${e(t.emptySearch)}</p><p class="hint">${e(t.browserHint)}</p>`)}
+    ${pane("devices", `<ul class="list">${devices || `<li class="empty">${e(p.state === "up" ? t.alone : t.noDevicesYet)}</li>`}</ul><p class="search-empty" hidden>${e(t.emptySearch)}</p>`)}
+    ${pane("shares", `<ul class="list">${shares || `<li class="empty">${e(t.noShares)}</li>`}</ul>`)}
+    ${pane("identity", `${info}<p class="hint">${e(t.disconnectHint)}</p>${link(p.controlUrl, t.manage, "btn secondary")}<details class="danger-zone"><summary>${e(t.remove)}</summary><p>${e(t.disconnectHint)}</p>${button("logout", id, t.remove, profileName(p))}</details>`)}
+    ${pane(
+      "diagnosis",
+      `<h2>${e(t.events)}</h2><dl class="facts">${[
+        [t.devices, peers.length],
+        [t.directLabel, peers.filter((peer) => pathKind(peer) === "direct").length],
+        [t.relayLabel, peers.filter((peer) => pathKind(peer) === "relay").length],
+        [t.idleLabel, peers.filter((peer) => !["direct", "relay"].includes(pathKind(peer))).length],
+      ]
+        .map(([label, count]) => `<div><dt>${e(String(label))}</dt><dd>${count}</dd></div>`)
+        .join(
+          "",
+        )}</dl><details><summary>${e(t.details)}</summary><pre>${e([...p.events, ...status.events].join("\n") || t.noEvents)}</pre></details>${info}`,
+    )}
+    </article>`;
+    })
+    .join("");
+  const u = status.daemon?.update;
+  return `${u ? `<span hidden data-auto-update="${u.autoUpdate}"></span>` : ""}${select}${content || `<p class="empty">${e(t.noWave)}</p>`}${pane("settings", `<dl class="facts"><div><dt>Version</dt><dd>${e(status.daemon?.version ?? "—")}</dd></div><div><dt>${e(t.autoUpdate)}</dt><dd>${e(u ? (u.autoUpdate ? t.on : t.off) : "—")}</dd></div>${u?.available ? `<div><dt>Update</dt><dd>${e(u.available)}</dd></div>` : ""}</dl>${u ? `<p>${e(readNotice(u, locale) ?? u.message ?? "")}</p>${u.available ? button("install", "", t.install) : ""}` : ""}`)}`;
 }
 
 /** Why there is no status to show, in words that say what to do about it. */
@@ -266,190 +424,31 @@ const scriptJson = (value: unknown): string => JSON.stringify(value).replace(/</
  * names, so nothing that slipped into the markup could run.
  */
 export function page(locale: Locale, nonce: string): string {
-  const text = uiText(locale);
-  const client = {
-    stale: text.stale,
-    signIn: text.signIn,
-    signingIn: text.signingIn,
-    confirmRemove: text.confirmRemove,
-  };
-  return `<!doctype html>
-<html lang="${locale}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>wave</title>
-<style nonce="${nonce}">${STYLE}</style>
-</head>
-<body>
-<header><span class="mark">wave<span class="accent">mesh</span></span><span class="sub">${escapeHtml(text.subtitle)}</span></header>
-<main>
-<div id="error" class="alert" hidden></div>
-<div id="status" aria-live="polite"><p class="empty">${escapeHtml(text.loading)}</p></div>
-<section class="card">
-<h2 class="section">${escapeHtml(text.join)}</h2>
-<form id="login">
-<label for="url">${escapeHtml(text.controlUrl)}</label>
-<div class="inline"><input id="url" name="controlUrl" type="text" inputmode="url" autocomplete="url" placeholder="https://wave.example.com" required><button class="btn primary" type="submit">${escapeHtml(
-    text.signIn,
-  )}</button></div>
-<p class="hint">${escapeHtml(text.joinHint)}</p>
-</form>
-</section>
-</main>
-<script nonce="${nonce}">const TEXT = ${scriptJson(client)};
-${SCRIPT}</script>
-</body>
-</html>
-`;
+  const t = uiText(locale);
+  const nav = [
+    ["services", t.serviceTitle],
+    ["devices", t.devices],
+    ["shares", t.shares],
+    ["identity", t.identity],
+    ["certificates", t.certificates],
+    ["diagnosis", t.diagnosis],
+    ["settings", t.settings],
+  ];
+  const form = (command: string, contents: string, label: string) =>
+    `<form data-command="${command}">${contents}<button class="btn primary" type="submit">${e(label)}</button></form>`;
+  const serviceFields = (prefix: string) =>
+    `<label for="${prefix}-name">${e(t.name)}</label><input id="${prefix}-name" name="name" required maxlength="253" placeholder="paperless"><label for="${prefix}-url">${e(t.target)}</label><input id="${prefix}-url" name="localUrl" type="url" required placeholder="http://127.0.0.1:8000">`;
+  const vars = (mode: "light" | "dark") =>
+    `${Object.entries(palette[mode])
+      .map(([k, v]) => `--${k}:${v}`)
+      .join(";")};--wordmark:${palette.wordmark[mode]}`;
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>wavemesh · DSM</title><style nonce="${nonce}">:root{${vars("light")};--brand:${palette.brand}}@media(prefers-color-scheme:dark){:root{${vars("dark")}}}${workspaceStyle}</style></head>
+  <body><aside><a class="brand" href="#services" aria-label="wavemesh"><picture><source media="(prefers-color-scheme:dark)" srcset="data:image/png;base64,${wordmarkDarkPng}"><img src="data:image/png;base64,${wordmarkLightPng}" alt="wavemesh" width="168" height="42"></picture></a><p class="sidebar-label">${e(t.subtitle)}</p><nav aria-label="wavemesh">${nav.map(([key, label]) => `<a href="#${key}" data-nav="${key}">${e(label ?? "")}</a>`).join("")}</nav><a class="join-link" href="#join" data-nav="join">＋ ${e(t.join)}</a></aside>
+  <main><header><h1 id="title">${e(t.serviceTitle)}</h1><button id="refresh" class="btn secondary">${e(t.refresh)}</button></header><div id="error" class="alert" role="alert" hidden></div><p id="feedback" role="status" class="hint"></p><label class="search" id="search-wrap" for="search"><span class="sr-only">${e(t.search)}</span><input id="search" type="search" placeholder="${e(t.search)}"></label>
+  <section data-workspace="shares" hidden><div class="tabs"><button type="button" data-scope="private" aria-pressed="true">${e(t.private)}</button><button type="button" data-scope="public" aria-pressed="false">${e(t.public)}</button></div></section><div id="status"><p class="empty">${e(t.loading)}</p></div>
+  <section data-workspace="shares" hidden><div data-scope-panel="private"><h2>${e(t.add)}</h2><p class="hint">${e(t.privateHint)}</p>${form("serve", serviceFields("private"), t.add)}</div><div data-scope-panel="public" hidden><p class="hint">${e(t.publicHint)}</p><div id="pier-list"></div>${form("expose", serviceFields("public"), t.publish)}</div></section>
+  <section data-workspace="certificates" hidden><p class="hint">${e(t.certHint)}</p><div id="cert-list"></div>${form("cert", `<label for="cert-name">${e(t.certName)}</label><input id="cert-name" name="name" maxlength="253">`, t.certAction)}</section>
+  <section data-workspace="settings" hidden><p class="hint">${e(t.updateHint)}</p>${form("update", `<label for="auto-update">${e(t.autoUpdate)}</label><select id="auto-update" name="autoUpdate"><option value="true">${e(t.on)}</option><option value="false">${e(t.off)}</option></select>`, t.save)}</section>
+  <section data-workspace="join" hidden><h2>${e(t.join)}</h2><form id="login"><label for="url">${e(t.controlUrl)}</label><input id="url" name="controlUrl" type="url" placeholder="https://wave.example.com" required><p class="hint">${e(t.joinHint)}</p><button class="btn primary">${e(t.signIn)}</button></form></section>
+  </main><script nonce="${nonce}">const TEXT=${scriptJson(t)};const TITLES=${scriptJson(Object.fromEntries([...nav, ["join", t.join]]))};${workspaceScript}</script></body></html>`;
 }
-
-/**
- * The palette of the web app (DESIGN.md): paper, navy, slate, and petrol as
- * the one accent; red only for what someone has to fix, amber only for
- * "on its way", as on the tray's mark.
- */
-const STYLE = `
-:root{--paper:#fffdf8;--ink:#1a1a1a;--navy:#0f2744;--slate:#7c8b9a;--accent:#0f6e6e;--accent-strong:#0b5757;--line:#0f274414;--red:#dc2626;--amber:#d99a14}
-*{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);font:0.9375rem/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-header{display:flex;align-items:baseline;gap:.75rem;padding:1rem 1.5rem;border-bottom:1px solid #0f27441a}
-.mark{font:600 1.25rem "Space Grotesk",Inter,system-ui,sans-serif;letter-spacing:-.01em;color:var(--navy)}
-.accent{color:var(--accent)}
-.sub{color:var(--slate);font-size:.875rem}
-main{max-width:46rem;margin:0 auto;padding:1.5rem 1rem 3rem;display:grid;gap:1rem}
-#status{display:grid;gap:1rem}
-.card{background:#fff;border:1px solid var(--line);border-radius:.75rem;box-shadow:0 1px 3px #0f27440f;padding:1rem 1.25rem}
-.section{margin:0 0 .5rem;padding-bottom:.5rem;border-bottom:1px solid #0f27440f;font-size:.75rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--slate)}
-.list{list-style:none;margin:0;padding:0}
-.list>li{padding:.625rem 0;border-bottom:1px solid var(--line)}
-.list>li:last-child{border-bottom:0}
-.row{display:flex;align-items:flex-start;gap:.75rem}
-.actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.4rem}
-.grow{flex:1;min-width:0}
-.name{color:var(--navy);font-weight:500;overflow-wrap:anywhere}
-.meta{color:var(--slate);font-size:.8125rem;overflow-wrap:anywhere}
-.error-text{color:var(--red)}
-.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;font-size:.8125rem}
-.soft{color:var(--slate);font-weight:400}
-.dot{flex:none;width:8px;height:8px;margin-top:.45rem;border-radius:50%;background:var(--slate);opacity:.5}
-.dot.on{background:var(--accent);opacity:1;box-shadow:0 0 0 3px #0f6e6e1f}
-.dot.busy{background:var(--amber);opacity:1}
-.dot.error{background:var(--red);opacity:1}
-.count{margin-top:.25rem;font-size:.75rem;color:var(--accent)}
-.services{list-style:none;margin:.25rem 0 0;padding:0 0 0 .75rem;border-left:2px solid #0f6e6e26}
-.services li{display:flex;flex-wrap:wrap;gap:.5rem;align-items:baseline;padding:.125rem 0}
-.service{color:var(--accent);text-decoration:underline;text-decoration-color:#0f6e6e4d;text-underline-offset:2px;overflow-wrap:anywhere}
-.approve{margin:.75rem 0 0 1.25rem}
-.hint{color:var(--slate);font-size:.8125rem;margin:.5rem 0 0}
-.empty{color:var(--slate);margin:.25rem 0}
-.version{color:var(--slate);font-size:.75rem;text-align:right;margin:0}
-.btn{display:inline-block;font:inherit;font-size:.875rem;font-weight:500;border-radius:.5rem;padding:.4rem .9rem;cursor:pointer;text-decoration:none;white-space:nowrap}
-.btn.primary{background:var(--accent);color:#fff;border:1px solid var(--accent)}
-.btn.primary:hover{background:var(--accent-strong)}
-.btn.secondary{background:transparent;color:var(--navy);border:1px solid #0f274426}
-.btn.secondary:hover{background:#0f274408}
-.btn.remove{color:var(--red)}
-.btn:disabled{opacity:.6;cursor:default}
-.btn:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-label{display:block;color:var(--navy);font-size:.875rem;font-weight:500;margin-bottom:.25rem}
-.inline{display:flex;gap:.5rem;flex-wrap:wrap}
-input{flex:1;min-width:12rem;font:inherit;padding:.4rem .75rem;border:1px solid #0f27441f;border-radius:.5rem;background:#fff;color:var(--ink)}
-.alert{background:#dc26260f;border:1px solid #dc262626;color:var(--red);border-radius:.5rem;padding:.75rem 1rem}
-`;
-
-/**
- * The page's behaviour. DSM guards its CGIs with a token next to the session
- * cookie, and hands it to the page's own origin at /webman/login.cgi -- the
- * way Tailscale's package gets it. Every request carries it in X-SYNO-TOKEN,
- * which is also what keeps another site's form from posting here.
- */
-const SCRIPT = `
-const status = document.getElementById("status");
-const error = document.getElementById("error");
-const form = document.getElementById("login");
-let token = null;
-let busy = false;
-
-function say(message) {
-  error.textContent = message || "";
-  error.hidden = !message;
-}
-
-async function synoToken() {
-  const response = await fetch("/webman/login.cgi", { credentials: "same-origin" });
-  const body = await response.json();
-  return body.SynoToken || "";
-}
-
-async function api(path, body) {
-  if (token === null) token = await synoToken().catch(() => "");
-  const headers = { "X-SYNO-TOKEN": token };
-  if (body) headers["Content-Type"] = "application/json";
-  const response = await fetch("api/" + path, {
-    method: body ? "POST" : "GET",
-    credentials: "same-origin",
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const answer = await response.json().catch(() => ({ error: TEXT.stale }));
-  // A token that has gone stale with the DSM session: fetch a new one next time.
-  if (response.status === 401) token = null;
-  return answer;
-}
-
-function show(answer, preserveError = false) {
-  if (answer.html !== undefined) status.innerHTML = answer.html;
-  if (!preserveError || answer.error) say(answer.error);
-}
-
-async function refresh() {
-  if (busy) return;
-  try {
-    show(await api("view"), true);
-  } catch {
-    say(TEXT.stale);
-  }
-}
-
-status.addEventListener("click", async (event) => {
-  const button = event.target.closest("button[data-action]");
-  if (!button) return;
-  if (button.dataset.action === "logout" && !confirm(TEXT.confirmRemove.replace("{name}", button.dataset.name || ""))) return;
-  button.disabled = true;
-  busy = true;
-  try {
-    show(await api(button.dataset.action, { id: button.dataset.id }));
-  } catch {
-    say(TEXT.stale);
-  } finally {
-    busy = false;
-    button.disabled = false;
-  }
-});
-
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const button = form.querySelector("button");
-  const input = form.querySelector("input");
-  button.disabled = true;
-  button.textContent = TEXT.signingIn;
-  busy = true;
-  try {
-    const answer = await api("login", { controlUrl: input.value });
-    show(answer);
-    if (!answer.error) input.value = "";
-  } catch {
-    say(TEXT.stale);
-  } finally {
-    busy = false;
-    button.disabled = false;
-    button.textContent = TEXT.signIn;
-  }
-});
-
-// A hidden tab asks nobody: every request here starts a process on the NAS.
-setInterval(() => { if (!document.hidden) refresh(); }, 3000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-refresh();
-`;
