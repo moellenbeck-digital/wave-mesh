@@ -8,6 +8,7 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ### Neue Funktionen
 
+- **Wave-Vorauswahl bei `login`:** Ein Desktop-Launcher kann `login` mit `waveId` aufrufen. Der Daemon hängt den Wave als `&wave=<id>` an den Freigabelink (der Status zeigt genau diesen Link und nennt die `waveId`). Ist man am Control-Server in mehreren Waves, ist auf der Freigabeseite – auch im Web-Chooser – der genannte Wave schon ausgewählt; die Freigabe bleibt ein Klick. Wer dort nicht Mitglied ist, sieht die normale Auswahl ohne Fehler. Der Parameter übersteht auch Anmeldung und das Anlegen des ersten Waves. Ältere Daemons ignorieren das Feld.
 - **`wave install --no-tray` und `--json`:** Die Installation richtet Dienst und Socket ein, aber keinen Tray-Autostart – für Desktop-Launcher mit eigenem Icon. Ein schon eingerichteter Tray bleibt unverändert. `--json` gibt das Ergebnis als ein JSON-Objekt aus (Text nur auf stderr). Der Exit-Code 0 gilt nur, wenn der Daemon auf dem Socket antwortet.
 
 ---

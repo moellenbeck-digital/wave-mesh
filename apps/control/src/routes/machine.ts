@@ -322,8 +322,12 @@ export function machineRoutes({
   app.get("/machine/authorize", async (c) => {
     const user = c.get("user");
     const requestId = c.req.query("request") ?? "";
+    // The wave the device would like to go into, as the launcher said it. Only
+    // a hint: it is carried through sign-in and the create form untouched, and
+    // used below only if the user is a member there.
+    const wanted = c.req.query("wave") || undefined;
     if (!user) {
-      const next = encodeURIComponent(`/machine/authorize?request=${requestId}`);
+      const next = encodeURIComponent(authorizePath(requestId, wanted));
       return c.redirect(config.webUrl ? `/login?next=${next}` : `/?next=${next}`);
     }
 
@@ -338,8 +342,8 @@ export function machineRoutes({
     // An account can reach this before it has a network: signing in does not
     // make one any more. The form is where it comes from, and the device link
     // rides along so the approval finishes by itself afterwards.
-    if (candidates.length === 0) return c.redirect(toWaveForm(request.id));
-    return askForWave(c, user, request, candidates);
+    if (candidates.length === 0) return c.redirect(toWaveForm(request.id, wanted));
+    return askForWave(c, user, request, candidates, wanted);
   });
 
   /**
@@ -432,9 +436,14 @@ export function machineRoutes({
     user: SessionUser,
     request: typeof authRequests.$inferSelect,
     candidates: { id: string; name: string }[],
+    preferred?: string,
   ) {
+    // A wave the user is not in -- or one that does not exist -- is dropped
+    // without a word: the ordinary choice, no error, nothing to learn from it.
+    const preselected = candidates.find((wave) => wave.id === preferred)?.id;
     if (config.webUrl) {
-      return c.redirect(`/devices/choose?request=${encodeURIComponent(request.id)}`, 303);
+      const wave = preselected ? `&wave=${encodeURIComponent(preselected)}` : "";
+      return c.redirect(`/devices/choose?request=${encodeURIComponent(request.id)}${wave}`, 303);
     }
     const m = pageMessages(localeOf(c));
     const only = candidates.length === 1 ? candidates[0] : undefined;
@@ -443,7 +452,7 @@ export function machineRoutes({
           <p>${raw(m.willJoinHtml(only.name))}</p>`
       : html`${candidates.map(
           (wave) => html`<label>
-            <input type="radio" name="wave" value="${wave.id}" required />
+            <input type="radio" name="wave" value="${wave.id}" required ${wave.id === preselected ? raw("checked") : ""} />
             ${wave.name}
           </label><br />`,
         )}`;
@@ -463,8 +472,12 @@ export function machineRoutes({
 }
 
 /** The create form, with this device's link to come back to. */
-const toWaveForm = (requestId: string): string =>
-  `/waves/new?next=${encodeURIComponent(`/machine/authorize?request=${requestId}`)}`;
+const toWaveForm = (requestId: string, wave?: string): string =>
+  `/waves/new?next=${encodeURIComponent(authorizePath(requestId, wave))}`;
+
+/** The approval page's own address, with the wave hint if there is one. */
+const authorizePath = (requestId: string, wave?: string): string =>
+  `/machine/authorize?request=${requestId}${wave ? `&wave=${encodeURIComponent(wave)}` : ""}`;
 
 async function loadPendingRequest(db: Database, requestId: string) {
   if (!requestId) return null;

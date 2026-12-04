@@ -66,6 +66,14 @@ export const Request = z.discriminatedUnion("command", [
      * own; the server asks on approval which wave it goes to.
      */
     newWave: z.boolean().optional(),
+    /**
+     * The wave the approval page should offer first. A launcher that knows
+     * which wave it came from names it here; the daemon hands it to the server
+     * on the approval link, and the server preselects it only if the signed-in
+     * user is a member there -- otherwise the ordinary choice. Optional so a
+     * client and an older daemon still talk; an older daemon ignores it.
+     */
+    waveId: z.string().optional(),
   }),
   /**
    * Gets a certificate for a name in one wave, and renews it from then on.
@@ -215,6 +223,8 @@ export const ProfileStatus = z.object({
   state: TunnelState,
   /** Set while the daemon waits for someone to open the enrolment link. */
   authUrl: z.string().nullable().default(null),
+  /** The wave `login` asked the approval page to preselect, if it named one. */
+  waveId: z.string().optional(),
   message: z.string().nullable().default(null),
   /**
    * `message` as a code to be said in the reader's language; see notice.ts.
@@ -535,6 +545,7 @@ export function profileStatusFromSnapshot(
     controlUrl: string;
     state: TunnelState;
     authUrl?: string | null;
+    waveId?: string;
     message?: string | null;
     notice?: Notice | null;
     events?: string[];
@@ -546,6 +557,7 @@ export function profileStatusFromSnapshot(
     controlUrl: extra.controlUrl,
     state: extra.state,
     authUrl: extra.authUrl ?? null,
+    waveId: extra.waveId,
     message: extra.message ?? null,
     notice: extra.notice ?? null,
     events: extra.events ?? [],

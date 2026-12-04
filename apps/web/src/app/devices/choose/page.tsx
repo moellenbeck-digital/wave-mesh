@@ -26,6 +26,10 @@ export default async function ChooseWavePage({
   if (!pending) redirect("/devices/expired");
 
   const { request, waves } = pending;
+  // Der Wave, den der Launcher vorschlägt -- nur wenn das Konto dort Mitglied
+  // ist; sonst die normale Auswahl, ohne Hinweis. Abgeschickt wird weiter von Hand.
+  const wanted = typeof params.wave === "string" ? params.wave : undefined;
+  const preselected = waves.find((wave) => wave.id === wanted)?.id;
   // Das Gerät landet in einem der Waves dieses Kontos. Ist es ein getrenntes, steht
   // vorher da, warum der erwartete Wave fehlen kann -- die Freigabe bleibt offen.
   const me = await fetchMe();
@@ -71,7 +75,13 @@ export default async function ChooseWavePage({
                 key={wave.id}
                 className="flex cursor-pointer items-center gap-3 rounded-lg border border-line p-4"
               >
-                <input type="radio" name="wave" value={wave.id} required />
+                <input
+                  type="radio"
+                  name="wave"
+                  value={wave.id}
+                  required
+                  defaultChecked={wave.id === preselected}
+                />
                 <span className="min-w-0">
                   <span className="block truncate font-medium text-navy text-body-sm">{wave.name}</span>
                   <span className="block truncate font-mono text-caption text-slate">{wave.dnsSuffix}</span>
