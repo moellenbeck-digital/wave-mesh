@@ -382,6 +382,24 @@ Form schreibt, die iOS-Tests lesen genau diese Dateien (neu erzeugen mit
 Tunnel und App getan haben — Start, Anmeldung, die angewendeten Adressen,
 Routen und DNS-Domains, jeden Fehler. Es bleibt auf dem Gerät, bis man es teilt.
 
+### Android im Emulator (#22)
+
+```bash
+mobile/android/e2e.sh 22        # nur die Fälle t22_* (Exit 0 grün, 1 rot, 3 kein Fall)
+mobile/android/e2e.sh --alle    # alle instrumentierten Tests
+```
+
+Anders als der iOS-Simulator kann der Emulator `VpnService`: hier läuft der
+**echte Tunnel**. `e2e.sh` baut den Kern, startet bei Bedarf das AVD aus
+`WAVE_AVD`, erlaubt das VPN vorab (`appops … ACTIVATE_VPN allow`) und legt
+Berichte, logcat und Screenshots in `mobile/android/build/e2e/` ab. Im Runner
+läuft das als Workflow `android-e2e.yml` (API 34, x86_64, KVM). Der Zugang zum
+Testsystem kommt nur aus der Umgebung (`WAVE_TEST_LOGIN_EMAIL`,
+`WAVE_TEST_LOGIN_PASSWORD`, `WAVE_TEST_WAVE`, `WAVE_TEST_TARGET`, optional
+`WAVE_TEST_CONTROL_URL`; im Workflow Repo-Secrets gleichen Namens); fehlt er,
+wird `t22_anmelden_und_erreichen` übersprungen und sagt warum. Konvention:
+`app/src/androidTest/README.md`.
+
 ## Was offen ist, und was ungeprüft
 
 - **Kein Lauf auf echter Hardware.** Beide Apps bauen und starten (Simulator,
