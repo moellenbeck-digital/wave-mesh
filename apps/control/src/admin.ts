@@ -16,6 +16,7 @@ import { describeEnforcement, describeReach, enforcementText } from "./acl/descr
 import { compilePolicy } from "./acl/evaluate.ts";
 import { aclSubjects, getPolicy, invalidTags, removePolicy, setPolicy, setTags } from "./acl/store.ts";
 import { checkPolicy } from "./acl/validate.ts";
+import { parseArgs } from "./admin-args.ts";
 import { adminMessages } from "./admin-messages.ts";
 import { audit, listAudit, shellActor } from "./audit.ts";
 import { setPassword } from "./auth/password.ts";
@@ -516,18 +517,7 @@ async function main(): Promise<never> {
   }
 
   if (command === "service-token") {
-    // `--flag=value` and `--flag value` both, because the usage shows the second.
-    const positional: string[] = [];
-    const flags = new Map<string, string>();
-    for (let i = 0; i < rest.length; i++) {
-      const entry = rest[i] ?? "";
-      if (!entry.startsWith("--")) {
-        positional.push(entry);
-        continue;
-      }
-      const [flag = "", inline] = entry.split(/=(.*)/s);
-      flags.set(flag, inline ?? rest[++i] ?? "");
-    }
+    const { positional, flags } = parseArgs(rest);
     const [selector, name] = positional;
     if (!name) return done(1, usage);
     const target = await wave(selector);
