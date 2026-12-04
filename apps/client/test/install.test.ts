@@ -9,6 +9,7 @@ import {
   LINUX_SERVICE,
   launchdDaemon,
   planInstall,
+  runInstall,
   systemdService,
   systemdTrayService,
   uninstall,
@@ -710,4 +711,300 @@ describe("where the home is", () => {
     expect(homeOf("shared", `${import.meta.dir}/fixtures-passwd`)).toBe("/home/shared");
     expect(homeOf("nobody", `${import.meta.dir}/fixtures-passwd`)).toBe(null);
   });
+});
+
+describe("--no-tray", () => {
+  const WIN_BINARY = "C:\\Program Files\\wave\\wave.exe";
+  const mentionsTray = (value: unknown): boolean =>
+    /wave-tray|net\.wave\.tray|wave tray|gui\//.test(JSON.stringify(value));
+  const linux = (noTray: boolean) =>
+    planInstall({
+      platform: "linux",
+      binaryPath: BINARY,
+      user: "robin",
+      userHome: "/home/robin",
+      userId: 1000,
+      lookup: SBIN,
+      noTray,
+    });
+  const darwin = (noTray: boolean) =>
+    planInstall({ platform: "darwin", binaryPath: BINARY, user: "robin", userId: 501, noTray });
+  const win32 = (noTray: boolean) =>
+    planInstall({ platform: "win32", binaryPath: WIN_BINARY, user: "robin", noTray });
+
+  describe("linux", () => {
+    test("without the option the tray is set up as before", () => {
+      const plan = linux(false);
+      expect(plan.tray).toBe(true);
+      expect(plan.files.map((file) => file.path)).toContain(
+        "/home/robin/.config/systemd/user/wave-tray.service",
+      );
+      expect(plan.optional?.some((command) => command.includes("--user"))).toBe(true);
+    });
+
+    test("with it: daemon and socket, no unit, no systemctl --user, no chown", () => {
+      const plan = linux(true);
+      expect(plan.tray).toBe(false);
+      expect(plan.files.map((file) => file.path)).toEqual([LINUX_SERVICE]);
+      expect(plan.commands).toContainEqual(["systemctl", "enable", "wave"]);
+      expect(plan.commands).toContainEqual(["systemctl", "restart", "wave"]);
+      expect(mentionsTray(plan)).toBe(false);
+      // Not even the user's systemd directory is touched: a tray unit that is
+      // already there stays exactly as it is.
+      expect(JSON.stringify(plan.optional ?? [])).not.toContain("/home/robin");
+      expect(plan.optional ?? []).toEqual([]);
+      expect(plan.notes.join(" ")).not.toContain("tray");
+    });
+  });
+
+  describe("darwin", () => {
+    test("without the option the tray agent is written and loaded", () => {
+      const plan = darwin(false);
+      expect(plan.tray).toBe(true);
+      expect(plan.files.map((file) => file.path)).toContain("/Library/LaunchAgents/net.wave.tray.plist");
+      expect(plan.commands).toContainEqual(["launchctl", "kickstart", "-k", "gui/501/net.wave.tray"]);
+    });
+
+    test("with it: only the daemon's plist and commands", () => {
+      const plan = darwin(true);
+      expect(plan.tray).toBe(false);
+      expect(plan.files.map((file) => file.path)).toEqual(["/Library/LaunchDaemons/net.wave.daemon.plist"]);
+      expect(plan.commands).toEqual([
+        ["launchctl", "bootout", "system", "/Library/LaunchDaemons/net.wave.daemon.plist"],
+        ["launchctl", "bootstrap", "system", "/Library/LaunchDaemons/net.wave.daemon.plist"],
+        ["launchctl", "kickstart", "-k", "system/net.wave.daemon"],
+      ]);
+      expect(mentionsTray(plan)).toBe(false);
+    });
+
+    test("with it and without a user, no note about loading the agent by hand", () => {
+      const plan = planInstall({ platform: "darwin", binaryPath: BINARY, noTray: true });
+      expect(plan.notes).toEqual([]);
+      const without = planInstall({ platform: "darwin", binaryPath: BINARY });
+      expect(without.notes.join(" ")).toContain("tray agent");
+    });
+  });
+
+  describe("win32", () => {
+    test("without the option the task is created and started as before", () => {
+      const plan = win32(false);
+      expect(plan.tray).toBe(true);
+      expect(plan.files.some((file) => file.path.endsWith("wave-tray.xml"))).toBe(true);
+      expect(plan.optional).toContainEqual(["schtasks.exe", "/run", "/tn", "wave tray"]);
+      expect(plan.trayRestart).toBeUndefined();
+    });
+
+    test("with it: no definition, no create, no note -- and the daemon's task as ever", () => {
+      const plan = win32(true);
+      expect(plan.tray).toBe(false);
+      expect(plan.files.map((file) => file.path.split(/[\\/]/).pop())).toEqual(["wave-daemon.xml"]);
+      expect(plan.commands.some((command) => command.includes("wave tray"))).toBe(false);
+      expect(plan.optional ?? []).toEqual([]);
+      expect(plan.notes.join(" ")).not.toContain("tray");
+      expect(plan.commands).toContainEqual(["schtasks.exe", "/run", "/tn", "wave daemon"]);
+    });
+
+    test("with it the tray is still ended for the binary swap, and nothing else is done to the task", () => {
+      const plan = win32(true);
+      expect(plan.before).toContainEqual(["schtasks.exe", "/end", "/tn", "wave tray"]);
+      expect(JSON.stringify([plan.files, plan.commands])).not.toMatch(/\/delete|\/change|\/disable/);
+    });
+
+    test("with it, a tray that was there is started again -- and one that was not is not made", async () => {
+      const plan = win32(true);
+      expect(plan.trayRestart).toEqual({
+        probe: ["schtasks.exe", "/query", "/tn", "wave tray"],
+        command: ["schtasks.exe", "/run", "/tn", "wave tray"],
+      });
+      const { dir, self, restore } = await windowsFixture();
+      try {
+        for (const existed of [true, false]) {
+          const ran: string[][] = [];
+          const report = await runInstall(
+            {
+              platform: "win32",
+              binaryPath: join(dir, "wave.exe"),
+              selfPath: self,
+              user: "robin",
+              noTray: true,
+            },
+            async (command) => {
+              ran.push(command);
+              if (command[1] === "/query") return { code: existed ? 0 : 1, output: "" };
+              return { code: 0, output: "" };
+            },
+            () => {},
+          );
+          expect(report.ok).toBe(true);
+          expect(report.tray).toBe("skipped");
+          const probe = ran.findIndex((command) => command[1] === "/query");
+          const end = ran.findIndex((command) => command[1] === "/end" && command[3] === "wave tray");
+          // Asked before it is stopped, or the answer is always "no".
+          expect(probe).toBeGreaterThanOrEqual(0);
+          expect(probe).toBeLessThan(end);
+          const started = ran.some((command) => command[1] === "/run" && command[3] === "wave tray");
+          expect(started).toBe(existed);
+          expect(ran.some((command) => command[1] === "/create" && command[3] === "wave tray")).toBe(false);
+        }
+      } finally {
+        restore();
+      }
+    });
+  });
+});
+
+async function windowsFixture() {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const dir = await mkdtemp(join(tmpdir(), "wave-install-"));
+  const self = join(dir, "new-wave.exe");
+  await Bun.write(self, "x");
+  // wireguard-go and wintun.dll are looked up beside the running binary.
+  await Bun.write(join(dir, "wireguard.exe"), "x");
+  await Bun.write(join(dir, "wintun.dll"), "x");
+  const programData = process.env.PROGRAMDATA;
+  process.env.PROGRAMDATA = dir;
+  return {
+    dir,
+    self,
+    restore: () => {
+      if (programData === undefined) delete process.env.PROGRAMDATA;
+      else process.env.PROGRAMDATA = programData;
+      void rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+describe("the install report", () => {
+  test("says what the plan did: tray, socket group and a verdict that follows the exit status", async () => {
+    const { dir, self, restore } = await windowsFixture();
+    try {
+      const options = { platform: "win32" as const, binaryPath: join(dir, "wave.exe"), selfPath: self };
+      const ok = await runInstall(
+        { ...options, user: "robin", socketPath: "\\\\.\\pipe\\wave" },
+        async () => ({
+          code: 0,
+          output: "",
+        }),
+        () => {},
+      );
+      expect(ok.ok).toBe(true);
+      expect(ok.tray).toBe("installed");
+      expect(ok.socket).toBe("\\\\.\\pipe\\wave");
+      expect(ok.socketGroup).toBeNull();
+      expect(typeof ok.version).toBe("string");
+      expect(ok.notes.length).toBeGreaterThan(0);
+
+      const failed = await runInstall(
+        { ...options, noTray: true },
+        async (command) =>
+          command[1] === "/create" ? { code: 1, output: "denied" } : { code: 0, output: "" },
+        () => {},
+      );
+      expect(failed.ok).toBe(false);
+      expect(failed.tray).toBe("skipped");
+    } finally {
+      restore();
+    }
+  });
+
+  test("an install that ends without the daemon answering is not ok", async () => {
+    const { dir, self, restore } = await windowsFixture();
+    try {
+      const messages: string[] = [];
+      const run = async () => ({ code: 0, output: "" });
+      const options = { platform: "win32" as const, binaryPath: join(dir, "wave.exe"), selfPath: self };
+      const silent = await runInstall({ ...options, verify: async () => false }, run, (m) =>
+        messages.push(m),
+      );
+      expect(silent.ok).toBe(false);
+      expect(messages.join(" ")).toContain("nothing answers");
+      const answering = await runInstall({ ...options, verify: async () => true }, run, () => {});
+      expect(answering.ok).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  test("a write that is refused is a message and ok: false, not a stack trace", async () => {
+    const { self, restore } = await windowsFixture();
+    try {
+      const messages: string[] = [];
+      const report = await runInstall(
+        // A directory that cannot be created: its parent is a file.
+        { platform: "win32", binaryPath: join(self, "nested", "wave.exe"), selfPath: self },
+        async () => ({ code: 0, output: "" }),
+        (m) => messages.push(m),
+      );
+      expect(report.ok).toBe(false);
+      expect(messages.join(" ")).toContain("wave install failed");
+    } finally {
+      restore();
+    }
+  });
+
+  test("never reads stdin: no step is spawned with an inherited input", async () => {
+    // The default runner closes stdin, which `wave install </dev/null` below
+    // covers end to end; here, only that nothing in the module reads it.
+    const source = await Bun.file(join(import.meta.dir, "..", "src", "install.ts")).text();
+    expect(source).not.toMatch(/process\.stdin|readline|prompt\(/);
+    expect(source).toContain('stdin: "ignore"');
+  });
+});
+
+describe("wave install as a process", () => {
+  const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+  const wave = async (args: string[], lang = "en") => {
+    const child = Bun.spawn(["bun", CLI, "--no-daemon", ...args], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, WAVE_LANG: lang },
+    });
+    const [out, err] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    return { out, err, code: await child.exited };
+  };
+
+  test("help names --no-tray and --json, in both languages", async () => {
+    const en = await wave(["help"], "en");
+    expect(en.code).toBe(0);
+    expect(en.out).toMatch(/--no-tray\s+install the service and the socket/);
+    expect(en.out).toMatch(/--json\s+print one JSON object/);
+    const de = await wave(["help"], "de");
+    expect(de.out).toMatch(/--no-tray\s+Dienst und Socket einrichten/);
+    expect(de.out).toMatch(/--json\s+ein JSON-Objekt/);
+  });
+
+  test("--no-tray and --json are known options, not a parse error", async () => {
+    const result = await wave(["install", "--no-tray", "--json"]);
+    expect(result.err).not.toContain("Unknown option");
+    expect(result.err).not.toContain("ERR_PARSE_ARGS");
+  });
+
+  test.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "without root and without a tty: no question, exit 1, a message, and one JSON object on stdout",
+    async () => {
+      const result = await wave(["install", "--no-tray", "--json"]);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("sudo wave install");
+      // Exactly one object, and no human text beside it.
+      const report = JSON.parse(result.out);
+      expect(result.out.trim().split("\n")).toHaveLength(1);
+      expect(Object.keys(report).sort()).toEqual(["notes", "ok", "socket", "socketGroup", "tray", "version"]);
+      expect(report.ok).toBe(false);
+      expect(report.tray).toBe("skipped");
+      expect(typeof report.socket).toBe("string");
+    },
+  );
+
+  test.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "without --json the message goes to stdout as it always did",
+    async () => {
+      const result = await wave(["install", "--no-tray"]);
+      expect(result.code).toBe(1);
+      expect(result.out).toContain("sudo wave install");
+    },
+  );
 });

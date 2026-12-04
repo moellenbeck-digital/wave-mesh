@@ -25,6 +25,7 @@ const en = {
   usage: (statePath: string, socketPath: string, mtu: number) => `wave — mesh VPN client
 
   wave install    set everything up: service, tray, autostart  (needs root)
+                  (--no-tray leaves the tray out, --json reports as JSON)
   wave uninstall  remove the service again                     (needs root)
 
   wave login <url>   join the wave run by that control server
@@ -88,6 +89,11 @@ Options:
                     (the default on a DSM) or never do (cert)
   --binary <path>   where the installed binary lives (install; default
                     /usr/local/bin/wave)
+  --no-tray         install the service and the socket, but no tray autostart,
+                    e.g. for a launcher with its own icon; one that is already
+                    set up stays as it is (install)
+  --json            print one JSON object on stdout -- ok, version, socket,
+                    socketGroup, tray, notes -- and all text on stderr (install)
   --wildcard        ask for *.<wave domain> (an operator has to allow it first)
   --listen-port <n> port on the wave address that "wave expose" listens on (default 443)
   --control <url>   also picks the wave for "wave cert" on a multi-wave device
@@ -251,6 +257,9 @@ The language follows the system (LANG, LC_ALL, …); WAVE_LANG=en|de overrides i
     `updates: ${on ? "on" : "off"}, channel ${channel ?? "as the servers say"}`,
   relogForGroup: (group: string) =>
     `The '${group}' group applies only to sessions started after this one, so log out and back in — until then: sudo wave status`,
+  installFailed: (detail: string) => `wave install failed: ${detail}`,
+  daemonNotAnswering: (socket: string) =>
+    `The service was started, but nothing answers on ${socket}; wave is not set up. Look at: journalctl -u wave (Linux), the log of net.wave.daemon (macOS), schtasks /query /tn "wave daemon" (Windows)`,
   stepsFailed: (count: number) =>
     `${count} step${count === 1 ? "" : "s"} above failed; wave is not set up. The messages say why.`,
   installedRunning: "wave is installed and running. Try: wave status",
@@ -317,6 +326,7 @@ const de: typeof en = {
   usage: (statePath, socketPath, mtu) => `wave — Mesh-VPN-Client
 
   wave install    alles einrichten: Dienst, Tray, Autostart     (braucht root)
+                  (--no-tray lässt den Tray weg, --json meldet als JSON)
   wave uninstall  den Dienst wieder entfernen                    (braucht root)
 
   wave login <url>   dem Wave dieses Control-Servers beitreten
@@ -380,6 +390,11 @@ Optionen:
                     legen (auf einem DSM die Vorgabe) bzw. nie (cert)
   --binary <path>   wo das installierte Binary liegt (install; Vorgabe
                     /usr/local/bin/wave)
+  --no-tray         Dienst und Socket einrichten, aber keinen Tray-Autostart,
+                    z. B. für einen Launcher mit eigenem Icon; ein schon
+                    eingerichteter bleibt, wie er ist (install)
+  --json            ein JSON-Objekt auf stdout -- ok, version, socket,
+                    socketGroup, tray, notes -- und jeden Text auf stderr (install)
   --wildcard        *.<Wave-Domain> anfordern (ein Operator muss es erst erlauben)
   --listen-port <n> Port auf der Wave-Adresse, auf dem "wave expose" lauscht (Standard 443)
   --control <url>   wählt auf einem Gerät in mehreren Waves auch den für "wave cert"
@@ -536,6 +551,9 @@ Die Sprache folgt dem System (LANG, LC_ALL, …); WAVE_LANG=en|de setzt sie fest
     `Updates: ${on ? "an" : "aus"}, Kanal ${channel ?? "wie die Server sagen"}`,
   relogForGroup: (group) =>
     `Die Gruppe '${group}' gilt erst für Sitzungen, die nach dieser beginnen, also ab- und wieder anmelden — bis dahin: sudo wave status`,
+  installFailed: (detail) => `wave install gescheitert: ${detail}`,
+  daemonNotAnswering: (socket) =>
+    `Der Dienst wurde gestartet, aber auf ${socket} antwortet nichts; wave ist nicht eingerichtet. Nachsehen: journalctl -u wave (Linux), Log von net.wave.daemon (macOS), schtasks /query /tn "wave daemon" (Windows)`,
   stepsFailed: (count) =>
     `${count} ${count === 1 ? "Schritt" : "Schritte"} oben gescheitert; wave ist nicht eingerichtet. Die Meldungen sagen, warum.`,
   installedRunning: "wave ist installiert und läuft. Probier: wave status",

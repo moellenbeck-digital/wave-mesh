@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { DaemonClient, DEFAULT_SOCKET_PATH, VERSION } from "@wave/ipc";
 import type { UpdateChannel } from "@wave/proto";
 import { t } from "./messages.ts";
 import { defaultStatePath, updateUpdateSettings } from "./state.ts";
@@ -28,6 +29,21 @@ import {
  */
 
 export interface InstallPlan {
+  /**
+   * Whether this plan sets up the tray's autostart. False under `--no-tray`,
+   * and also where there is no account to run it as -- the report says what
+   * the machine got, not what was asked for.
+   */
+  tray: boolean;
+  /**
+   * `--no-tray` on Windows: put back a tray that was there before, but only
+   * that. `probe` asks whether the task exists (exit 0 if it does) and runs
+   * before anything is stopped; if it did, `command` starts it again at the
+   * end, as an optional step. Nothing is created: without the task, nothing runs.
+   */
+  trayRestart?: { probe: string[]; command: string[] };
+  /** The group that owns the control socket; null where there is no such thing (Windows). */
+  socketGroup: string | null;
   /**
    * Commands to run before anything is written.
    *
@@ -237,6 +253,20 @@ export interface InstallOptions {
    * Linux only: it is the one platform with a package that needs it.
    */
   socketUser?: string;
+  /**
+   * `--no-tray`: set up the daemon and the socket, and no tray autostart.
+   * For a desktop launcher that brings its own icon. Whatever tray autostart
+   * is already there is left exactly as it is -- this never removes one.
+   */
+  noTray?: boolean;
+  /** The control socket's path, reported to the caller; the daemon decides where it really is. */
+  socketPath?: string;
+  /**
+   * Asked once everything else went through: does the daemon answer on that
+   * socket? Absent, the install trusts its commands -- which is what the
+   * tests do; the CLI passes {@link daemonAnswers}.
+   */
+  verify?: (socketPath: string) => Promise<boolean>;
   /** Where the account databases are; overridden by the tests. */
   passwdPath?: string;
   groupPath?: string;
@@ -550,7 +580,10 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
       ["systemctl", "restart", "wave"],
     );
 
-    if (user && options.userHome) {
+    // --no-tray: nothing below is touched, not even the chown of the user's
+    // systemd directory -- an existing wave-tray.service stays as it is.
+    const trayWanted = !options.noTray && Boolean(user && options.userHome);
+    if (user && options.userHome && !options.noTray) {
       files.push({
         path: join(options.userHome, ".config/systemd/user/wave-tray.service"),
         content: systemdTrayService(binary),
@@ -600,14 +633,25 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
     // Which note the dedicated group gets -- "log out and back in" or "make it
     // yourself" -- is not knowable here: it depends on whether the commands
     // above actually produced it. install() looks and then says.
-    return { files, commands, optional, notes, ...(dedicated ? { requiresGroup: "wave" } : {}) };
+    return {
+      files,
+      commands,
+      optional,
+      notes,
+      tray: trayWanted,
+      socketGroup: group,
+      ...(dedicated ? { requiresGroup: "wave" } : {}),
+    };
   }
 
   if (platform === "darwin") {
+    const tray = !options.noTray;
     return {
+      tray,
+      socketGroup: group,
       files: [
         { path: DARWIN_DAEMON_PLIST, content: launchdDaemon(binary, group), mode: 0o644 },
-        { path: DARWIN_TRAY_PLIST, content: launchdTray(binary), mode: 0o644 },
+        ...(tray ? [{ path: DARWIN_TRAY_PLIST, content: launchdTray(binary), mode: 0o644 }] : []),
       ],
       // launchd keeps the job definition it loaded, so bootstrapping over a
       // running service does nothing and kickstart only restarts the process
@@ -618,7 +662,7 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
         ["launchctl", "bootout", "system", DARWIN_DAEMON_PLIST],
         ["launchctl", "bootstrap", "system", DARWIN_DAEMON_PLIST],
         ["launchctl", "kickstart", "-k", "system/net.wave.daemon"],
-        ...(options.userId !== undefined
+        ...(tray && options.userId !== undefined
           ? [
               ["launchctl", "bootout", `gui/${options.userId}`, DARWIN_TRAY_PLIST],
               ["launchctl", "bootstrap", `gui/${options.userId}`, DARWIN_TRAY_PLIST],
@@ -627,7 +671,7 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
           : []),
       ],
       notes:
-        options.userId === undefined
+        tray && options.userId === undefined
           ? [
               "The tray agent is installed but not loaded: as the user who should see the icon, run " +
                 `\`launchctl bootstrap gui/$(id -u) ${DARWIN_TRAY_PLIST}\`.`,
@@ -639,7 +683,19 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
   if (platform === "win32") {
     const definition = windowsTaskDefinition();
     const trayDefinition = windowsTrayTaskDefinition();
+    const trayUser = options.noTray ? undefined : user;
+    const tray = Boolean(trayUser);
     return {
+      tray,
+      socketGroup: null,
+      ...(options.noTray
+        ? {
+            trayRestart: {
+              probe: ["schtasks.exe", "/query", "/tn", WINDOWS_TRAY_TASK],
+              command: ["schtasks.exe", "/run", "/tn", WINDOWS_TRAY_TASK],
+            },
+          }
+        : {}),
       // Two steps, and the order is the point. `wave down` asks the running
       // daemon to take the waves apart -- routes, and above all the NRPT
       // rules, which are registry entries and would otherwise survive the
@@ -652,15 +708,23 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
         // The tray runs the same wave.exe, so it holds the file open just as
         // firmly as the daemon does. It goes down with everything else and
         // comes back with everything else.
+        //
+        // Also under --no-tray, on purpose: a tray left over from an earlier
+        // install keeps wave.exe open, and the binary swap -- which is the
+        // point of the install -- would fail. Ending a task changes neither
+        // its definition nor its trigger, so "leave the autostart alone" still
+        // holds, and `trayRestart` starts it again afterwards if it existed, so
+        // the state after matches the state before. Without a tray task this
+        // step fails, silently, like every step here.
         ["schtasks.exe", "/end", "/tn", WINDOWS_TRAY_TASK],
       ],
       files: [
         { path: definition, content: windowsTaskXml(binary), encoding: "utf16le" as const },
-        ...(user
+        ...(tray
           ? [
               {
                 path: trayDefinition,
-                content: windowsTrayTaskXml(binary, user),
+                content: windowsTrayTaskXml(binary, trayUser ?? ""),
                 encoding: "utf16le" as const,
               },
             ]
@@ -674,7 +738,7 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
         // From a file for the same reasons the daemon's is: a tray that Task
         // Scheduler stops after three days is an icon that vanishes overnight,
         // and a crash should bring it back.
-        ...(user
+        ...(tray
           ? [["schtasks.exe", "/create", "/f", "/tn", WINDOWS_TRAY_TASK, "/xml", trayDefinition]]
           : []),
       ],
@@ -684,7 +748,7 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
       // that needs a session: run from an elevated prompt belonging to another
       // account, or over a locked machine, `/run` fails, and a tray that did
       // not start is not a tunnel that failed.
-      optional: user ? [["schtasks.exe", "/run", "/tn", WINDOWS_TRAY_TASK]] : [],
+      optional: tray ? [["schtasks.exe", "/run", "/tn", WINDOWS_TRAY_TASK]] : [],
       notes: [
         t().windowsElevated,
         // Said plainly because the failure it prevents reads as a network
@@ -694,12 +758,16 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
         // beside the binary by the install itself, and their absence is
         // reported there. This only says where they ended up.
         t().windowsBeside,
-        user ? t().windowsTrayAs(user) : t().windowsNoTray,
+        // Nothing about the tray under --no-tray: it was asked for not to
+        // exist, and "start it yourself" would undo the point.
+        ...(options.noTray ? [] : [user ? t().windowsTrayAs(user) : t().windowsNoTray]),
       ],
     };
   }
 
   return {
+    tray: false,
+    socketGroup: null,
     files: [],
     commands: [],
     notes: [t().unsupportedInstall(platform)],
@@ -742,7 +810,9 @@ export type Runner = (command: string[]) => Promise<{ code: number; output: stri
 
 const spawnRunner: Runner = async (command) => {
   try {
-    const proc = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
+    // stdin closed, never inherited: an install run from a package script has
+    // no terminal, and no step may wait for an answer that cannot come.
+    const proc = Bun.spawn(command, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
@@ -785,13 +855,97 @@ export function expectedAddgroupNoise(command: string[], output: string): boolea
 export const expectedNoise = (command: string[], output: string): boolean =>
   expectedLaunchctlNoise(command, output) || expectedAddgroupNoise(command, output);
 
+/**
+ * What `wave install --json` prints, and what a package script reads.
+ * `ok` is the exit status: true exactly when the status is 0.
+ */
+export interface InstallReport {
+  ok: boolean;
+  /** The version of the binary that was installed. */
+  version: string;
+  socket: string;
+  socketGroup: string | null;
+  tray: "installed" | "skipped";
+  notes: string[];
+}
+
+/**
+ * Waits for the daemon to answer on its socket, up to `timeoutMs`.
+ *
+ * A restart returns before the new process listens, so "the commands
+ * succeeded" is not "wave status answers". "denied" counts as an answer: the
+ * socket is there and somebody is serving it, which is all this asks.
+ */
+export async function daemonAnswers(socketPath: string, timeoutMs = 20_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const attempt = await DaemonClient.open(socketPath);
+    if (attempt.ok) {
+      attempt.client.close();
+      return true;
+    }
+    if (attempt.reason === "denied") return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
 /** Carries out {@link planInstall}. Must run with administrative rights. */
 export async function install(
   options: InstallOptions & { selfPath?: string } = {},
   run: Runner = spawnRunner,
   log: (message: string) => void = console.log,
 ): Promise<number> {
+  return (await runInstall(options, run, log)).ok ? 0 : 1;
+}
+
+/**
+ * {@link install} with an account of what it did, for `--json`.
+ *
+ * Never throws: a missing right (EACCES on a write, say) is a message through
+ * `log` and `ok: false`, because a caller reading JSON needs the object and
+ * the exit status in every case, not a stack trace.
+ */
+export async function runInstall(
+  options: InstallOptions & { selfPath?: string } = {},
+  run: Runner = spawnRunner,
+  log: (message: string) => void = console.log,
+): Promise<InstallReport> {
   const platform = options.platform ?? process.platform;
+  const socket = options.socketPath ?? DEFAULT_SOCKET_PATH;
+  const report: InstallReport = {
+    ok: false,
+    version: VERSION,
+    socket,
+    socketGroup: null,
+    tray: "skipped",
+    notes: [],
+  };
+  try {
+    const plan = planInstall({ ...options, binaryPath: options.binaryPath ?? defaultBinaryPath(platform) });
+    report.socketGroup = plan.socketGroup;
+    report.tray = plan.tray ? "installed" : "skipped";
+    report.ok = (await execute(options, run, log, report.notes, socket)) === 0;
+  } catch (error) {
+    report.ok = false;
+    log(t().installFailed(error instanceof Error ? error.message : String(error)));
+  }
+  return report;
+}
+
+async function execute(
+  options: InstallOptions & { selfPath?: string },
+  run: Runner,
+  log: (message: string) => void,
+  notes: string[],
+  socket: string,
+): Promise<number> {
+  const platform = options.platform ?? process.platform;
+  // A note is both said and kept: the human reads it, the JSON carries it.
+  const note = (message: string): void => {
+    notes.push(message);
+    log(message);
+  };
   if (platform !== "win32" && process.getuid?.() !== 0) {
     log(t().needsRoot("install"));
     return 1;
@@ -802,7 +956,7 @@ export async function install(
   const plan = planInstall({ ...options, binaryPath: binary });
 
   if (plan.files.length === 0 && plan.commands.length === 0) {
-    for (const note of plan.notes) log(note);
+    for (const message of plan.notes) note(message);
     return 1;
   }
 
@@ -818,6 +972,10 @@ export async function install(
     if (fatal) failed++;
     log(t().stepFailed(command.join(" "), result.output.trim() || String(result.code)));
   };
+
+  // Asked before anything is stopped: whether the tray was there is not
+  // something to find out afterwards. See InstallPlan.trayRestart.
+  const trayWasThere = plan.trayRestart ? (await run(plan.trayRestart.probe)).code === 0 : false;
 
   // Best effort, and silent: see InstallPlan.before for why nothing here can
   // be told apart from the normal course of a first install.
@@ -905,16 +1063,24 @@ export async function install(
   for (const command of plan.commands) await step(command);
   // Said, not counted: see InstallPlan.optional.
   for (const command of plan.optional ?? []) await step(command, false);
+  if (plan.trayRestart && trayWasThere) await step(plan.trayRestart.command, false);
 
-  for (const note of plan.notes) log(note);
+  // Exit 0 has to mean a daemon that answers: a restart that returned and a
+  // process that is already gone look the same to the commands above.
+  if (failed === 0 && options.verify && !(await options.verify(socket))) {
+    failed++;
+    log(t().daemonNotAnswering(socket));
+  }
+
+  for (const message of plan.notes) note(message);
   // Asked of the database, not of the commands: a tool that is missing and a
   // tool whose arguments we guessed wrong leave exactly the same machine
   // behind, and the person needs the same sentence either way.
   if (plan.requiresGroup) {
     if (groupExists(plan.requiresGroup, options.groupPath)) {
-      log(t().relogForGroup(plan.requiresGroup));
+      note(t().relogForGroup(plan.requiresGroup));
     } else {
-      log(
+      note(
         groupByHand(
           plan.requiresGroup,
           options.user ? primaryGroupOf(options.user, options.passwdPath, options.groupPath) : null,
