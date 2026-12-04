@@ -1180,6 +1180,20 @@ Was daran festliegt:
 - **Nur der Daemon installiert, und nur die installierte Kopie.** CLI und Tray
   dürfen über IPC ein Update *anstoßen*, aber nie sagen, welches — sonst ließe
   jedes Mitglied der Socket-Gruppe root ein Binary seiner Wahl ausführen.
+- **Auf macOS und Windows ist das Anstoßen root bzw. Administratoren vorbehalten.**
+  Dort ist der Zugang offen für die Gruppe `wave` (Standardkonten, nicht erhöhte
+  Prozesse), und `update` mit `install`, `channel` oder `autoUpdate` fragt den
+  Aufrufer (`peer.ts`): macOS per `LOCAL_PEERCRED` (uid 0), Windows per
+  Token-Erhöhung des Pipe-Clients (`GetNamedPipeClientProcessId`, `TokenElevation`).
+  Nicht bestimmbar heißt abgelehnt (Notice `update-admin-only`, Status wird
+  trotzdem geliefert); der reine Statusabruf ist frei. Linux fragt nicht: dort
+  entscheidet die Socket-Gruppe wie bisher.
+- **Die Windows-Pipe hat eine eigene ACL** (`pipe-acl.ts`): nach `listen` ersetzt
+  der Daemon die DACL durch SYSTEM und Administratoren voll, Gruppe `wave` lesen
+  und schreiben, sonst nichts (geschützt, nichts geerbt). Fehlt die Gruppe oder
+  scheitert der Aufruf, bleibt die Standard-ACL und das Log sagt warum — die Pipe
+  wird nie offener als vorher. macOS löst die Gruppe über `dscl` auf, weil
+  `/etc/group` dort keine mit `dseditgroup` angelegten Gruppen kennt.
   `updateBlocker()` lässt nur `defaultBinaryPath()` zu: was woanders liegt,
   gehört einem Paketmanager oder einem entpackten Archiv, und keines davon
   startet ein Dienstverwalter neu.

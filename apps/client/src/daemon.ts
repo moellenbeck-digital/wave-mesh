@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, chownSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname, join } from "node:path";
@@ -41,6 +42,8 @@ import {
 import { platformLink } from "./link-platform.ts";
 import { localServiceTarget } from "./local-services.ts";
 import { describeConflict, findConflict } from "./overlap.ts";
+import { type CallerCheck, callerCheckFor } from "./peer.ts";
+import { applyPipeAcl, type PipeNative, windowsPipeNative } from "./pipe-acl.ts";
 import { deviceLimitOf, HttpError, serverReason } from "./retry.ts";
 import { probeService } from "./service-probe.ts";
 import {
@@ -74,8 +77,25 @@ import type { Updater } from "./update.ts";
 export interface DaemonOptions extends Omit<EngineOptions, "controlUrl"> {
   /** Our control socket. EngineOptions.socketPath is WireGuard's, a different thing. */
   controlSocketPath?: string;
-  /** Group allowed to use the socket; without it only root may. */
+  /**
+   * Group allowed to use the socket; without it only root may. On Windows it
+   * is a local group that gets read and write on the pipe, and the same
+   * "without it" holds: SYSTEM and Administrators only.
+   */
   socketGroup?: string;
+  /**
+   * How to set the pipe's ACL (Windows). Only the tests say otherwise; null
+   * means there is no way to, and the default ACL stays.
+   */
+  pipeNative?: PipeNative | null;
+  /**
+   * Whether the other end of a connection is root or an elevated
+   * Administrator -- asked before anything root-equivalent (see the `update`
+   * command). Left out, macOS and Windows ask the system and Linux asks
+   * nothing, because there the group alone has always decided; null says the
+   * same: nobody is asked.
+   */
+  callerCheck?: CallerCheck | null;
   /**
    * A user who owns the socket in root's place. One account, not a group of
    * people: on Synology it is the package's own user, which DSM runs the
@@ -140,8 +160,34 @@ export function resolveUserId(user: string, passwdFile = "/etc/passwd"): number 
   return null;
 }
 
+/**
+ * A group's id from macOS's directory service.
+ *
+ * `/etc/group` on a Mac holds a handful of system groups and nothing anyone
+ * created: a group made with `dseditgroup` -- the `wave` group -- lives in
+ * Directory Services only, and a lookup that stops at the file leaves the
+ * socket root-only. `dscl` is the tool that reads it.
+ */
+export function directoryGroupId(group: string, platform: NodeJS.Platform = process.platform): number | null {
+  if (platform !== "darwin" || !/^[A-Za-z0-9._-]+$/.test(group)) return null;
+  try {
+    const result = spawnSync("/usr/bin/dscl", [".", "-read", `/Groups/${group}`, "PrimaryGroupID"], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    const id = /PrimaryGroupID:\s*(\d+)/.exec(result.stdout ?? "")?.[1];
+    return result.status === 0 && id ? Number(id) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Resolves a group name (or numeric id) without a native getgrnam. */
-export function resolveGroupId(group: string, groupFile = "/etc/group"): number | null {
+export function resolveGroupId(
+  group: string,
+  groupFile = "/etc/group",
+  directory: (group: string) => number | null = directoryGroupId,
+): number | null {
   if (/^\d+$/.test(group)) return Number(group);
   try {
     for (const line of readFileSync(groupFile, "utf8").split("\n")) {
@@ -149,9 +195,9 @@ export function resolveGroupId(group: string, groupFile = "/etc/group"): number 
       if (name === group && id) return Number(id);
     }
   } catch {
-    // No group database: fall through to root-only.
+    // No group database: fall through to the directory service, then root-only.
   }
-  return null;
+  return directory(group);
 }
 
 interface ClientData {
@@ -1236,7 +1282,7 @@ export class Daemon {
       this.server?.listen(path, resolve);
     });
 
-    this.applyPermissions(path);
+    await this.applyPermissions(path);
     this.ticker = setInterval(() => void this.publish(), 1000);
     // Hourly, and once at the start: a renewal window is days wide, so the
     // exact moment does not matter -- being there at all does.
@@ -1253,11 +1299,19 @@ export class Daemon {
    * if configured. Without a group the socket stays root-only rather than
    * falling back to something more permissive.
    */
-  private applyPermissions(path: string): void {
+  private async applyPermissions(path: string): Promise<void> {
     if (isPipe(path)) {
-      // A named pipe carries an ACL instead of a mode; the default already
-      // limits it to the creating account and administrators.
-      this.log("control channel is a named pipe; access follows its ACL");
+      // A named pipe carries an ACL instead of a mode. The default limits it
+      // to SYSTEM and Administrators; the group `wave` is added on top of
+      // that, and only where it exists (see pipe-acl.ts).
+      let native = this.options.pipeNative;
+      if (native === undefined && process.platform === "win32") {
+        native = await windowsPipeNative().catch((error) => {
+          this.log(`could not load the Windows security functions (${describe(error)})`);
+          return null;
+        });
+      }
+      applyPipeAcl(path, this.options.socketGroup, native ?? null, (message) => this.log(message));
       return;
     }
     const owner = this.options.socketUser ? resolveUserId(this.options.socketUser) : null;
@@ -1293,6 +1347,21 @@ export class Daemon {
       this.log(`control socket at ${path} for user ${this.options.socketUser}`);
     } catch (error) {
       this.log(`could not hand the socket to ${this.options.socketUser} (${error}); only root can use it`);
+    }
+  }
+
+  /**
+   * Whether the caller may do what only root may. Fails closed: a check that
+   * errors, or cannot tell, is a no. Where no check applies (Linux) everyone
+   * who got through the socket's group is let through, as before.
+   */
+  private async callerIsAdmin(socket: Socket): Promise<boolean> {
+    const check = this.options.callerCheck === undefined ? callerCheckFor() : this.options.callerCheck;
+    if (!check) return true;
+    try {
+      return (await check(socket)) === true;
+    } catch {
+      return false;
     }
   }
 
@@ -1429,6 +1498,20 @@ export class Daemon {
           return;
         }
         const { channel, autoUpdate, install } = parsed.data;
+        // Installing runs a new binary as root, and the channel and the
+        // switch decide what that binary will be. With the socket open to a
+        // group of ordinary accounts that is root's to ask, not the group's:
+        // anyone who cannot be shown to be root or an Administrator gets the
+        // status and the reason, and nothing changes.
+        if (
+          (install || channel !== undefined || autoUpdate !== undefined) &&
+          !(await this.callerIsAdmin(socket))
+        ) {
+          const said = notice("update-admin-only");
+          this.log("update refused: the caller is not root or an Administrator, or could not be told");
+          reply({ type: "update", update: updater.status(), message: englishText(said), notice: said });
+          return;
+        }
         if (channel !== undefined || autoUpdate !== undefined) {
           await updater.configure({ channel, autoUpdate });
           // The servers assign the channel, so they have to hear the new wish

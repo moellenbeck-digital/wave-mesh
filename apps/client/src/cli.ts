@@ -502,6 +502,12 @@ async function main(): Promise<number> {
       group: values.group,
       socketUser: values["socket-user"],
       user,
+      // The name the group database knows the account by: on Windows the
+      // domain (or machine) comes with it.
+      userAccount:
+        process.platform === "win32" && user && process.env.USERDOMAIN
+          ? `${process.env.USERDOMAIN}\\${user}`
+          : undefined,
       userHome: home ?? (process.env.SUDO_USER ? `/home/${process.env.SUDO_USER}` : undefined),
       userId: process.env.SUDO_UID ? Number(process.env.SUDO_UID) : undefined,
     };
@@ -581,9 +587,12 @@ async function main(): Promise<number> {
       return 1;
     }
     const answer = readNotice(response, locale());
-    if (answer) console.log(answer);
+    // The refusal goes to stderr and ends in a failure, but the status is
+    // still shown: someone who may not install can still see what is on offer.
+    const refused = response.notice?.code === "update-admin-only";
+    if (answer) (refused ? console.error : console.log)(answer);
     for (const line of describeUpdate(response.update)) console.log(line);
-    return 0;
+    return refused ? 1 : 0;
   }
 
   if (command === "serve") {

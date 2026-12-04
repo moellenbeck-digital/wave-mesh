@@ -59,6 +59,8 @@ const en = {
   "update-package-managed": (p: Params) => `${p.path} belongs to a package manager, which updates it`,
   "update-not-installed-copy": (p: Params) =>
     `${p.path} is not the installed copy; only ${p.installed}, where \`wave install\` puts it, updates itself`,
+  "update-admin-only": () =>
+    "installing an update or changing its settings needs root or an Administrator: run it as root (sudo wave update) or from an elevated prompt",
   "update-busy": () => "an update is already being installed",
   "update-newest": (p: Params) => `${p.version} is the newest release on offer`,
   "update-installing": (p: Params) => `installing ${p.version}`,
@@ -109,6 +111,8 @@ const de: typeof en = {
   "update-package-managed": (p) => `${p.path} gehört einem Paketmanager, der es aktualisiert`,
   "update-not-installed-copy": (p) =>
     `${p.path} ist nicht die installierte Kopie; nur ${p.installed}, wohin \`wave install\` es legt, aktualisiert sich selbst`,
+  "update-admin-only": () =>
+    "ein Update zu installieren oder seine Einstellungen zu ändern ist root oder einem Administrator vorbehalten: als root ausführen (sudo wave update) oder in einer Eingabeaufforderung mit Administratorrechten",
   "update-busy": () => "ein Update wird schon installiert",
   "update-newest": (p) => `${p.version} ist das neueste angebotene Release`,
   "update-installing": (p) => `installiere ${p.version}`,

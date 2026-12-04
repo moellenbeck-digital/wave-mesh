@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  addMemberHint,
+  darwinGroupCommands,
   defaultBinaryPath,
   install,
   LINUX_ENV,
@@ -13,6 +15,7 @@ import {
   systemdService,
   systemdTrayService,
   uninstall,
+  windowsGroupCommands,
 } from "../src/install.ts";
 
 const BINARY = "/usr/local/bin/wave";
@@ -60,7 +63,7 @@ describe("launchd", () => {
     // The group decides whether anything but root can talk to the daemon, so
     // unlike the control URL it is never left out.
     const content = launchdDaemon(BINARY);
-    expect(content).toContain("<key>WAVE_SOCKET_GROUP</key><string>admin</string>");
+    expect(content).toContain("<key>WAVE_SOCKET_GROUP</key><string>wave</string>");
     expect(content).not.toContain("WAVE_CONTROL_URL");
   });
 });
@@ -105,7 +108,8 @@ describe("the plan", () => {
     expect(plan.files.map((file) => file.path)).toContain("/Library/LaunchDaemons/net.wave.daemon.plist");
     // The bootout has to come first: launchd ignores a plist whose job it has
     // already loaded, so without it an upgrade never sees the new definition.
-    expect(plan.commands.slice(0, 2)).toEqual([
+    const bootout = plan.commands.findIndex((command) => command[0] === "launchctl");
+    expect(plan.commands.slice(bootout, bootout + 2)).toEqual([
       ["launchctl", "bootout", "system", "/Library/LaunchDaemons/net.wave.daemon.plist"],
       ["launchctl", "bootstrap", "system", "/Library/LaunchDaemons/net.wave.daemon.plist"],
     ]);
@@ -469,11 +473,37 @@ describe("who may use the control socket", () => {
     );
   });
 
-  test("uses admin on macOS, where no account has a group of its own", async () => {
+  test("@t184 uses the dedicated group on macOS, so a Standard account is let in", async () => {
     const { chooseSocketGroup } = await import("../src/install.ts");
-    // /etc/passwd holds no real accounts there, so the Linux rule would fall
-    // through to a "wave" group that nothing ever creates.
-    expect(chooseSocketGroup({ user: "robin", platform: "darwin" }, passwd, groups)).toBe("admin");
+    // "admin" would shut out exactly the account this is for. /etc/passwd holds
+    // no real accounts there, so the Linux rule is no help either: the install
+    // makes the group itself.
+    expect(chooseSocketGroup({ user: "robin", platform: "darwin" }, passwd, groups)).toBe("wave");
+    expect(chooseSocketGroup({ platform: "darwin" }, passwd, groups)).toBe("wave");
+    // The Windows rule is the same, whatever a Unix passwd file might say.
+    expect(chooseSocketGroup({ user: "robin", platform: "win32" }, passwd, groups)).toBe("wave");
+  });
+
+  test("@t184 Linux keeps choosing as before", async () => {
+    const { chooseSocketGroup } = await import("../src/install.ts");
+    // Files of its own: the fixtures above are shared with the tests around it.
+    const dir = mkdtempSync(join(tmpdir(), "wave-t184-"));
+    const ownPasswd = join(dir, "passwd");
+    const ownGroups = join(dir, "group");
+    writeFileSync(ownPasswd, "robin:x:1000:1000::/home/robin:/bin/sh\n");
+    writeFileSync(ownGroups, "robin:x:1000:\n");
+    try {
+      expect(chooseSocketGroup({ user: "robin", platform: "linux" }, ownPasswd, ownGroups)).toBe("robin");
+      expect(chooseSocketGroup({ platform: "linux" }, ownPasswd, ownGroups)).toBe("wave");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("@t184 --group wins on macOS and Windows too", async () => {
+    const { chooseSocketGroup } = await import("../src/install.ts");
+    expect(chooseSocketGroup({ group: "staff", platform: "darwin" }, passwd, groups)).toBe("staff");
+    expect(chooseSocketGroup({ group: "Users", platform: "win32" }, passwd, groups)).toBe("Users");
   });
 
   test("tells the macOS daemon which group may use the socket", async () => {
@@ -482,7 +512,7 @@ describe("who may use the control socket", () => {
     // user's session, reports the daemon as unreachable forever.
     const plan = planInstall({ platform: "darwin", user: "robin", binaryPath: "/usr/local/bin/wave" });
     const daemon = plan.files.find((file) => file.path === DARWIN_DAEMON_PLIST);
-    expect(daemon?.content).toContain("<key>WAVE_SOCKET_GROUP</key><string>admin</string>");
+    expect(daemon?.content).toContain("<key>WAVE_SOCKET_GROUP</key><string>wave</string>");
   });
 
   test("creates and joins a group only when it is the dedicated one", async () => {
@@ -769,7 +799,7 @@ describe("--no-tray", () => {
       const plan = darwin(true);
       expect(plan.tray).toBe(false);
       expect(plan.files.map((file) => file.path)).toEqual(["/Library/LaunchDaemons/net.wave.daemon.plist"]);
-      expect(plan.commands).toEqual([
+      expect(plan.commands.filter((command) => command[0] === "launchctl")).toEqual([
         ["launchctl", "bootout", "system", "/Library/LaunchDaemons/net.wave.daemon.plist"],
         ["launchctl", "bootstrap", "system", "/Library/LaunchDaemons/net.wave.daemon.plist"],
         ["launchctl", "kickstart", "-k", "system/net.wave.daemon"],
@@ -779,7 +809,7 @@ describe("--no-tray", () => {
 
     test("with it and without a user, no note about loading the agent by hand", () => {
       const plan = planInstall({ platform: "darwin", binaryPath: BINARY, noTray: true });
-      expect(plan.notes).toEqual([]);
+      expect(plan.notes.join(" ")).not.toContain("tray agent");
       const without = planInstall({ platform: "darwin", binaryPath: BINARY });
       expect(without.notes.join(" ")).toContain("tray agent");
     });
@@ -890,7 +920,8 @@ describe("the install report", () => {
       expect(ok.ok).toBe(true);
       expect(ok.tray).toBe("installed");
       expect(ok.socket).toBe("\\\\.\\pipe\\wave");
-      expect(ok.socketGroup).toBeNull();
+      // Windows names the group the pipe is open to, now that it has one.
+      expect(ok.socketGroup).toBe("wave");
       expect(typeof ok.version).toBe("string");
       expect(ok.notes.length).toBeGreaterThan(0);
 
@@ -902,6 +933,63 @@ describe("the install report", () => {
       );
       expect(failed.ok).toBe(false);
       expect(failed.tray).toBe("skipped");
+    } finally {
+      restore();
+    }
+  });
+
+  test("@t184 Windows: names the group and says to sign in again, once the group commands went through", async () => {
+    const { dir, self, restore } = await windowsFixture();
+    try {
+      const ran: string[][] = [];
+      const options = {
+        platform: "win32" as const,
+        binaryPath: join(dir, "wave.exe"),
+        selfPath: self,
+        user: "robin",
+        userAccount: "PC\\robin",
+      };
+      const ok = await runInstall(
+        options,
+        async (command) => {
+          ran.push(command);
+          return { code: 0, output: "" };
+        },
+        () => {},
+      );
+      expect(ok.ok).toBe(true);
+      expect(ok.socketGroup).toBe("wave");
+      expect(ran.filter((command) => command[0] === "powershell.exe")).toHaveLength(2);
+      const notes = ok.notes.join("\n");
+      expect(notes).toContain("'wave' group");
+      expect(notes).toContain("sign out and back in");
+
+      // A group step that failed is a failed install, and promises no login.
+      const failed = await runInstall(
+        options,
+        async (command) =>
+          command[0] === "powershell.exe" ? { code: 1, output: "denied" } : { code: 0, output: "" },
+        () => {},
+      );
+      expect(failed.ok).toBe(false);
+      expect(failed.notes.join("\n")).not.toContain("sign out and back in");
+    } finally {
+      restore();
+    }
+  });
+
+  test("@t184 Windows without an account says how to add one instead of promising a login", async () => {
+    const { dir, self, restore } = await windowsFixture();
+    try {
+      const report = await runInstall(
+        { platform: "win32" as const, binaryPath: join(dir, "wave.exe"), selfPath: self },
+        async () => ({ code: 0, output: "" }),
+        () => {},
+      );
+      const notes = report.notes.join("\n");
+      expect(notes).toContain("No account was put into the 'wave' group");
+      expect(notes).toContain("net localgroup wave <name> /add");
+      expect(notes).not.toContain("sign out and back in");
     } finally {
       restore();
     }
@@ -1007,4 +1095,134 @@ describe("wave install as a process", () => {
       expect(result.out).toContain("sudo wave install");
     },
   );
+});
+
+describe("@t184 macOS: the group wave is made and filled by the install", () => {
+  const plan = () => planInstall({ platform: "darwin", binaryPath: BINARY, user: "robin", userId: 501 });
+
+  test("@t184 creates the group and adds the account, before the daemon starts", () => {
+    const { commands } = plan();
+    const create = commands.findIndex((command) => command.join(" ").includes("-o create"));
+    const member = commands.findIndex((command) => command.join(" ").includes("-o edit"));
+    const bootout = commands.findIndex((command) => command[1] === "bootout");
+    // The daemon looks the group up once, when it binds the socket.
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(member).toBeGreaterThan(create);
+    expect(bootout).toBeGreaterThan(member);
+    expect(commands[create]).toEqual([
+      "/bin/sh",
+      "-c",
+      '/usr/sbin/dseditgroup -o read "$1" >/dev/null 2>&1 || /usr/sbin/dseditgroup -o create "$1"',
+      "sh",
+      "wave",
+    ]);
+    expect(commands[member]).toEqual([
+      "/bin/sh",
+      "-c",
+      '/usr/sbin/dseditgroup -o checkmember -m "$2" "$1" >/dev/null 2>&1 || /usr/sbin/dseditgroup -o edit -a "$2" -t user "$1"',
+      "sh",
+      "wave",
+      "robin",
+    ]);
+  });
+
+  test("@t184 both steps can be repeated: the group is read first, membership is checked first", () => {
+    for (const command of darwinGroupCommands("wave", "robin")) {
+      expect(command[2]).toMatch(/ -o (read|checkmember) .*\|\| /);
+    }
+  });
+
+  test("@t184 the account never lands in the script text", () => {
+    const hostile = darwinGroupCommands("wave", 'x"; rm -rf / #');
+    for (const command of hostile) expect(command[2]).not.toContain("rm -rf");
+    expect(hostile[1]?.at(-1)).toBe('x"; rm -rf / #');
+  });
+
+  test("@t184 without an account the group is made and nobody is put in it", () => {
+    const planned = planInstall({ platform: "darwin", binaryPath: BINARY });
+    expect(planned.commands.some((command) => command.join(" ").includes("-o create"))).toBe(true);
+    expect(planned.commands.some((command) => command.join(" ").includes("-o edit"))).toBe(false);
+    expect(planned.joinsGroup).toEqual({ name: "wave", member: null });
+  });
+
+  test("@t184 the daemon is told the group, and the plan names it with the way to add more", () => {
+    const planned = plan();
+    expect(planned.socketGroup).toBe("wave");
+    expect(planned.joinsGroup).toEqual({ name: "wave", member: "robin" });
+    expect(planned.files[0]?.content).toContain("<key>WAVE_SOCKET_GROUP</key><string>wave</string>");
+    expect(planned.notes.join(" ")).toContain("'wave' group");
+    expect(planned.notes.join(" ")).toContain("dseditgroup -o edit -a <name> -t user wave");
+  });
+
+  test("@t184 --group names another group, which is used as is and never created", () => {
+    const planned = planInstall({ platform: "darwin", binaryPath: BINARY, user: "robin", group: "staff" });
+    expect(planned.socketGroup).toBe("staff");
+    expect(planned.joinsGroup).toBeUndefined();
+    expect(planned.commands.some((command) => command.join(" ").includes("dseditgroup"))).toBe(false);
+    expect(planned.files[0]?.content).toContain("<key>WAVE_SOCKET_GROUP</key><string>staff</string>");
+  });
+});
+
+describe("@t184 Windows: the local group wave is made and filled by the install", () => {
+  const WIN_BINARY = "C:\\Program Files\\wave\\wave.exe";
+  const plan = (extra = {}) =>
+    planInstall({ platform: "win32", binaryPath: WIN_BINARY, user: "robin", ...extra });
+
+  test("@t184 creates the group and adds the account, before the task that starts the daemon", () => {
+    const { commands } = plan({ userAccount: "PC\\robin" });
+    const powershell = commands.filter((command) => command[0] === "powershell.exe");
+    expect(powershell).toHaveLength(2);
+    const [group, member] = powershell;
+    expect(group?.slice(0, 4)).toEqual(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]);
+    expect(group?.[4]).toContain("New-LocalGroup -Name 'wave'");
+    expect(member?.[4]).toContain("Add-LocalGroupMember -Group 'wave' -Member 'PC\\robin'");
+    const firstTask = commands.findIndex((command) => command[0] === "schtasks.exe");
+    expect(commands.indexOf(member as string[])).toBeLessThan(firstTask);
+  });
+
+  test("@t184 'already there' is told by exception type, not by (localised) text", () => {
+    const { commands } = plan();
+    const scripts = commands
+      .filter((command) => command[0] === "powershell.exe")
+      .map((command) => command[4]);
+    expect(scripts[0]).toContain("catch [Microsoft.PowerShell.Commands.GroupExistsException] { exit 0 }");
+    expect(scripts[1]).toContain("catch [Microsoft.PowerShell.Commands.MemberExistsException] { exit 0 }");
+    // Anything else is not caught, so it ends the script with a failing status.
+    for (const script of scripts) expect(script).toContain("-ErrorAction Stop");
+  });
+
+  test("@t184 without a domain the account is just the user", () => {
+    const member = windowsGroupCommands("wave", "robin")[1]?.[4];
+    expect(member).toContain("-Member 'robin'");
+  });
+
+  test("@t184 a quote in a name stays inside its string", () => {
+    const [, member] = windowsGroupCommands("wave", "o'brien");
+    expect(member?.[4]).toContain("-Member 'o''brien'");
+  });
+
+  test("@t184 the daemon's pipe group is wave, and the report names it", () => {
+    const planned = plan();
+    expect(planned.socketGroup).toBe("wave");
+    expect(planned.joinsGroup).toEqual({ name: "wave", member: "robin" });
+    expect(planned.notes.join(" ")).toContain("'wave' group");
+    expect(planned.notes.join(" ")).toContain("net localgroup wave <name> /add");
+    // The default group needs no flag: it is what the daemon uses on its own.
+    expect(planned.files[0]?.content).toContain("<Arguments>daemon</Arguments>");
+  });
+
+  test("@t184 --group names another group for the daemon and creates nothing", () => {
+    const planned = plan({ group: "Remote Desktop Users" });
+    expect(planned.socketGroup).toBe("Remote Desktop Users");
+    expect(planned.joinsGroup).toBeUndefined();
+    expect(planned.commands.some((command) => command[0] === "powershell.exe")).toBe(false);
+    expect(planned.files[0]?.content).toContain(
+      '<Arguments>daemon --group "Remote Desktop Users"</Arguments>',
+    );
+  });
+
+  test("@t184 how to add someone else is said for each system", () => {
+    expect(addMemberHint("win32", "wave")).toContain("net localgroup wave <name> /add");
+    expect(addMemberHint("darwin", "wave")).toContain("dseditgroup -o edit -a <name> -t user wave");
+  });
 });

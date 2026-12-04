@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DaemonClient, LineReader, type Status } from "@wave/ipc";
-import { Daemon, resolveGroupId, resolveUserId } from "../src/daemon.ts";
+import { Daemon, directoryGroupId, resolveGroupId, resolveUserId } from "../src/daemon.ts";
 import { ensureProfile } from "../src/state.ts";
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -156,6 +156,29 @@ describe("group lookup", () => {
 
   test("takes a numeric id as it is", () => {
     expect(resolveGroupId("1000")).toBe(1000);
+  });
+
+  test("@t184 asks the directory service when the file does not know the group (macOS)", async () => {
+    await Bun.write(groupFile, "root:x:0:\nadmin:x:80:root\n");
+    cleanup.push(() => void Bun.file(groupFile).delete());
+    const asked: string[] = [];
+    const directory = (name: string) => {
+      asked.push(name);
+      return name === "wave" ? 701 : null;
+    };
+    // A group made with dseditgroup is in Directory Services and not in /etc/group.
+    expect(resolveGroupId("wave", groupFile, directory)).toBe(701);
+    expect(resolveGroupId("nope", groupFile, directory)).toBeNull();
+    // The file is asked first, and its answer is final.
+    expect(resolveGroupId("admin", groupFile, directory)).toBe(80);
+    expect(asked).toEqual(["wave", "nope"]);
+  });
+
+  test("@t184 the directory is asked on macOS only, and only about a plain name", () => {
+    expect(directoryGroupId("wave", "linux")).toBeNull();
+    expect(directoryGroupId("wave", "win32")).toBeNull();
+    expect(directoryGroupId("wave; rm -rf /", "darwin")).toBeNull();
+    expect(directoryGroupId("../etc", "darwin")).toBeNull();
   });
 });
 
