@@ -18,13 +18,14 @@ const en = {
     ({
       "members:write": "Members",
       "acl-groups:write": "ACL groups",
-      "auth-keys:write": "Pre-auth keys (reserved)",
+      "auth-keys:write": "Pre-auth keys",
     })[scope],
   scopeHint: (scope: ServiceTokenScope): string =>
     ({
       "members:write": "Invite people and add or remove members. Never owners or admins.",
       "acl-groups:write": "Add or remove single entries in the groups of the policy.",
-      "auth-keys:write": "Reserved for a later version: no endpoint uses it yet.",
+      "auth-keys:write":
+        "Issue single-use pre-auth keys so a member's device can log in without a browser click.",
     })[scope],
   nameLabel: "Name",
   nameHint:
@@ -67,13 +68,14 @@ const de: typeof en = {
     ({
       "members:write": "Mitglieder",
       "acl-groups:write": "ACL-Gruppen",
-      "auth-keys:write": "Pre-Auth-Keys (reserviert)",
+      "auth-keys:write": "Pre-Auth-Keys",
     })[scope],
   scopeHint: (scope) =>
     ({
       "members:write": "Personen einladen, Mitglieder aufnehmen und entfernen. Nie Eigentümer oder Admins.",
       "acl-groups:write": "Einzelne Einträge in den Gruppen der Policy hinzufügen oder entfernen.",
-      "auth-keys:write": "Für eine spätere Version reserviert: noch kein Endpunkt nutzt ihn.",
+      "auth-keys:write":
+        "Einmal-Pre-Auth-Keys ausstellen, mit denen sich ein Gerät eines Mitglieds ohne Browser-Klick anmeldet.",
     })[scope],
   nameLabel: "Name",
   nameHint:

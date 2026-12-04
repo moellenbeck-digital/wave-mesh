@@ -1551,7 +1551,7 @@ Tokens in `waves/service-tokens.ts` (Tabelle `wave_service_tokens`, Migration 00
   ein Wave, Ablauf (90 Tage, höchstens 365), widerrufbar. Der Klartext steht nur in der Antwort des `POST`
   (Weboberfläche: JSON-Aufruf aus einer Client-Komponente, nie ein Redirect mit Token in der URL) bzw. in der
   Ausgabe von `admin.ts service-token`. Lesen darf jedes gültige Token, Ändern braucht den Bereich
-  (`members:write`, `acl-groups:write`; `auth-keys:write` ist nur reserviert).
+  (`members:write`, `acl-groups:write`, `auth-keys:write`).
 - **Der Akteur im Audit-Log ist das Token** (`token:<name>`, `actor_user_id` leer). Der Nutzer, der es erzeugt hat
   (`created_by_user_id`, bei einem Shell-Token leer), kommt nur in `detail` — und ist bei Einladungen der
   `invited_by_user_id`, ersatzweise der Owner (`inviterFor`). Der Name ist unter den gültigen Tokens eines Waves
@@ -1566,6 +1566,12 @@ Tokens in `waves/service-tokens.ts` (Tabelle `wave_service_tokens`, Migration 00
   sehen alle“ ein „keiner sieht keinen“.
 - **Owner und Admins sind für die API unerreichbar:** `PUT` auf sie wäre ein Herabstufen, `DELETE` ein Entfernen —
   beides 403 `protected_member`. Die API vergibt nur `member`.
+- **Pre-Auth-Keys aus der API gehören der Person im Pfad (#182).** `POST /members/{email}/auth-keys` stellt unter der
+  Wave-Sperre einen Key mit `user_id` des Mitglieds aus (kein Mitglied: 409 `not_member`, nie eine Einladung), immer
+  einmal verwendbar, 1 bis 60 Minuten. `hostname`, `tags` und `issued_by` (`token:<name>`) stehen am Key (Migration
+  0030) und gelten beim Einlösen in `routes/machine.ts`: Das Gerät bekommt `userId`, Hostname und Tag vom Key, das
+  Audit `device.enrol` nennt Nutzer und ausstellendes Token. Beim Einlösen muss die Person noch Mitglied sein.
+  Gerätelimit und `releaseAuthKey` gelten unverändert (derselbe Weg wie bei Keys der Shell).
 - **Fehler sind `{ code, message }`, der `code` ist der Vertrag**; die Meldungen sind Englisch wie das übrige
   Maschinenprotokoll. Das Rate-Limit (`WAVE_API_RATE_LIMIT`, je Token, fest im Speicher) greift nach der
   Authentifizierung, 429 mit `Retry-After`.

@@ -15,9 +15,8 @@ import { hashKey } from "./auth-keys.ts";
 
 /**
  * What a token may change. Reading is not a scope: every valid token of the
- * wave may read. `auth-keys:write` is reserved for a later ticket and has no
- * endpoint yet -- it exists so that tokens created today need not be replaced
- * when it does.
+ * wave may read. `auth-keys:write` issues single-use pre-auth keys for members
+ * (`POST /members/{email}/auth-keys`, ticket #182).
  */
 export const SERVICE_TOKEN_SCOPES = ["members:write", "acl-groups:write", "auth-keys:write"] as const;
 export type ServiceTokenScope = (typeof SERVICE_TOKEN_SCOPES)[number];
