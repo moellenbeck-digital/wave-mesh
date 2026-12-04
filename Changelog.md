@@ -8,6 +8,17 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.22.0-develop.4 (04.12.2026)
+
+### Fehlerbehebungen
+
+- **Zertifikats-Hook nur noch mit Admin-Rechten:** Unter macOS und Windows dürfen auch normale Konten der Gruppe `wave` mit dem Dienst sprechen. Ein `wave cert --hook …` läuft aber bei jeder Erneuerung als root bzw. LocalSystem, deshalb nimmt der Dienst einen Hook dort nur noch von root oder aus einer Eingabeaufforderung mit Administratorrechten an. Ein Zertifikat ohne Hook bleibt für die Gruppe möglich. `wave certs` zeigt jetzt unter jedem Zertifikat, welcher Befehl nach der Erneuerung als root läuft.
+- **Management-API nimmt nur bestätigte Konten direkt auf:** `PUT /members/{email}` nimmt ein bestehendes Konto nur noch auf, wenn es die Adresse bestätigt hat. Konten mit derselben, aber unbestätigten Adresse bekommen eine Einladung, die sich nur mit Nachweis annehmen lässt. Gibt es zwei bestätigte Konten zur Adresse, antwortet die API mit 409 `ambiguous_account`. `DELETE` entfernt jedes Mitgliedskonto der Adresse.
+- **Service-Tokens hängen an ihrem Ersteller:** Wird der Ersteller aus dem Wave entfernt, zum Mitglied gemacht oder löscht er sein Konto, werden seine Tokens widerrufen. Verliert er die Rolle auf anderem Weg, lehnt die API mit 401 `token_creator_gone` ab. Tokens aus der Shell gelten weiter.
+- **Pre-Auth-Keys über die API eingeschränkt:** Für Owner und Admins stellt die API keine Keys mehr aus (403 `protected_member`). Ein Token darf Geräten nur noch die Tags geben, die ihm beim Anlegen mitgegeben wurden (`wave-admin service-token … --tags tag:kiosk` oder das neue Feld in der Weboberfläche), sonst 403 `tag_not_allowed`. **Bestehende Tokens haben keine Tags:** Wer Keys mit Tag ausstellt, braucht ein neues Token.
+
+---
+
 ## 🔬 Development v0.22.0-develop.3 (04.12.2026)
 
 ### Neue Funktionen
