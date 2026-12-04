@@ -145,7 +145,7 @@ bun apps/control/src/admin.ts set-dns-provider meinwave ionos       # <prefix>.<
 bun apps/control/src/admin.ts set-dns-provider meinwave inwx        # Konto statt Token
 
 # auf dem Gerät
-wave cert --hook 'systemctl reload caddy'
+wave cert
 wave certs
 ```
 

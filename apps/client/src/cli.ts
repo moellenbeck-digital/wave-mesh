@@ -40,6 +40,14 @@ import {
   removeProfile,
 } from "./state.ts";
 
+// `wave cert --hook` is gone. Without this, a script that still passes it would
+// end in parseArgs' stack trace instead of the reason and what to do instead.
+if (process.argv.slice(2).some((arg) => arg === "--hook" || arg.startsWith("--hook="))) {
+  setLocale(systemLocale());
+  console.error(readNotice({ notice: notice("cert-hook-removed") }, locale()));
+  process.exit(2);
+}
+
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -55,7 +63,6 @@ const { values, positionals } = parseArgs({
     "no-daemon": { type: "boolean", default: false },
     once: { type: "boolean", default: false },
     group: { type: "string" },
-    hook: { type: "string" },
     dsm: { type: "boolean", default: false },
     "no-dsm": { type: "boolean", default: false },
     binary: { type: "string" },
@@ -767,7 +774,6 @@ async function main(): Promise<number> {
             controlUrl: values.control,
             names: positionals.length > 1 ? positionals.slice(1) : undefined,
             wildcard: values.wildcard,
-            hook: values.hook,
             dsm: dsmChoice(),
           },
           // Issuance waits for a CA to validate DNS; minutes, not seconds.
@@ -873,7 +879,6 @@ async function main(): Promise<number> {
           profile: wave,
           names: positionals.length > 1 ? positionals.slice(1) : undefined,
           wildcard: values.wildcard,
-          hook: values.hook ?? null,
           dsm: dsmChoice(),
           log,
         });
@@ -1034,9 +1039,6 @@ function printCertificates(certs: CertificateStatus[]): void {
   const width = Math.max(...certs.map((cert) => cert.name.length));
   for (const cert of certs) {
     console.log(`${cert.name.padEnd(width)}  ${t().certUntil(cert.notAfter)}  ${cert.chainPath}`);
-    // Said under the certificate: it is a command the daemon runs as root,
-    // and whoever looks at the list should see what that command is.
-    if (cert.hook) console.log(`${" ".repeat(width)}  ${t().certHook(cert.hook)}`);
   }
 }
 

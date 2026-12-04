@@ -422,7 +422,7 @@ So hängt sie zusammen (`packaging/dsm/ui/`, `apps/client/src/dsm-ui.ts`):
 ohne Import in der Oberfläche. Erkannt wird DSM an `/etc.defaults/VERSION`
 (`os_name="DSM"`); `--no-dsm` schaltet es ab, `--dsm` erzwingt es. Die Wahl
 steht im Zertifikatseintrag, damit die Erneuerung dasselbe tut. Auf jedem
-anderen System ändert sich nichts: `certs/<name>/` und `--hook` wie bisher.
+anderen System ändert sich nichts: `certs/<name>/` wie bisher.
 
 DSM legt ein Zertifikat so ab, und so macht es `apps/client/src/dsm.ts`:
 
@@ -453,7 +453,7 @@ es das Zertifikat der DSM-Weboberfläche austauschen, ohne dass jemand es verlan
 hat.
 
 **Scheitert die Übernahme** (Speicher nicht beschreibbar, INFO kaputt), steht
-eine Zeile im Log des Daemons, wie beim Hook. Das Zertifikat unter
+eine Zeile im Log des Daemons. Das Zertifikat unter
 `certs/<name>/` ist gültig, die Erneuerung gilt nicht als gescheitert, und ein
 kaputtes INFO wird nie überschrieben.
 

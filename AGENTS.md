@@ -899,7 +899,7 @@ bun apps/control/src/admin.ts allow-wildcard      <wave> <gerät>
 bun apps/control/src/admin.ts deny-wildcard       <wave> <gerät>
 
 # auf dem Gerät
-wave cert [name…] [--wildcard] [--hook 'systemctl reload caddy'] [--dsm | --no-dsm]
+wave cert [name…] [--wildcard] [--dsm | --no-dsm]
 wave certs
 ```
 
@@ -1074,11 +1074,15 @@ Was daran festliegt:
   die Schlüssel: systemweit unter dem Daemon, im Benutzerverzeichnis
   ohne ihn. `key.pem` bekommt 0600, die Kette 0644 — sie ist öffentlich, und
   ein Dienst muss sie lesen können.
-- **Der Hook läuft durch die Shell**, mit `WAVE_CERT` und `WAVE_CERT_KEY` in
-  der Umgebung. Was dort steht, ist `systemctl reload caddy`; das in einen
-  Argumentvektor zu zerlegen zu verlangen, kaufte nichts. Ein Fehlschlag wird
-  geloggt und nicht geworfen: das Zertifikat liegt dann schon gültig auf der
-  Platte, und eine Erneuerung darf nicht wie eine ausgebliebene aussehen.
+- **Einen Hook nach der Erneuerung gibt es nicht mehr** (`--hook`, bis
+  v0.22.0-develop.4). Er lief bei jeder Erneuerung als root bzw. LocalSystem,
+  und wer ihn setzen durfte, hatte damit root — unter macOS und Windows jedes
+  Konto der Gruppe `wave`. Den Dienst lädt neu, wem er gehört: eine
+  systemd-Path-Unit oder `WatchPaths` unter launchd auf `fullchain.pem`. Die
+  CLI lehnt `--hook` mit Erklärung ab, der Daemon ebenso (Notice
+  `cert-hook-removed`, damit ein älteres `wave` nicht still ohne Hook
+  ausstellt). Ein `hook` in einem alten Zertifikatseintrag wird gelesen, nie
+  ausgeführt, und bei der Erneuerung einmal ins Log geschrieben.
 
 Drei Dinge, die beim Nachbauen Zeit kosten würden:
 
@@ -4111,7 +4115,7 @@ Quellen stehen in [`docs/DSM.md`](docs/DSM.md). Was daran Absicht ist:
   doppelt angelegt (`dsmId` im Zertifikatseintrag, sonst die Beschreibung).
   Zugeordnet wird einmal von Hand — `wave cert` tauscht nie von sich aus das
   Zertifikat der DSM-Weboberfläche aus. Fehler beim Ablegen sind eine Logzeile
-  wie beim Hook (`apps/client/src/dsm.ts`).
+  und keine gescheiterte Erneuerung (`apps/client/src/dsm.ts`).
 
 **Der Versionsbau läuft ausschließlich über den `release-process`-Skill.**
 `.github/workflows/release.yml` hat genau einen Auslöser — einen Tag `v*` —,

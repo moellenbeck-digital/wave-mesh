@@ -715,7 +715,6 @@ export class Daemon {
   async cert(
     wanted?: string,
     names?: string[],
-    hook?: string,
     wildcard?: boolean,
     dsm?: boolean,
   ): Promise<CertificateStatus[] | { waiting: CertWaiting } | Notice> {
@@ -743,7 +742,6 @@ export class Daemon {
         profile,
         names,
         wildcard,
-        hook: hook ?? null,
         dsm,
         log,
       });
@@ -1234,10 +1232,16 @@ export class Daemon {
             statePath: this.options.statePath,
             profile,
             names: namesOf(record),
-            hook: record.hook,
             dsm: record.dsm,
             log,
           });
+          // Written by a version that still ran hooks. The new record has
+          // none, so this is said once, at the renewal that drops it.
+          if (record.hook) {
+            log(
+              `${record.name}: the renewal hook "${record.hook}" is no longer run (wave cert --hook was removed); reload the service that uses the certificate yourself`,
+            );
+          }
           // Nobody is watching a renewal, so a record that has to be made by
           // hand is said out loud and left: the date stays in the past, the
           // next round asks again, and the order at the CA stays open.
@@ -1453,23 +1457,17 @@ export class Daemon {
         return;
       }
       case "cert": {
-        // The hook is a shell command the daemon runs as root (LocalSystem on
-        // Windows) after this issuance and every renewal. Where the socket is
-        // open to a group of ordinary accounts (macOS, Windows), a group
-        // member could otherwise run anything as root -- enrolling with a
-        // control server of their own, which answers "issued", is enough.
-        // A certificate without a hook stays the group's to ask for.
-        if (parsed.data.hook && !(await this.callerIsAdmin(socket))) {
-          this.log(
-            "cert refused: a hook needs root or an Administrator, and the caller is not, or could not be told",
-          );
-          reply(refusal(notice("cert-hook-admin-only")));
+        // `--hook` is gone: a shell command run as root on every renewal, set
+        // through a socket open to ordinary accounts, was a way to root. An
+        // older CLI still sends one; it is refused rather than dropped, or the
+        // service it meant to reload would quietly keep the old certificate.
+        if (parsed.data.hook !== undefined) {
+          reply(refusal(notice("cert-hook-removed")));
           return;
         }
         const result = await this.cert(
           parsed.data.controlUrl,
           parsed.data.names,
-          parsed.data.hook,
           parsed.data.wildcard,
           parsed.data.dsm,
         );

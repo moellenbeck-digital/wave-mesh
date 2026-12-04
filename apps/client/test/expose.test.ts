@@ -108,7 +108,6 @@ const record = (name: string, names: string[], notAfter = "2099-01-01T00:00:00Z"
   names,
   renewAt: "2098-01-01T00:00:00Z",
   notAfter,
-  hook: null,
 });
 
 describe("which certificate covers a name", () => {

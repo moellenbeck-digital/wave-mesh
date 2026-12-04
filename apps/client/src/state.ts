@@ -44,8 +44,12 @@ export const CertRecord = z.object({
   /** ISO. The CA's suggestion where it has one, two thirds of the lifetime otherwise. */
   renewAt: z.string(),
   notAfter: z.string(),
-  /** Shell command to run after every renewal, e.g. "systemctl reload caddy". */
-  hook: z.string().nullable().default(null),
+  /**
+   * A shell command that older versions ran as root after every renewal
+   * (`wave cert --hook`, removed). Only read, never written or run: a renewal
+   * says in the log that it no longer runs, and the next record has none.
+   */
+  hook: z.string().nullable().optional(),
   /**
    * What was asked for at the first `wave cert`: true to write into DSM's
    * certificate store, false never to, absent to do it wherever DSM is found.

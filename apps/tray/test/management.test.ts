@@ -148,7 +148,6 @@ test("a slow pier refresh cannot overwrite a newer certificate snapshot from ano
     renewAt: "2026-12-01",
     keyPath: "/key",
     chainPath: "/cert",
-    hook: null,
   };
   const { model } = setup(async (request) => {
     if (request.command === "certs")
@@ -193,7 +192,6 @@ test("certificates from two waves at one server are never merged by URL", () => 
     renewAt: "2026-12-01",
     keyPath: "/private/key",
     chainPath: "/private/cert",
-    hook: null,
   };
   model.certificates = [
     { ...certificate, profileId: "one" },

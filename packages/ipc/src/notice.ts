@@ -61,8 +61,8 @@ const en = {
     `${p.path} is not the installed copy; only ${p.installed}, where \`wave install\` puts it, updates itself`,
   "update-admin-only": () =>
     "installing an update or changing its settings needs root or an Administrator: run it as root (sudo wave update) or from an elevated prompt",
-  "cert-hook-admin-only": () =>
-    "a --hook runs as root on every renewal, so setting one needs root or an Administrator: run it as root (sudo wave cert …) or from an elevated prompt, or leave out --hook",
+  "cert-hook-removed": () =>
+    "--hook was removed: a command run as root on every renewal was too much to hand out. Reload the service yourself when the certificate changes, e.g. with a systemd path unit or launchd WatchPaths on the certificate file",
   "update-busy": () => "an update is already being installed",
   "update-newest": (p: Params) => `${p.version} is the newest release on offer`,
   "update-installing": (p: Params) => `installing ${p.version}`,
@@ -115,8 +115,8 @@ const de: typeof en = {
     `${p.path} ist nicht die installierte Kopie; nur ${p.installed}, wohin \`wave install\` es legt, aktualisiert sich selbst`,
   "update-admin-only": () =>
     "ein Update zu installieren oder seine Einstellungen zu ändern ist root oder einem Administrator vorbehalten: als root ausführen (sudo wave update) oder in einer Eingabeaufforderung mit Administratorrechten",
-  "cert-hook-admin-only": () =>
-    "ein --hook läuft bei jeder Erneuerung als root, ihn zu setzen ist deshalb root oder einem Administrator vorbehalten: als root ausführen (sudo wave cert …) oder in einer Eingabeaufforderung mit Administratorrechten, oder --hook weglassen",
+  "cert-hook-removed": () =>
+    "--hook gibt es nicht mehr: ein Befehl, der bei jeder Erneuerung als root läuft, war zu viel Vollmacht. Lade den Dienst selbst neu, wenn sich das Zertifikat ändert, z. B. mit einer systemd-Path-Unit oder launchd-WatchPaths auf die Zertifikatsdatei",
   "update-busy": () => "ein Update wird schon installiert",
   "update-newest": (p) => `${p.version} ist das neueste angebotene Release`,
   "update-installing": (p) => `installiere ${p.version}`,

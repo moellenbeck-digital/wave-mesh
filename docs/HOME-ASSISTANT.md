@@ -129,7 +129,7 @@ fragt den Host, der Host das Plugin, das Plugin MagicDNS) schneidet ein
 ## HTTPS für Home Assistant
 
 **Weg A — Zertifikat an den HTTP-Server von Home Assistant** (wie die
-Let's-Encrypt-App): `map: [ssl:rw]`, `wave cert … --hook` kopiert nach
+Let's-Encrypt-App): `map: [ssl:rw]`, ein Hook nach `wave cert` (die Option gab es damals noch) kopiert nach
 `/ssl/wave/`, `http: ssl_certificate/ssl_key` in der `configuration.yaml`.
 Verworfen, aus zwei Gründen:
 

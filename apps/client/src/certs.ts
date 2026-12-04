@@ -54,12 +54,11 @@ export interface IssueOptions {
    * name in the wave.
    */
   wildcard?: boolean;
-  hook?: string | null;
   /**
    * Whether the certificate also goes into DSM's own store: true always,
    * false never, and left out wherever DSM is found. Only a Synology has such
    * a store, so everywhere else the default is the unchanged one -- files
-   * under `certs/<name>/` and the hook.
+   * under `certs/<name>/`.
    */
   dsm?: boolean;
   /** Where DSM keeps its store and how its services are reloaded; overridden by the tests. */
@@ -120,14 +119,12 @@ export async function issueCertificate(options: IssueOptions): Promise<CertResul
         names,
         renewAt: status.renewAt,
         notAfter: status.notAfter,
-        hook: options.hook ?? null,
         ...(options.dsm === undefined ? {} : { dsm: options.dsm }),
       };
       const dsmId = await toDsm(options, status.chainPem, key.privateKeyPem, record, profileId, log);
       if (dsmId) record.dsmId = dsmId;
       await remember(options.statePath, profileId, record);
       log(`${name} is certified until ${status.notAfter}; renewing around ${status.renewAt}`);
-      if (record.hook) await runHook(record.hook, paths, log);
       return { issued: { ...record, ...paths } };
     }
     if (Date.now() >= deadline) throw new Error(`the certificate for ${name} was not issued in time`);
@@ -172,7 +169,7 @@ async function writeCertificate(paths: CertPaths, keyPem: string, chainPem: stri
 /**
  * Hands the certificate to DSM's store when that is wanted, and says how it went.
  *
- * Logged, not thrown, like the hook: the files under `certs/<name>/` are
+ * Logged, not thrown: the files under `certs/<name>/` are
  * already written and valid, and a store that could not be written must not
  * make the renewal look like it did not happen. Returns the entry's id -- the
  * one from last time when the store failed, so a later success still finds
@@ -217,37 +214,6 @@ async function remember(statePath: string, key: string, record: CertRecord): Pro
   const current = findProfile(await loadProfiles(statePath), key);
   const certs = [...(current?.certs ?? []).filter((entry) => entry.name !== record.name), record];
   await updateProfile(statePath, key, { certs });
-}
-
-/**
- * Runs whatever the operator asked to have run after a renewal.
- *
- * Through a shell on purpose: what goes here is `systemctl reload caddy`, and
- * asking people to split that into an argument vector would be the kind of
- * precision that buys nothing. It is their own command, in a daemon that is
- * already root.
- */
-export async function runHook(
-  hook: string,
-  paths: CertPaths,
-  log: (message: string) => void = () => {},
-): Promise<void> {
-  const command = process.platform === "win32" ? ["cmd.exe", "/c", hook] : ["/bin/sh", "-c", hook];
-  const child = Bun.spawn(command, {
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...process.env, WAVE_CERT: paths.chainPath, WAVE_CERT_KEY: paths.keyPath },
-  });
-  const [out, err] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  const code = await child.exited;
-  const output = `${out}${err}`.trim();
-  // Logged, not thrown: the certificate is already on disk and valid, and a
-  // hook that failed must not make the renewal look like it did not happen.
-  if (code !== 0) log(`hook "${hook}" exited ${code}${output ? `: ${output.slice(0, 200)}` : ""}`);
-  else if (output) log(`hook: ${output.slice(0, 200)}`);
 }
 
 /** Every name on a certificate, including records written before there were several. */

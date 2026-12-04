@@ -84,7 +84,6 @@ Options:
   --group <name>    group allowed to use the control socket (install)
   --socket-user <n> a user who may use it too, e.g. a NAS package's (install, Linux)
   --auth-key <key>  enrol without a browser, e.g. in a cluster (WAVE_AUTH_KEY)
-  --hook <cmd>      run this after every renewal, e.g. 'systemctl reload caddy'
   --dsm, --no-dsm   also put the certificate into Synology DSM's certificate store
                     (the default on a DSM) or never do (cert)
   --binary <path>   where the installed binary lives (install; default
@@ -164,7 +163,6 @@ The language follows the system (LANG, LC_ALL, …); WAVE_LANG=en|de overrides i
   ].join("\n"),
   noCertificates: "no certificates yet — `wave cert` asks for one",
   certUntil: (until: string) => `until ${until}`,
-  certHook: (hook: string) => `runs as root after every renewal: ${hook}`,
   exposeNeedsService:
     "exposing a name needs the service: it holds the tunnel the pier connects to and answers for the name (wave install)",
   exposeUsage:
@@ -392,7 +390,6 @@ Optionen:
   --group <name>    Gruppe, die den Steuersocket benutzen darf (install)
   --socket-user <n> ein Benutzer, der ihn auch darf, z. B. der eines NAS-Pakets (install, Linux)
   --auth-key <key>  ohne Browser anmelden, z. B. in einem Cluster (WAVE_AUTH_KEY)
-  --hook <cmd>      nach jeder Erneuerung ausführen, z. B. 'systemctl reload caddy'
   --dsm, --no-dsm   das Zertifikat zusätzlich in den Zertifikatspeicher von Synology DSM
                     legen (auf einem DSM die Vorgabe) bzw. nie (cert)
   --binary <path>   wo das installierte Binary liegt (install; Vorgabe
@@ -468,7 +465,6 @@ Die Sprache folgt dem System (LANG, LC_ALL, …); WAVE_LANG=en|de setzt sie fest
   ].join("\n"),
   noCertificates: "noch keine Zertifikate — `wave cert` fordert eins an",
   certUntil: (until) => `bis ${until}`,
-  certHook: (hook) => `läuft nach jeder Erneuerung als root: ${hook}`,
   exposeNeedsService:
     "einen Namen freizugeben braucht den Dienst: er hält den Tunnel, an den sich der Pier anschließt, und antwortet für den Namen (wave install)",
   exposeUsage:

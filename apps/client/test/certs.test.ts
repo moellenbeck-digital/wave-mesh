@@ -118,25 +118,6 @@ describe("asking for one", () => {
     ).rejects.toThrow(/does not belong/);
     expect((await loadProfiles(path))[0]?.certs).toEqual([]);
   });
-
-  test.skipIf(process.platform === "win32")("the hook runs once the files are there", async () => {
-    running = fakeControl();
-    const path = await statePath();
-    const profile = profileFor(running.url);
-    await saveProfiles(path, [profile]);
-    const marker = join(await mkdtemp(join(tmpdir(), "wave-hook-")), "reloaded");
-
-    await issueCertificate({
-      statePath: path,
-      profile,
-      names: ["laptop.wave.example.com"],
-      // The hook is handed the paths, which is what a reload command needs.
-      hook: `cp "$WAVE_CERT" ${marker}`,
-    });
-
-    expect(leafOf(await readFile(marker, "utf8")).names).toEqual(["laptop.wave.example.com"]);
-    expect((await loadProfiles(path))[0]?.certs[0]?.hook).toContain("WAVE_CERT");
-  });
 });
 
 describe("the wave's wildcard", () => {
@@ -206,7 +187,6 @@ describe("when to renew", () => {
     names: ["a.example"],
     renewAt,
     notAfter: renewAt,
-    hook: null,
   });
   const withCerts = (certs: ReturnType<typeof record>[]): Profile => ({
     ...profileFor("http://control.example"),
@@ -371,19 +351,17 @@ describe("on a Synology", () => {
     expect((await loadProfiles(path))[0]?.certs[0]?.dsmId).toBeUndefined();
   });
 
-  // Like the hook: the certificate on disk is valid, so the renewal happened.
+  // The certificate on disk is valid, so the renewal happened.
   test("a store that cannot be written is a line in the log, not a failed renewal", async () => {
     const dsm = await diskStation();
     await writeFile(join(dsm.archive, "INFO"), "not json");
     const { path, profile } = await setup();
     const log: string[] = [];
-    const marker = join(await mkdtemp(join(tmpdir(), "wave-hook-")), "ran");
 
     const result = await issueCertificate({
       statePath: path,
       profile,
       names: [NAME],
-      hook: `echo done > ${marker}`,
       dsmOptions: dsm.dsmOptions,
       log: (message) => log.push(message),
     });
@@ -395,8 +373,6 @@ describe("on a Synology", () => {
     expect(existsSync(certPaths(path, NAME).keyPath)).toBe(true);
     expect((await loadProfiles(path))[0]?.certs).toHaveLength(1);
     expect((await loadProfiles(path))[0]?.certs[0]?.dsmId).toBeUndefined();
-    // And the operator's own hook still runs after it.
-    expect(existsSync(marker)).toBe(true);
   });
 
   test("asked for with --dsm where there is no DSM, it says so and the certificate is still issued", async () => {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,7 +60,7 @@ describe("renewing on its own", () => {
       statePath,
       control: server,
     } = await daemonWith([
-      { name: "laptop.wave.example.com", names: [], renewAt: YESTERDAY, notAfter: YESTERDAY, hook: null },
+      { name: "laptop.wave.example.com", names: [], renewAt: YESTERDAY, notAfter: YESTERDAY },
     ]);
 
     await daemon.renewDue();
@@ -71,7 +72,7 @@ describe("renewing on its own", () => {
 
   test("one that is not due yet is left alone", async () => {
     const { daemon, control: server } = await daemonWith([
-      { name: "laptop.wave.example.com", names: [], renewAt: NEXT_MONTH, notAfter: NEXT_MONTH, hook: null },
+      { name: "laptop.wave.example.com", names: [], renewAt: NEXT_MONTH, notAfter: NEXT_MONTH },
     ]);
 
     await daemon.renewDue();
@@ -91,7 +92,6 @@ describe("renewing on its own", () => {
           names: [],
           renewAt: YESTERDAY,
           notAfter: YESTERDAY,
-          hook: null,
           dsm: true,
         },
       ],
@@ -106,6 +106,33 @@ describe("renewing on its own", () => {
     expect(Date.parse(renewed?.renewAt ?? "")).toBeGreaterThan(Date.now());
   });
 
+  // `wave cert --hook` is gone. A record from a version that had it still
+  // renews, the hook is not run, and the log says so once.
+  test("a hook from an older version is not run, said in the log, and dropped", async () => {
+    const log: string[] = [];
+    const marker = join(await mkdtemp(join(tmpdir(), "wave-old-hook-")), "ran");
+    const { daemon, statePath } = await daemonWith(
+      [
+        {
+          name: "laptop.wave.example.com",
+          names: [],
+          renewAt: YESTERDAY,
+          notAfter: YESTERDAY,
+          hook: `touch ${marker}`,
+        },
+      ],
+      (message) => log.push(message),
+    );
+
+    await daemon.renewDue();
+
+    expect(existsSync(marker)).toBe(false);
+    expect(log.some((line) => line.includes("is no longer run"))).toBe(true);
+    const renewed = (await loadProfiles(statePath))[0]?.certs[0];
+    expect(Date.parse(renewed?.renewAt ?? "")).toBeGreaterThan(Date.now());
+    expect(renewed?.hook ?? null).toBeNull();
+  });
+
   // The date stays in the past when it fails, so the next round tries again --
   // and the failure must not take the daemon or the other waves with it.
   test("a refusal is survived and tried again next time", async () => {
@@ -114,7 +141,7 @@ describe("renewing on its own", () => {
       statePath,
       control: server,
     } = await daemonWith([
-      { name: "laptop.wave.example.com", names: [], renewAt: YESTERDAY, notAfter: YESTERDAY, hook: null },
+      { name: "laptop.wave.example.com", names: [], renewAt: YESTERDAY, notAfter: YESTERDAY },
     ]);
     server.failWith = "the wave has no DNS credential";
 
@@ -132,7 +159,7 @@ describe("renewing on its own", () => {
 describe("asking for one through the daemon", () => {
   test("issues it and reports where the files are", async () => {
     const { daemon, statePath } = await daemonWith([]);
-    const result = await daemon.cert(undefined, ["laptop.wave.example.com"], "true");
+    const result = await daemon.cert(undefined, ["laptop.wave.example.com"]);
     if ("code" in result) throw new Error(englishText(result));
     if ("waiting" in result) throw new Error("the fake server does not ask for a record");
 
@@ -152,7 +179,7 @@ describe("asking for one through the daemon", () => {
       statePath,
       control: server,
     } = await daemonWith(
-      [{ name: "laptop.wave.example.com", names: [], renewAt: YESTERDAY, notAfter: YESTERDAY, hook: null }],
+      [{ name: "laptop.wave.example.com", names: [], renewAt: YESTERDAY, notAfter: YESTERDAY }],
       (message) => lines.push(message),
     );
     server.waitingFor = { name: "_acme-challenge.laptop.wave.example.com", value: "the-value" };
@@ -171,7 +198,7 @@ describe("asking for one through the daemon", () => {
     // Whatever goes wrong -- a refusal from the server, a wave that has never
     // been up -- the sentence has to name its subject. It used to read
     // "no certificate for : ..." because an empty list is not a missing one.
-    const result = await daemon.cert(undefined, undefined, undefined, true);
+    const result = await daemon.cert(undefined, undefined, true);
     expect("code" in result && englishText(result)).toStartWith("no certificate for the wave's wildcard: ");
   });
 

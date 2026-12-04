@@ -86,7 +86,10 @@ export const Request = z.discriminatedUnion("command", [
     names: z.array(z.string()).optional(),
     /** Ask for the wave's wildcard, which only a granted device may have. */
     wildcard: z.boolean().optional(),
-    /** Shell command to run after every renewal, e.g. "systemctl reload caddy". */
+    /**
+     * Removed: `wave cert --hook`. Still read so that an older CLI sending one
+     * is refused out loud instead of getting a certificate without its reload.
+     */
     hook: z.string().optional(),
     /** Write into DSM's certificate store (true), never (false), or where DSM is found (absent). */
     dsm: z.boolean().optional(),
@@ -344,7 +347,6 @@ export const CertificateStatus = z.object({
   renewAt: z.string(),
   keyPath: z.string(),
   chainPath: z.string(),
-  hook: z.string().nullable().default(null),
 });
 export type CertificateStatus = z.infer<typeof CertificateStatus>;
 
