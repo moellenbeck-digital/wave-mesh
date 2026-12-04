@@ -280,7 +280,7 @@ const usage = `${m.usageTitle}
   ${invocation} auth-key            <wave> [label] [--reusable] [--days N]
   ${invocation} auth-keys           <wave>
   ${invocation} revoke-auth-key     <wave> <id>
-  ${invocation} service-token       <wave> <name> --scopes <${SERVICE_TOKEN_SCOPES.join(",")}> [--days N]
+  ${invocation} service-token       <wave> <name> --scopes <${SERVICE_TOKEN_SCOPES.join(",")}> [--days N] [--tags tag:a,tag:b]
   ${invocation} service-tokens      <wave>
   ${invocation} revoke-service-token <wave> <id|name>
   ${invocation} allow-wildcard      <wave> <hostname|node-id>
@@ -525,6 +525,7 @@ async function main(): Promise<never> {
     const scopes = normaliseScopes((flags.get("--scopes") ?? "").split(","));
     if (!scopes) return done(1, m.badTokenScopes(SERVICE_TOKEN_SCOPES.join(", ")));
     const days = flags.has("--days") ? Number(flags.get("--days")) : undefined;
+    const tags = (flags.get("--tags") ?? "").split(",");
 
     let created: Awaited<ReturnType<typeof createServiceToken>>;
     try {
@@ -535,6 +536,7 @@ async function main(): Promise<never> {
         name,
         scopes,
         days,
+        tags,
         createdBy: { userId: null, label: shellActor().label },
       });
     } catch (error) {
@@ -542,14 +544,21 @@ async function main(): Promise<never> {
         if (error.reason === "name") return done(1, m.badTokenName);
         if (error.reason === "name-taken") return done(1, m.tokenNameTaken(name, target.name));
         if (error.reason === "days") return done(1, m.badTokenDays(MAX_TOKEN_TTL_DAYS));
+        if (error.reason === "tags") return done(1, m.badTokenTags);
         return done(1, m.badTokenScopes(SERVICE_TOKEN_SCOPES.join(", ")));
       }
       throw error;
     }
-    auditDetail = { id: created.id, scopes: created.scopes, expiresAt: created.expiresAt.toISOString() };
+    auditDetail = {
+      id: created.id,
+      scopes: created.scopes,
+      tags: created.tags,
+      expiresAt: created.expiresAt.toISOString(),
+    };
 
     console.log(m.tokenManages(target.name, created.expiresAt.toISOString()));
     console.log(m.tokenScopes(created.scopes.join(", ")));
+    if (created.tags.length > 0) console.log(m.tokenTags(created.tags.join(", ")));
     console.log(m.keyShownOnce);
     console.log("");
     console.log(`  ${created.token}`);
@@ -564,7 +573,7 @@ async function main(): Promise<never> {
     console.log(`${target.name} (${target.dnsSuffix})`);
     for (const token of tokens) {
       console.log(
-        `  ${token.id}  ${m.keyState(serviceTokenState(token)).padEnd(10)} ${token.name.padEnd(24)} ${token.scopes.join(",")}  ${m.tokenLastUsed(token.lastUsedAt?.toISOString() ?? null)}`,
+        `  ${token.id}  ${m.keyState(serviceTokenState(token)).padEnd(10)} ${token.name.padEnd(24)} ${[...token.scopes, ...token.tags].join(",")}  ${m.tokenLastUsed(token.lastUsedAt?.toISOString() ?? null)}`,
       );
     }
     if (tokens.length === 0) console.log(m.noTokens);

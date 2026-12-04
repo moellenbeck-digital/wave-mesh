@@ -17,6 +17,7 @@ import { newId } from "../ids.ts";
 import { canManage, type Role } from "../waves/members.ts";
 import { type LeavingPier, pierLeaving } from "../waves/pier-dns.ts";
 import { deleteWave } from "../waves/provision.ts";
+import { revokeTokensCreatedBy } from "../waves/service-tokens.ts";
 
 /**
  * Deleting one's own account (ticket #31; Google Play, GDPR Art. 17).
@@ -333,6 +334,9 @@ export async function deleteAccount(db: Database, userId: string): Promise<Delet
 
     // Devices are cascaded as well, but listed first so their connections can be cut.
     await t.delete(nodes).where(eq(nodes.userId, userId));
+    // Their service tokens would only lose the account behind them (set null),
+    // which the token check refuses anyway; revoked, the list says so too.
+    await revokeTokensCreatedBy(t, userId);
     // Sessions, challenges, recovery codes, identities, password setups, links, auth keys,
     // memberships, customer accounts (and their subscriptions) go by cascade.
     await t.delete(users).where(eq(users.id, userId));

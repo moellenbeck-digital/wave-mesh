@@ -12,6 +12,7 @@ import {
   auditLog,
   customerAccounts,
   nodes,
+  users,
   waveAuthKeys,
   waveInvites,
   waveMembers,
@@ -19,7 +20,7 @@ import {
   waves,
 } from "../src/db/schema.ts";
 import { createInvite } from "../src/waves/invites.ts";
-import { addMember } from "../src/waves/members.ts";
+import { addMember, changeRole, removeMember } from "../src/waves/members.ts";
 import { ensureWaveForUser } from "../src/waves/provision.ts";
 import {
   authenticateServiceToken,
@@ -70,6 +71,13 @@ beforeEach(async () => {
 const user = async (email: string): Promise<string> =>
   (await setPassword(db, email, "correct horse battery")).userId;
 
+/** An account under an address nobody proved: what a provider that does not vouch for addresses leaves. */
+async function unconfirmedUser(email: string): Promise<string> {
+  const id = `u_unconfirmed_${Math.random().toString(36).slice(2)}`;
+  await db.insert(users).values({ id, email, emailVerified: false });
+  return id;
+}
+
 /** A wave with its owner, as the shell would leave it. */
 async function waveFor(email: string): Promise<{ waveId: string; ownerId: string }> {
   const ownerId = await user(email);
@@ -82,12 +90,13 @@ const ALL = ["members:write", "acl-groups:write"];
 
 async function tokenFor(
   waveId: string,
-  options: { name?: string; scopes?: string[]; userId?: string | null } = {},
+  options: { name?: string; scopes?: string[]; userId?: string | null; tags?: string[] } = {},
 ) {
   return createServiceToken(db, {
     waveId,
     name: options.name ?? "activation",
     scopes: options.scopes ?? ALL,
+    tags: options.tags,
     createdBy: {
       userId: options.userId ?? null,
       label: options.userId ? "creator@example.com" : "shell:test",
@@ -433,6 +442,133 @@ describe("members", () => {
     expect(res.body.result).toBe("added");
     const [invite] = await db.select().from(waveInvites).limit(1);
     expect(invite?.revokedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("members: which account an address means", () => {
+  test("an unconfirmed account of the address is invited, not taken in", async () => {
+    const { waveId } = await waveFor("robin@example.com");
+    const squatter = await unconfirmedUser("alice@example.com");
+    const token = await tokenFor(waveId);
+
+    const res = await call(token.token, "PUT", members(waveId, "alice@example.com"));
+    expect(res.status).toBe(200);
+    expect(res.body.result).toBe("invited");
+    const [membership] = await db
+      .select()
+      .from(waveMembers)
+      .where(and(eq(waveMembers.waveId, waveId), eq(waveMembers.userId, squatter)));
+    expect(membership).toBeUndefined();
+  });
+
+  test("next to an unconfirmed one, the confirmed account is the one taken in", async () => {
+    const { waveId } = await waveFor("robin@example.com");
+    // Made first, so a lookup that takes "the first row" would find it.
+    const squatter = await unconfirmedUser("alice@example.com");
+    const alice = "u_zz_confirmed_alice";
+    await db.insert(users).values({ id: alice, email: "alice@example.com", emailVerified: true });
+    const token = await tokenFor(waveId);
+
+    expect((await call(token.token, "PUT", members(waveId, "alice@example.com"))).body.result).toBe("added");
+    const rows = await db.select().from(waveMembers).where(eq(waveMembers.waveId, waveId));
+    expect(rows.some((row) => row.userId === alice)).toBe(true);
+    expect(rows.some((row) => row.userId === squatter)).toBe(false);
+  });
+
+  test("two confirmed accounts of one address are not guessed between", async () => {
+    const { waveId } = await waveFor("robin@example.com");
+    await user("alice@example.com");
+    await db.insert(users).values({ id: "u_second_alice", email: "alice@example.com", emailVerified: true });
+    const token = await tokenFor(waveId);
+
+    const res = await call(token.token, "PUT", members(waveId, "alice@example.com"));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("ambiguous_account");
+  });
+
+  test("removing an address removes every member account under it", async () => {
+    const { waveId } = await waveFor("robin@example.com");
+    const alice = await user("alice@example.com");
+    const squatter = await unconfirmedUser("alice@example.com");
+    await addMember(db, waveId, alice, "member");
+    await addMember(db, waveId, squatter, "member");
+    const token = await tokenFor(waveId);
+
+    expect((await call(token.token, "DELETE", members(waveId, "alice@example.com"))).body.result).toBe(
+      "removed",
+    );
+    const rows = await db.select().from(waveMembers).where(eq(waveMembers.waveId, waveId));
+    expect(rows.map((row) => row.userId)).not.toContain(alice);
+    expect(rows.map((row) => row.userId)).not.toContain(squatter);
+  });
+
+  test("an admin among the accounts of an address protects it", async () => {
+    const { waveId } = await waveFor("robin@example.com");
+    const admin = await user("alice@example.com");
+    await addMember(db, waveId, admin, "admin");
+    await addMember(db, waveId, await unconfirmedUser("alice@example.com"), "member");
+    const token = await tokenFor(waveId);
+
+    const res = await call(token.token, "DELETE", members(waveId, "alice@example.com"));
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("protected_member");
+  });
+});
+
+describe("a token answers to its creator", () => {
+  async function adminToken() {
+    const { waveId, ownerId } = await waveFor("robin@example.com");
+    const adminId = await user("admin@example.com");
+    await addMember(db, waveId, adminId, "admin");
+    const token = await tokenFor(waveId, { name: "admins", userId: adminId });
+    const ask = () => call(token.token, "GET", `/api/v1/waves/${waveId}/members`);
+    expect((await ask()).status).toBe(200);
+    return { waveId, ownerId, adminId, token, ask };
+  }
+
+  const stateOf = async (id: string) =>
+    (await db.select().from(waveServiceTokens).where(eq(waveServiceTokens.id, id)))[0]?.revokedAt;
+
+  test("removing the creator revokes their tokens", async () => {
+    const { waveId, adminId, token, ask } = await adminToken();
+    await removeMember(db, waveId, "owner", adminId);
+    const res = await ask();
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe("token_revoked");
+    expect(await stateOf(token.id)).not.toBeNull();
+  });
+
+  test("making the creator a plain member revokes them, and a promotion does not bring them back", async () => {
+    const { waveId, ownerId, adminId, token, ask } = await adminToken();
+    await changeRole(db, waveId, ownerId, adminId, "member");
+    expect((await ask()).body.code).toBe("token_revoked");
+    await changeRole(db, waveId, ownerId, adminId, "admin");
+    expect((await ask()).status).toBe(401);
+    expect(await stateOf(token.id)).not.toBeNull();
+  });
+
+  test("a creator who lost the role some other way is refused at the door", async () => {
+    const { waveId, adminId, ask } = await adminToken();
+    // Not through changeRole: nothing revoked the token.
+    await db
+      .update(waveMembers)
+      .set({ role: "member" })
+      .where(and(eq(waveMembers.waveId, waveId), eq(waveMembers.userId, adminId)));
+    const res = await ask();
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe("token_creator_gone");
+  });
+
+  test("a creator whose account is gone leaves a token that no longer works", async () => {
+    const { adminId, ask } = await adminToken();
+    await db.delete(users).where(eq(users.id, adminId));
+    expect((await ask()).body.code).toBe("token_creator_gone");
+  });
+
+  test("a token made on the shell answers to the operator and keeps working", async () => {
+    const { waveId } = await waveFor("robin@example.com");
+    const token = await tokenFor(waveId);
+    expect((await call(token.token, "GET", `/api/v1/waves/${waveId}/members`)).status).toBe(200);
   });
 });
 
@@ -878,7 +1014,7 @@ async function keyFixture() {
   const { waveId, ownerId } = await waveFor("robin@example.com");
   const memberId = await user("sam@example.com");
   await addMember(db, waveId, memberId, "member");
-  const token = await tokenFor(waveId, { name: "activation", scopes: KEYS });
+  const token = await tokenFor(waveId, { name: "activation", scopes: KEYS, tags: ["tag:kiosk"] });
   return { waveId, ownerId, memberId, token: token.token };
 }
 
@@ -922,23 +1058,64 @@ describe("issuing a pre-auth key", () => {
     expect(row?.tags).toEqual(["tag:kiosk"]);
   });
 
-  test("owners and admins get one too, and keep their role", async () => {
-    const { waveId, ownerId, token } = await keyFixture();
+  test("owners and admins get none: their devices would carry their role in the policy", async () => {
+    const { waveId, token } = await keyFixture();
     const adminId = await user("admin@example.com");
     await addMember(db, waveId, adminId, "admin");
 
-    for (const [email, id, role] of [
-      ["robin@example.com", ownerId, "owner"],
-      ["admin@example.com", adminId, "admin"],
+    for (const [email, role] of [
+      ["robin@example.com", "owner"],
+      ["admin@example.com", "admin"],
     ] as const) {
-      expect((await call(token, "POST", authKeys(waveId, email))).status).toBe(201);
-      expect((await keyRows(waveId)).some((row) => row.userId === id)).toBe(true);
-      const [member] = await db
-        .select()
-        .from(waveMembers)
-        .where(and(eq(waveMembers.waveId, waveId), eq(waveMembers.userId, id)));
-      expect(member?.role).toBe(role);
+      const res = await call(token, "POST", authKeys(waveId, email));
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe("protected_member");
+      expect(res.body.role).toBe(role);
     }
+    expect(await keyRows(waveId)).toHaveLength(0);
+  });
+
+  test("a tag the token was not given is 403 tag_not_allowed, and nothing is issued", async () => {
+    const { waveId, token } = await keyFixture();
+    const res = await call(token, "POST", authKeys(waveId, "sam@example.com"), { tag: "tag:nas" });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("tag_not_allowed");
+    expect(res.body.allowed).toEqual(["tag:kiosk"]);
+    // A token made without tags may hand out none.
+    const bare = await tokenFor(waveId, { name: "bare", scopes: KEYS });
+    expect(
+      (await call(bare.token, "POST", authKeys(waveId, "sam@example.com"), { tag: "tag:kiosk" })).body.code,
+    ).toBe("tag_not_allowed");
+    expect(await keyRows(waveId)).toHaveLength(0);
+  });
+
+  test("tags on a token need the scope auth-keys:write and have to be tags", async () => {
+    const { waveId } = await waveFor("robin@example.com");
+    await expect(
+      tokenFor(waveId, { name: "a", scopes: ["members:write"], tags: ["tag:kiosk"] }),
+    ).rejects.toThrow("tags");
+    await expect(tokenFor(waveId, { name: "b", scopes: KEYS, tags: ["kiosk"] })).rejects.toThrow("tags");
+    const made = await tokenFor(waveId, { name: "c", scopes: KEYS, tags: ["tag:b", "tag:a", "tag:a"] });
+    expect(made.tags).toEqual(["tag:a", "tag:b"]);
+  });
+
+  test("the key goes to the confirmed account of the address, never an unconfirmed one sharing it", async () => {
+    const { waveId, memberId, token } = await keyFixture();
+    // Somebody signed up with Sam's address at a provider that does not vouch
+    // for it, and was even made a member on the shell.
+    const squatter = await unconfirmedUser("sam@example.com");
+    await addMember(db, waveId, squatter, "member");
+    expect((await call(token, "POST", authKeys(waveId, "sam@example.com"))).status).toBe(201);
+    const rows = await keyRows(waveId);
+    expect(rows.map((row) => row.userId)).toEqual([memberId]);
+  });
+
+  test("a member with only an unconfirmed account gets no key", async () => {
+    const { waveId, token } = await keyFixture();
+    await addMember(db, waveId, await unconfirmedUser("lee@example.com"), "member");
+    const res = await call(token, "POST", authKeys(waveId, "lee@example.com"));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("not_member");
   });
 
   test("without the scope it is 403 missing_scope, and nothing is issued", async () => {

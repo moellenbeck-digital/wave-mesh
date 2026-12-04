@@ -1034,6 +1034,9 @@ function printCertificates(certs: CertificateStatus[]): void {
   const width = Math.max(...certs.map((cert) => cert.name.length));
   for (const cert of certs) {
     console.log(`${cert.name.padEnd(width)}  ${t().certUntil(cert.notAfter)}  ${cert.chainPath}`);
+    // Said under the certificate: it is a command the daemon runs as root,
+    // and whoever looks at the list should see what that command is.
+    if (cert.hook) console.log(`${" ".repeat(width)}  ${t().certHook(cert.hook)}`);
   }
 }
 

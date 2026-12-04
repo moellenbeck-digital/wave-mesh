@@ -6,7 +6,9 @@ info:
     Manage the members and ACL groups of one wave with a service token, without a web session, and issue
     single-use pre-auth keys so that a member's device can log in without a browser click.
     Tokens are created by owners and admins (web UI or `wave-admin service-token`), are valid for exactly one
-    wave and carry scopes. Every valid token may read; changing needs the scope named per operation.
+    wave and carry scopes. A token works only as long as its creator manages the wave: removing the creator,
+    making them a plain member or deleting their account revokes it (`token_revoked`), and a creator who lost the
+    role some other way is refused (`token_creator_gone`). Tokens made on the shell answer to the operator. Every valid token may read; changing needs the scope named per operation.
     Repeating a call ends in the same state with a 2xx answer (`unchanged`) and writes nothing.
     See docs/MANAGEMENT-API.md.
 servers:
@@ -63,8 +65,10 @@ paths:
       tags: [members]
       summary: Add a member (or invite, if there is no account yet)
       description: |
-        Scope `members:write`. An existing account becomes a member at once; otherwise an invitation is made
-        (written under the token's creator, or the wave's owner for a token made on the shell).
+        Scope `members:write`. An existing account that confirmed the address becomes a member at once;
+        otherwise an invitation is made (written under the token's creator, or the wave's owner for a token made
+        on the shell) -- also when the only accounts with this address never confirmed it, because accepting an
+        invitation needs that proof. Two confirmed accounts with the address: 409 `ambiguous_account`.
         Only the role `member` can be given. The owner and admins cannot be demoted: 403 `protected_member`.
         The invitation link is only in the answer that created it.
       operationId: putMember
@@ -107,8 +111,8 @@ paths:
       tags: [members]
       summary: Remove a member with their devices, or revoke an open invitation
       description: |
-        Scope `members:write`. Nothing there is 200 `unchanged`. The owner and admins cannot be removed:
-        403 `protected_member`.
+        Scope `members:write`. Nothing there is 200 `unchanged`. Every member account with this address is
+        removed. The owner and admins cannot be removed: 403 `protected_member`.
       operationId: deleteMember
       parameters:
         - $ref: "#/components/parameters/wave"
@@ -134,9 +138,10 @@ paths:
       tags: [auth-keys]
       summary: Issue a single-use pre-auth key for a member's device
       description: |
-        Scope `auth-keys:write`. The person must already be a member of the wave (also the owner and admins:
-        the device then belongs to them; their role does not change); otherwise 409 `not_member`, and nobody
-        is invited -- use `PUT /members/{email}` first. The key is bound to this wave and this person and can be
+        Scope `auth-keys:write`. The person must already be a plain member of the wave with an account that
+        confirmed the address; otherwise 409 `not_member`, and nobody is invited -- use `PUT /members/{email}`
+        first. Owners and admins get no key through the API (403 `protected_member`): their devices carry their
+        role in the policy. The key is bound to this wave and this person and can be
         redeemed once: the device logs in with `login {controlUrl, authKey}` without a browser approval and
         appears under the person, not under the token. The plaintext is in this answer only; the server keeps
         the hash. `Cache-Control: no-store`. The device limit and billing apply when the key is redeemed, as
@@ -171,7 +176,8 @@ paths:
                   pattern: "^tag:[a-z0-9][a-z0-9-]*$"
                   description: |
                     Device tag. Like every tag it makes the policy judge the device by the tag alone, no longer
-                    as its owner's device.
+                    as its owner's device. Only a tag the token was given when it was made (`--tags`, or the
+                    field in the web UI) is accepted; any other: 403 `tag_not_allowed` with `allowed`.
                 reusable:
                   type: boolean
                   description: Not accepted. Any value: 422 `reusable_not_allowed`. Keys from the API are single-use.
@@ -328,6 +334,7 @@ components:
             - token_invalid
             - token_revoked
             - token_expired
+            - token_creator_gone
             - wrong_wave
             - missing_scope
             - protected_member
@@ -337,6 +344,8 @@ components:
             - invalid_minutes
             - invalid_hostname
             - invalid_tag
+            - tag_not_allowed
+            - ambiguous_account
             - not_found
             - no_policy
             - no_inviter
@@ -350,6 +359,7 @@ components:
         message: { type: string, description: English, for logs }
         scope: { type: string, description: With missing_scope }
         role: { type: string, description: With protected_member }
+        allowed: { type: array, items: { type: string }, description: With tag_not_allowed }
         errors: { type: array, items: { type: string }, description: With invalid_policy }
         warnings: { type: array, items: { type: string }, description: With invalid_policy }
         retryAfter: { type: integer, description: With rate_limited, seconds }
@@ -360,14 +370,14 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unauthorized:
-      description: Token missing, unknown, revoked or expired
+      description: Token missing, unknown, revoked or expired, or its creator no longer manages the wave
       headers:
         WWW-Authenticate: { schema: { type: string } }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
-      description: Token of another wave (`wrong_wave`), missing scope, or owner/admin (`protected_member`)
+      description: Token of another wave (`wrong_wave`), missing scope, owner/admin (`protected_member`), or a tag the token may not give (`tag_not_allowed`)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

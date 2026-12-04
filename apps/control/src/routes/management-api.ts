@@ -1,16 +1,16 @@
 import { TAG_PATTERN } from "@wave/proto";
-import { eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { aclSubjects, getPolicy, setPolicy } from "../acl/store.ts";
 import { checkPolicy } from "../acl/validate.ts";
 import { type Actor, audit } from "../audit.ts";
 import { AccountSeatLimitError, SeatLimitError } from "../billing/seats.ts";
 import type { Database } from "../db/client.ts";
-import { aclPolicies, users, waves } from "../db/schema.ts";
+import { aclPolicies, users, waveMembers, waves } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { createAuthKey } from "../waves/auth-keys.ts";
 import { createInvite, listInvites, looksLikeEmail, normaliseEmail, revokeInvite } from "../waves/invites.ts";
-import { addMember, listMembers, removeMember, roleOf } from "../waves/members.ts";
+import { addMember, listMembers, type Role, removeMember } from "../waves/members.ts";
 import { pierLeaving, unpublishLeavingPier } from "../waves/pier-dns.ts";
 import {
   type AuthenticatedToken,
@@ -86,6 +86,12 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
     if (token === "unknown") return unauthorised("token_invalid", "this token is not known");
     if (token === "revoked") return unauthorised("token_revoked", "this token has been revoked");
     if (token === "expired") return unauthorised("token_expired", "this token has expired");
+    if (token === "creator-gone") {
+      return unauthorised(
+        "token_creator_gone",
+        "whoever created this token no longer manages the wave; it has to be issued again",
+      );
+    }
 
     // Right token, wrong wave: a token is for exactly one.
     if (token.waveId !== c.req.param("wave")) {
@@ -133,6 +139,29 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
     return fail(c, 400, "invalid_json", "the body must be a JSON object");
   };
 
+  /**
+   * Every account that carries this address, with its role in the wave.
+   *
+   * `users.email` is not unique: next to the account a person proved the
+   * address for there can be one from a provider that does not vouch for
+   * addresses, made by anybody who typed it, and a placeholder from a payment.
+   * Picking "the" account by address would pick any of them. The handlers look
+   * at all of them and act only on one that is unambiguous.
+   */
+  const accountsAt = async (
+    t: Database,
+    waveId: string,
+    email: string,
+  ): Promise<{ id: string; verified: boolean; role: Role | null }[]> =>
+    t
+      .select({ id: users.id, verified: users.emailVerified, role: waveMembers.role })
+      .from(users)
+      .leftJoin(waveMembers, and(eq(waveMembers.userId, users.id), eq(waveMembers.waveId, waveId)))
+      .where(eq(users.email, email))
+      .orderBy(asc(users.id));
+
+  const isManager = (role: Role | null): role is "owner" | "admin" => role === "owner" || role === "admin";
+
   // --- members -------------------------------------------------------------
   app.get("/api/v1/waves/:wave/members", async (c) => {
     const waveId = c.req.param("wave");
@@ -171,6 +200,7 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
       | { kind: "protected"; role: string }
       | { kind: "unchanged"; state: "member" | "invited" }
       | { kind: "added" }
+      | { kind: "ambiguous" }
       | { kind: "invited"; invite: Awaited<ReturnType<typeof createInvite>>; invitedByUserId: string }
       | { kind: "no-inviter" };
 
@@ -183,12 +213,21 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
         // link the first just handed out.
         await t.select({ id: waves.id }).from(waves).where(eq(waves.id, waveId)).for("update");
 
-        const [user] = await t.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+        const accounts = await accountsAt(t, waveId, email);
+        // Making `member` of an administrator would demote them.
+        const manager = accounts.find((account) => isManager(account.role));
+        if (manager?.role) return { kind: "protected", role: manager.role };
+        if (accounts.some((account) => account.role === "member"))
+          return { kind: "unchanged", state: "member" };
+
+        // Taken in directly only by an account that proved the address -- the
+        // same rule an invitation is accepted under (`acceptInvite`). An
+        // unconfirmed account of the same address may be anybody's; it gets
+        // the invitation below like a stranger, and accepting it needs the proof.
+        const verified = accounts.filter((account) => account.verified);
+        if (verified.length > 1) return { kind: "ambiguous" };
+        const user = verified[0];
         if (user) {
-          const role = await roleOf(t, waveId, user.id);
-          // Making `member` of an administrator would demote them.
-          if (role === "owner" || role === "admin") return { kind: "protected", role };
-          if (role === "member") return { kind: "unchanged", state: "member" };
           await addMember(t, waveId, user.id, "member");
           // Their invitation is spent by this; a link that outlives it would
           // only fail later with a confusing message.
@@ -236,6 +275,13 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
         );
       case "no-inviter":
         return fail(c, 409, "no_inviter", "the wave has no owner who could send the invitation");
+      case "ambiguous":
+        return fail(
+          c,
+          409,
+          "ambiguous_account",
+          `more than one confirmed account has the address ${email}; a person has to add the right one`,
+        );
       case "unchanged":
         return c.json({ result: "unchanged", email, state: outcome.state });
       case "added":
@@ -288,17 +334,18 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
 
       let removedDevices: number | null = null;
       let pier: Awaited<ReturnType<typeof pierLeaving>> = null;
-      const [user] = await t.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
-      if (user) {
-        const role = await roleOf(t, waveId, user.id);
-        if (role === "owner" || role === "admin") return { kind: "protected", role };
-        if (role === "member") {
-          pier = await pierLeaving(t, { waveId, leaving: { userId: user.id } });
-          // The actor is only ever the target's superior here: the target is a
-          // plain member, which any role may remove.
-          const removal = await removeMember(t, waveId, "admin", user.id);
-          if (typeof removal === "object") removedDevices = removal.removedNodes;
-        }
+      const accounts = await accountsAt(t, waveId, email);
+      const manager = accounts.find((account) => isManager(account.role));
+      if (manager?.role) return { kind: "protected", role: manager.role };
+      // Every member account of the address goes: removing "the person" must
+      // not leave a second account of theirs behind.
+      for (const account of accounts.filter((each) => each.role === "member")) {
+        // Only one of them can hold the pier; the first that does is the one.
+        pier ??= await pierLeaving(t, { waveId, leaving: { userId: account.id } });
+        // The actor is only ever the target's superior here: the target is a
+        // plain member, which any role may remove.
+        const removal = await removeMember(t, waveId, "admin", account.id);
+        if (typeof removal === "object") removedDevices = (removedDevices ?? 0) + removal.removedNodes;
       }
       const revokedInvite = await revokeInvite(t, waveId, { email });
       return { kind: "done", removedDevices, revokedInvite, pier };
@@ -399,11 +446,21 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
       if (typeof body.tag !== "string" || !TAG_PATTERN.test(body.tag)) {
         return fail(c, 400, "invalid_tag", "not a tag (tags look like tag:kiosk)");
       }
+      // A tag replaces the owner in the policy and decides what the device
+      // reaches; which ones a token may hand out is said when it is made.
+      if (!token.tags.includes(body.tag)) {
+        return fail(c, 403, "tag_not_allowed", `this token may not give devices the tag ${body.tag}`, {
+          tag: body.tag,
+          allowed: token.tags,
+        });
+      }
       tag = body.tag;
     }
 
     type Outcome =
       | { kind: "not-member" }
+      | { kind: "protected"; role: "owner" | "admin" }
+      | { kind: "ambiguous" }
       | { kind: "issued"; key: Awaited<ReturnType<typeof createAuthKey>> };
 
     const outcome = await db.transaction(async (tx): Promise<Outcome> => {
@@ -411,9 +468,18 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
       // The same lock as every change of a wave's people: a member removed at
       // this moment is either gone before we look or gets their key after.
       await t.select({ id: waves.id }).from(waves).where(eq(waves.id, waveId)).for("update");
-      const [user] = await t.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
-      // Owners and admins qualify like anybody else: the device becomes theirs.
-      if (!user || !(await roleOf(t, waveId, user.id))) return { kind: "not-member" };
+      const members = (await accountsAt(t, waveId, email)).filter((account) => account.role !== null);
+      // Not for the people who run the wave: a device of theirs is judged by
+      // `user:` and `role:` rules meant for them, and a token -- which an admin
+      // may create -- would hand those out. Their devices are approved by them.
+      const manager = members.find((account) => isManager(account.role));
+      if (manager && isManager(manager.role)) return { kind: "protected", role: manager.role };
+      // The device becomes this account's, so it has to be the one the address
+      // was proved for; an unconfirmed one sharing it may be somebody else's.
+      const verified = members.filter((account) => account.verified);
+      if (verified.length > 1) return { kind: "ambiguous" };
+      const user = verified[0];
+      if (!user) return { kind: "not-member" };
       const key = await createAuthKey(t, {
         waveId,
         userId: user.id,
@@ -427,6 +493,23 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
       return { kind: "issued", key };
     });
 
+    if (outcome.kind === "protected") {
+      return fail(
+        c,
+        403,
+        "protected_member",
+        `${email} is the ${outcome.role} of this wave; keys for owners and admins are not issued through the API`,
+        { role: outcome.role },
+      );
+    }
+    if (outcome.kind === "ambiguous") {
+      return fail(
+        c,
+        409,
+        "ambiguous_account",
+        `more than one confirmed member account has the address ${email}; a person has to issue this key`,
+      );
+    }
     if (outcome.kind === "not-member") {
       return fail(
         c,

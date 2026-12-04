@@ -36,6 +36,7 @@ export function ServiceTokenPanel({ waveId, list }: { waveId: string; list: Serv
 
   const [name, setName] = useState("");
   const [days, setDays] = useState("");
+  const [tags, setTags] = useState("");
   const [scopes, setScopes] = useState<ServiceTokenScope[]>(["members:write"]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,6 +60,9 @@ export function ServiceTokenPanel({ waveId, list }: { waveId: string; list: Serv
       name,
       scopes,
       ...(days.trim() === "" ? {} : { days: Number(days) }),
+      ...(scopes.includes("auth-keys:write") && tags.trim() !== ""
+        ? { tags: tags.split(",").map((tag) => tag.trim()) }
+        : {}),
     });
     setBusy(false);
     if (!ok || !payload.token) {
@@ -69,6 +73,7 @@ export function ServiceTokenPanel({ waveId, list }: { waveId: string; list: Serv
     setCopied(false);
     setName("");
     setDays("");
+    setTags("");
     router.refresh();
   }
 
@@ -191,6 +196,24 @@ export function ServiceTokenPanel({ waveId, list }: { waveId: string; list: Serv
           ))}
         </fieldset>
 
+        {scopes.includes("auth-keys:write") ? (
+          <div className="mt-4">
+            <label className="wc-label" htmlFor="service-token-tags">
+              {t.tagsLabel}
+            </label>
+            <input
+              id="service-token-tags"
+              className="wc-input font-mono"
+              value={tags}
+              onChange={(event) => setTags(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="tag:kiosk"
+            />
+            <p className="mt-1 text-caption text-slate">{t.tagsHint}</p>
+          </div>
+        ) : null}
+
         {error ? (
           <p id="service-token-error" className="wc-alert-error mt-4 text-caption" role="alert">
             {error}
@@ -230,6 +253,11 @@ export function ServiceTokenPanel({ waveId, list }: { waveId: string; list: Serv
                 {token.scopes.map((scope) => (
                   <code key={scope} className="mr-2 font-mono">
                     {scope}
+                  </code>
+                ))}
+                {(token.tags ?? []).map((tag) => (
+                  <code key={tag} className="mr-2 font-mono" data-token-tag={tag}>
+                    {tag}
                   </code>
                 ))}
               </div>

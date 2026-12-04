@@ -25,7 +25,7 @@ const en = {
       "members:write": "Invite people and add or remove members. Never owners or admins.",
       "acl-groups:write": "Add or remove single entries in the groups of the policy.",
       "auth-keys:write":
-        "Issue single-use pre-auth keys so a member's device can log in without a browser click.",
+        "Issue single-use pre-auth keys so a member's device can log in without a browser click. Never for owners or admins.",
     })[scope],
   nameLabel: "Name",
   nameHint:
@@ -56,6 +56,9 @@ const en = {
     `Revoke ${name}? Every program using it is turned away at once. This cannot be undone.`,
   refused: "The control server refused.",
   noScope: "Choose at least one scope.",
+  tagsLabel: "Tags its keys may give",
+  tagsHint:
+    "Comma-separated, e.g. tag:kiosk. A tag decides what the policy lets a device reach, so only the tags listed here can be put on a device through this token. Empty: none.",
 } satisfies Messages;
 
 const de: typeof en = {
@@ -75,7 +78,7 @@ const de: typeof en = {
       "members:write": "Personen einladen, Mitglieder aufnehmen und entfernen. Nie Eigentümer oder Admins.",
       "acl-groups:write": "Einzelne Einträge in den Gruppen der Policy hinzufügen oder entfernen.",
       "auth-keys:write":
-        "Einmal-Pre-Auth-Keys ausstellen, mit denen sich ein Gerät eines Mitglieds ohne Browser-Klick anmeldet.",
+        "Einmal-Pre-Auth-Keys ausstellen, mit denen sich ein Gerät eines Mitglieds ohne Browser-Klick anmeldet. Nie für Eigentümer oder Admins.",
     })[scope],
   nameLabel: "Name",
   nameHint:
@@ -105,6 +108,9 @@ const de: typeof en = {
     `${name} widerrufen? Jedes Programm, das es benutzt, wird sofort abgewiesen. Das lässt sich nicht rückgängig machen.`,
   refused: "Der Control-Server hat abgelehnt.",
   noScope: "Wähle mindestens einen Bereich.",
+  tagsLabel: "Tags, die seine Schlüssel vergeben dürfen",
+  tagsHint:
+    "Durch Komma getrennt, z. B. tag:kiosk. Ein Tag entscheidet, was ein Gerät laut Policy erreicht; über dieses Token lassen sich deshalb nur die hier genannten vergeben. Leer: keine.",
 };
 
 export type TokenMessages = typeof en;

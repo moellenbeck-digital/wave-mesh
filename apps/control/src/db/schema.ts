@@ -563,6 +563,12 @@ export const waveServiceTokens = pgTable(
     name: text("name").notNull(),
     tokenHash: text("token_hash").notNull(),
     scopes: jsonb("scopes").$type<string[]>().notNull(),
+    /**
+     * The tags a pre-auth key issued through this token may give its device.
+     * Empty: none. A tag decides what the policy lets a device reach, so the
+     * person making the token says which ones its holder may hand out.
+     */
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
     createdByUserId: text("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
     /** Who, in words, as the audit log keeps it: an address or `shell:<user>`. */
     createdBy: text("created_by").notNull(),

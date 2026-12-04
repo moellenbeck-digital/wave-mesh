@@ -1453,6 +1453,19 @@ export class Daemon {
         return;
       }
       case "cert": {
+        // The hook is a shell command the daemon runs as root (LocalSystem on
+        // Windows) after this issuance and every renewal. Where the socket is
+        // open to a group of ordinary accounts (macOS, Windows), a group
+        // member could otherwise run anything as root -- enrolling with a
+        // control server of their own, which answers "issued", is enough.
+        // A certificate without a hook stays the group's to ask for.
+        if (parsed.data.hook && !(await this.callerIsAdmin(socket))) {
+          this.log(
+            "cert refused: a hook needs root or an Administrator, and the caller is not, or could not be told",
+          );
+          reply(refusal(notice("cert-hook-admin-only")));
+          return;
+        }
         const result = await this.cert(
           parsed.data.controlUrl,
           parsed.data.names,

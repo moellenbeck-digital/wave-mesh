@@ -14,6 +14,7 @@ import {
   waveBilling,
   waveInvites,
   waveMembers,
+  waveServiceTokens,
   waves,
 } from "../db/schema.ts";
 import { newId } from "../ids.ts";
@@ -619,6 +620,13 @@ export async function mergeAccounts(
       .set({ updatedByUserId: targetId })
       .where(eq(aclPolicies.updatedByUserId, userId));
     await t.update(auditLog).set({ actorUserId: targetId }).where(eq(auditLog.actorUserId, userId));
+    // Service tokens are the same person's, like the auth keys above. They keep
+    // working only where the merged account manages the wave: the token check
+    // asks for the creator's role on every call.
+    await t
+      .update(waveServiceTokens)
+      .set({ createdByUserId: targetId })
+      .where(eq(waveServiceTokens.createdByUserId, userId));
 
     await t.delete(sessions).where(eq(sessions.userId, userId));
     await t.delete(users).where(eq(users.id, userId));

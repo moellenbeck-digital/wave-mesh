@@ -1007,6 +1007,7 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
     id: row.id,
     name: row.name,
     scopes: row.scopes,
+    tags: row.tags,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
@@ -1033,7 +1034,7 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
     if (auth instanceof Response) return auth;
     if (!isJson(c)) return c.json({ error: say(c).apiExpectedJson }, 415);
     const body = (await c.req.json().catch(() => undefined)) as
-      | { name?: unknown; scopes?: unknown; days?: unknown }
+      | { name?: unknown; scopes?: unknown; days?: unknown; tags?: unknown }
       | undefined;
     if (!body || typeof body !== "object") return c.json({ error: say(c).apiNotJson }, 400);
 
@@ -1046,6 +1047,7 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
         name: typeof body.name === "string" ? body.name : "",
         scopes: Array.isArray(body.scopes) ? body.scopes.map(String) : [],
         days: body.days === undefined || body.days === null ? undefined : Number(body.days),
+        tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
         createdBy: { userId: user.id, label: userActor(user).label },
       });
     } catch (error) {
@@ -1055,6 +1057,7 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
           "name-taken": m.apiTokenNameTaken,
           scopes: m.apiTokenScopes(SERVICE_TOKEN_SCOPES.join(", ")),
           days: m.apiTokenDays(MAX_TOKEN_TTL_DAYS),
+          tags: m.apiTokenTags,
         }[error.reason];
         return c.json({ error: message, reason: error.reason }, error.reason === "name-taken" ? 409 : 400);
       }
@@ -1063,13 +1066,19 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
     await audit(db, waveId, userActor(user), {
       action: "service-token.create",
       target: created.name,
-      detail: { id: created.id, scopes: created.scopes, expiresAt: created.expiresAt.toISOString() },
+      detail: {
+        id: created.id,
+        scopes: created.scopes,
+        tags: created.tags,
+        expiresAt: created.expiresAt.toISOString(),
+      },
     });
     return c.json(
       {
         id: created.id,
         name: created.name,
         scopes: created.scopes,
+        tags: created.tags,
         expiresAt: created.expiresAt.toISOString(),
         // The only time it exists in the clear.
         token: created.token,

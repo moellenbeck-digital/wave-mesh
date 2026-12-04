@@ -139,6 +139,7 @@ whether such a wave's names go under the shared pier domain (shared) or its own 
   tokenManages: (wave: string, until: string) =>
     `This token manages ${wave} through the API (/api/v1) until ${until}.`,
   tokenScopes: (scopes: string) => `Scopes: ${scopes}`,
+  tokenTags: (tags: string) => `Tags its keys may give: ${tags}`,
   tokenExample: (url: string) => `Try it: curl -H "Authorization: Bearer <token>" ${url}`,
   noTokens: "  no service tokens",
   tokenLastUsed: (when: string | null) => (when ? `last used ${when}` : "never used"),
@@ -148,6 +149,7 @@ whether such a wave's names go under the shared pier domain (shared) or its own 
   badTokenName: "the name is lowercase letters, digits, dot, hyphen or underscore (at most 63 characters)",
   tokenNameTaken: (name: string, wave: string) => `${wave} already has a live token called ${name}`,
   badTokenDays: (max: number) => `--days must be between 1 and ${max}`,
+  badTokenTags: "--tags takes tag:<name>,…, and only together with the scope auth-keys:write",
 
   // --- audit and policy -----------------------------------------------------
   newestFirst: (wave: string, suffix: string) => `${wave} (${suffix}), newest first`,
@@ -409,6 +411,7 @@ unter der eigenen (own).`,
   noUsableKey: (id, wave) => `kein gültiger Schlüssel ${id} in ${wave}`,
   tokenManages: (wave, until) => `Dieses Token verwaltet ${wave} über die API (/api/v1) bis ${until}.`,
   tokenScopes: (scopes) => `Bereiche: ${scopes}`,
+  tokenTags: (tags) => `Tags, die seine Schlüssel vergeben dürfen: ${tags}`,
   tokenExample: (url) => `Zum Ausprobieren: curl -H "Authorization: Bearer <Token>" ${url}`,
   noTokens: "  keine Service-Tokens",
   tokenLastUsed: (when) => (when ? `zuletzt benutzt ${when}` : "nie benutzt"),
@@ -419,6 +422,7 @@ unter der eigenen (own).`,
     "Der Name besteht aus Kleinbuchstaben, Ziffern, Punkt, Bindestrich oder Unterstrich (höchstens 63 Zeichen)",
   tokenNameTaken: (name, wave) => `${wave} hat schon ein gültiges Token namens ${name}`,
   badTokenDays: (max) => `--days muss zwischen 1 und ${max} liegen`,
+  badTokenTags: "--tags nimmt tag:<name>,…, und nur zusammen mit dem Bereich auth-keys:write",
 
   newestFirst: (wave, suffix) => `${wave} (${suffix}), neueste zuerst`,
   nothingRecorded: "  noch nichts aufgezeichnet",

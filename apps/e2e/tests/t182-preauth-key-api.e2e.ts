@@ -137,11 +137,13 @@ async function registerWithKey(
 }
 
 /** Erzeugt ein Token in der Oberfläche und liefert den Klartext. */
-async function createToken(name: string, scopes: string[]): Promise<string> {
+async function createToken(name: string, scopes: string[], tags: string[] = []): Promise<string> {
   await owner.page.goto(`/waves/${id}/tokens`);
   await expect(owner.page.getByRole("heading", { level: 1 })).toBeVisible();
   await owner.page.locator("#service-token-name").fill(name);
   for (const scope of scopes) await owner.page.locator(`[id="service-token-scope-${scope}"]`).check();
+  // The field appears with the scope auth-keys:write: the tags its keys may give.
+  if (tags.length > 0) await owner.page.locator("#service-token-tags").fill(tags.join(","));
   await expect(async () => {
     await owner.page.locator("#service-token-create").click();
     await expect(owner.page.locator("#service-token-plaintext")).toBeVisible({ timeout: 3_000 });
@@ -209,7 +211,7 @@ test.describe("Einmal-Pre-Auth-Keys per API", () => {
     const otherCard = await createWave(owner.page, otherWaveName, `${otherWaveName}.wave.internal`);
     otherId = await waveId(otherCard);
 
-    keyBearer = await createToken(keyToken, ["auth-keys:write"]);
+    keyBearer = await createToken(keyToken, ["auth-keys:write"], [TAG]);
     plainBearer = await createToken(plainToken, []);
   });
 

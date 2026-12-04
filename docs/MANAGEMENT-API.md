@@ -20,6 +20,7 @@ Verloren? Widerrufen und ein neues erzeugen.
 
 ```bash
 wave-admin service-token  <wave> activation --scopes members:write,acl-groups:write [--days 90]
+wave-admin service-token  <wave> kiosk --scopes auth-keys:write --tags tag:kiosk
 wave-admin service-tokens <wave>
 wave-admin revoke-service-token <wave> <id|name>
 ```
@@ -29,6 +30,8 @@ wave-admin revoke-service-token <wave> <id|name>
 | Name | Kleinbuchstaben, Ziffern, `.`, `-`, `_`. Im Audit-Log heißt das Token `token:<name>`. Unter den gültigen Tokens eines Waves eindeutig; ein widerrufener Name wird wieder frei. |
 | Bereiche | `members:write`, `acl-groups:write`, `auth-keys:write` (Pre-Auth-Keys ausstellen). **Lesen darf jedes gültige Token** des Waves. |
 | Laufzeit | 90 Tage, höchstens 365. Abgelaufene Tokens liefern 401. |
+| Tags | Nur mit `auth-keys:write`: die Tags, die Keys dieses Tokens ihren Geräten geben dürfen (`--tags`, in der Weboberfläche ein Feld). Ohne Angabe keine. |
+| Ersteller | Ein Token gilt nur, solange sein Ersteller den Wave verwaltet (Owner oder Admin). Wird er entfernt, zum Mitglied gemacht oder löscht er sein Konto, werden seine Tokens widerrufen, und eine spätere Beförderung bringt sie nicht zurück. Verliert er die Rolle auf anderem Weg, lehnt die API mit 401 `token_creator_gone` ab. Per Shell erzeugte Tokens haben kein Konto dahinter und gelten für den Operator. |
 | Speicherung | Nur der SHA-256 des Tokens, dazu Name, Bereiche, Ablauf, erstellt von/am, widerrufen am, zuletzt benutzt. Das Token beginnt mit `wavetoken-`, damit ein Secret-Scanner es erkennt. |
 
 Ein Token gilt **nur für sein Wave**. Mit dem Token eines anderen Waves antwortet die API mit 403.
@@ -77,7 +80,11 @@ dasselbe wie `group:friends`.
 - **Rolle.** Über die API gibt es nur `member`. Eine andere Rolle im Body → 422 `role_not_allowed`.
 - **Owner und Admins sind tabu.** `PUT` (Herabstufen) und `DELETE` auf einen Owner oder Admin → 403
   `protected_member`.
-- **Einladung.** Gibt es das Konto nicht, wird eingeladen (Rolle `member`, 7 Tage). Der Link steht nur in dieser
+- **Welches Konto.** Direkt aufgenommen wird nur ein Konto, das die Adresse bestätigt hat — dieselbe Regel wie
+  beim Annehmen einer Einladung. Konten mit derselben, aber unbestätigten Adresse (ein Anbieter, der Adressen
+  nicht prüft) bekommen stattdessen eine Einladung, die sich nur mit Nachweis annehmen lässt. Zwei bestätigte
+  Konten mit derselben Adresse: 409 `ambiguous_account`. `DELETE` entfernt jedes Mitgliedskonto der Adresse.
+- **Einladung.** Gibt es kein bestätigtes Konto, wird eingeladen (Rolle `member`, 7 Tage). Der Link steht nur in dieser
   einen Antwort (`inviteUrl`); ein Wiederholungsaufruf sagt `unchanged` und kann ihn nicht erneut nennen. Als
   Einlader steht der Ersteller des Tokens in der Einladung, bei einem per Shell erzeugten Token der Owner.
   Personen- und Platzgrenzen gelten wie bei der Weboberfläche (409 `people_limit`, `seat_limit`).
@@ -109,16 +116,19 @@ Body (alles optional, JSON-Objekt):
 |---|---|
 | `minutes` | Gültigkeit in Minuten, Standard 10, ganze Zahl von 1 bis 60 – sonst 400 `invalid_minutes`. |
 | `hostname` | Name des Geräts im Wave (DNS-Label, Kleinbuchstaben/Ziffern/`-`; sonst 400 `invalid_hostname`). Ist er vergeben, hängt Control wie bei jedem Gerät eine Zahl an. Ohne Angabe nennt sich das Gerät selbst. |
-| `tag` | Geräte-Tag, z. B. `tag:kiosk` (sonst 400 `invalid_tag`). Wie jedes Tag: Die Policy beurteilt das Gerät dann nur nach dem Tag, nicht mehr als Gerät seines Nutzers. |
+| `tag` | Geräte-Tag, z. B. `tag:kiosk` (sonst 400 `invalid_tag`). Wie jedes Tag: Die Policy beurteilt das Gerät dann nur nach dem Tag, nicht mehr als Gerät seines Nutzers. Nur Tags, die dem Token beim Anlegen gegeben wurden, sonst 403 `tag_not_allowed` (mit `allowed`). |
 | `reusable` | Wird nicht angenommen (422 `reusable_not_allowed`). Ein Key aus der API gilt immer genau einmal. |
 
 Antwort 201: `{ id, authKey, expiresAt, email }`, Header `Cache-Control: no-store`. **Den Klartext (`wavekey-…`)
 gibt es nur in dieser Antwort**; Control speichert nur den SHA-256. Jeder Aufruf stellt einen neuen Key aus (nicht
 idempotent).
 
-- **Nur Mitglieder.** Ist die Person kein Mitglied des Waves (auch bei offener Einladung): 409 `not_member`,
-  es wird nichts eingeladen. Der Dienst nimmt sie vorher mit `PUT /members/{email}` auf. Owner und Admins
-  bekommen ebenfalls Keys; das Gerät gehört dann ihnen, ihre Rolle bleibt.
+- **Nur Mitglieder.** Ist die Person kein Mitglied des Waves (auch bei offener Einladung) oder hat ihr
+  Mitgliedskonto die Adresse nie bestätigt: 409 `not_member`, es wird nichts eingeladen. Der Dienst nimmt sie
+  vorher mit `PUT /members/{email}` auf.
+- **Nicht für Owner und Admins** (403 `protected_member`). Ein Gerät von ihnen trüge ihre Rolle in die Policy
+  (`user:`, `role:`), und ein Token, das auch ein Admin anlegen kann, gäbe sie damit weiter. Ihre Geräte geben
+  sie selbst im Browser frei.
 - **Einlösen** geht den vorhandenen Weg (`POST /v1/machine/register` mit `authKey`): Das Gerät wird der Person
   aus dem Key zugeordnet, Hostname und Tag aus dem Key werden übernommen. Ein zweites Gerät mit demselben Key, ein
   abgelaufener oder widerrufener Key und die Pause des Waves lehnen ab (403). Wurde die Person inzwischen aus
@@ -136,13 +146,14 @@ JSON `{ "code": "…", "message": "…" }`, je nach Fall mit Zusatzfeldern.
 
 | Status | `code` | Wann |
 |---|---|---|
-| 401 | `token_missing`, `token_invalid`, `token_revoked`, `token_expired` | Kein, unbekanntes, widerrufenes oder abgelaufenes Token (Header `WWW-Authenticate: Bearer`) |
+| 401 | `token_missing`, `token_invalid`, `token_revoked`, `token_expired`, `token_creator_gone` | Kein, unbekanntes, widerrufenes oder abgelaufenes Token, oder sein Ersteller verwaltet den Wave nicht mehr (Header `WWW-Authenticate: Bearer`) |
 | 403 | `wrong_wave` | Gültiges Token, aber für ein anderes Wave |
 | 403 | `missing_scope` | Dem Token fehlt der Bereich (`scope` nennt ihn) |
-| 403 | `protected_member` | Owner/Admin soll entfernt oder herabgestuft werden |
+| 403 | `protected_member` | Owner/Admin soll entfernt oder herabgestuft werden oder einen Key bekommen |
+| 403 | `tag_not_allowed` | Das Tag wurde dem Token nicht gegeben (`allowed` nennt die erlaubten) |
 | 400 | `invalid_email`, `invalid_group`, `invalid_json`, `invalid_minutes`, `invalid_hostname`, `invalid_tag` | Ungültige Eingabe |
 | 404 | `not_found` | Unbekannter Endpunkt |
-| 409 | `no_policy`, `no_inviter`, `people_limit`, `seat_limit`, `not_member` | Zustand verhindert die Änderung (`not_member`: kein Key für Nicht-Mitglieder) |
+| 409 | `no_policy`, `no_inviter`, `people_limit`, `seat_limit`, `not_member`, `ambiguous_account` | Zustand verhindert die Änderung (`not_member`: kein Key für Nicht-Mitglieder; `ambiguous_account`: mehrere bestätigte Konten zur Adresse) |
 | 422 | `role_not_allowed`, `reusable_not_allowed`, `invalid_policy` | Rolle nicht erlaubt; wiederverwendbarer Key verlangt; Policy danach ungültig |
 | 429 | `rate_limited` | Limit überschritten (`Retry-After`) |
 

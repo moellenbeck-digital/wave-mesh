@@ -2,6 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { ensureSeatFor } from "../billing/seats.ts";
 import type { Database } from "../db/client.ts";
 import { nodes, users, waveBilling, waveMembers, waves } from "../db/schema.ts";
+import { revokeTokensCreatedBy } from "./service-tokens.ts";
 
 export type Role = "owner" | "admin" | "member";
 
@@ -167,6 +168,8 @@ export async function removeMember(
     .where(and(eq(nodes.waveId, waveId), eq(nodes.userId, userId)))
     .returning({ id: nodes.id });
   await db.delete(waveMembers).where(and(eq(waveMembers.waveId, waveId), eq(waveMembers.userId, userId)));
+  // An admin's service tokens spoke for them; they go with the seat.
+  await revokeTokensCreatedBy(db, userId, waveId);
   await db
     .update(waves)
     .set({ netmapVersion: sql`${waves.netmapVersion} + 1` })
@@ -214,6 +217,9 @@ export async function changeRole(
     .update(waveMembers)
     .set({ role })
     .where(and(eq(waveMembers.waveId, waveId), eq(waveMembers.userId, userId)));
+  // A plain member manages nothing, so the tokens they made as an admin stop
+  // working -- and stay stopped if they are made admin again.
+  if (role === "member") await revokeTokensCreatedBy(db, userId, waveId);
   await db
     .update(waves)
     .set({ netmapVersion: sql`${waves.netmapVersion} + 1` })

@@ -415,6 +415,8 @@ export interface ServiceToken {
   id: string;
   name: string;
   scopes: ServiceTokenScope[];
+  /** Tags the pre-auth keys it issues may carry. */
+  tags: string[];
   createdBy: string;
   createdAt: string;
   expiresAt: string;

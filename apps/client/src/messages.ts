@@ -164,6 +164,7 @@ The language follows the system (LANG, LC_ALL, …); WAVE_LANG=en|de overrides i
   ].join("\n"),
   noCertificates: "no certificates yet — `wave cert` asks for one",
   certUntil: (until: string) => `until ${until}`,
+  certHook: (hook: string) => `runs as root after every renewal: ${hook}`,
   exposeNeedsService:
     "exposing a name needs the service: it holds the tunnel the pier connects to and answers for the name (wave install)",
   exposeUsage:
@@ -467,6 +468,7 @@ Die Sprache folgt dem System (LANG, LC_ALL, …); WAVE_LANG=en|de setzt sie fest
   ].join("\n"),
   noCertificates: "noch keine Zertifikate — `wave cert` fordert eins an",
   certUntil: (until) => `bis ${until}`,
+  certHook: (hook) => `läuft nach jeder Erneuerung als root: ${hook}`,
   exposeNeedsService:
     "einen Namen freizugeben braucht den Dienst: er hält den Tunnel, an den sich der Pier anschließt, und antwortet für den Namen (wave install)",
   exposeUsage:

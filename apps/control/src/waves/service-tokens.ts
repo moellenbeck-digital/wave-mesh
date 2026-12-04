@@ -1,3 +1,4 @@
+import { TAG_PATTERN } from "@wave/proto";
 import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { waveMembers, waveServiceTokens } from "../db/schema.ts";
@@ -41,12 +42,14 @@ export interface CreatedServiceToken {
   id: string;
   name: string;
   scopes: ServiceTokenScope[];
+  /** Tags pre-auth keys issued through it may carry. */
+  tags: string[];
   /** The only time this exists in the clear. */
   token: string;
   expiresAt: Date;
 }
 
-export type TokenInputError = "name" | "scopes" | "days" | "name-taken";
+export type TokenInputError = "name" | "scopes" | "days" | "name-taken" | "tags";
 
 export class ServiceTokenInputError extends Error {
   constructor(public readonly reason: TokenInputError) {
@@ -61,6 +64,13 @@ export function normaliseScopes(scopes: readonly string[]): ServiceTokenScope[] 
   return SERVICE_TOKEN_SCOPES.filter((scope) => unique.includes(scope));
 }
 
+/** Tags as `tag:<name>`, without duplicates and sorted; null when one is not a tag. */
+export function normaliseTags(tags: readonly string[]): string[] | null {
+  const unique = [...new Set(tags.map((tag) => tag.trim()).filter((tag) => tag !== ""))];
+  if (!unique.every((tag) => TAG_PATTERN.test(tag))) return null;
+  return unique.sort();
+}
+
 export async function createServiceToken(
   db: Database,
   input: {
@@ -68,6 +78,8 @@ export async function createServiceToken(
     name: string;
     scopes: readonly string[];
     days?: number;
+    /** Tags a pre-auth key issued through the token may carry; only with `auth-keys:write`. */
+    tags?: readonly string[];
     createdBy: TokenCreator;
   },
 ): Promise<CreatedServiceToken> {
@@ -78,6 +90,11 @@ export async function createServiceToken(
   const days = input.days ?? DEFAULT_TOKEN_TTL_DAYS;
   if (!Number.isFinite(days) || days < 1 || days > MAX_TOKEN_TTL_DAYS) {
     throw new ServiceTokenInputError("days");
+  }
+  const tags = normaliseTags(input.tags ?? []);
+  // Tags mean something only for the keys the token issues.
+  if (!tags || (tags.length > 0 && !scopes.includes("auth-keys:write"))) {
+    throw new ServiceTokenInputError("tags");
   }
 
   // Prefixed so that a token found in a log or a manifest is recognisable as
@@ -93,6 +110,7 @@ export async function createServiceToken(
       name,
       tokenHash: hashKey(token),
       scopes,
+      tags,
       createdByUserId: input.createdBy.userId,
       createdBy: input.createdBy.label,
       expiresAt,
@@ -103,7 +121,7 @@ export async function createServiceToken(
     if (isNameConflict(error)) throw new ServiceTokenInputError("name-taken");
     throw error;
   }
-  return { id, name, scopes, token, expiresAt };
+  return { id, name, scopes, tags, token, expiresAt };
 }
 
 /**
@@ -134,6 +152,7 @@ export interface ServiceTokenRow {
   id: string;
   name: string;
   scopes: ServiceTokenScope[];
+  tags: string[];
   createdBy: string;
   createdAt: Date;
   expiresAt: Date;
@@ -152,6 +171,7 @@ export async function listServiceTokens(db: Database, waveId: string): Promise<S
       id: waveServiceTokens.id,
       name: waveServiceTokens.name,
       scopes: waveServiceTokens.scopes,
+      tags: waveServiceTokens.tags,
       createdBy: waveServiceTokens.createdBy,
       createdAt: waveServiceTokens.createdAt,
       expiresAt: waveServiceTokens.expiresAt,
@@ -188,15 +208,44 @@ export async function revokeServiceToken(
   return revoked[0] ?? null;
 }
 
+/**
+ * Withdraws the live tokens an account made -- in one wave, or in all of them.
+ * Called when the account stops managing the wave (removed, made a member,
+ * deleted, merged away), so the list shows the token as revoked and a later
+ * promotion does not bring it back. Returns the tokens it withdrew.
+ */
+export async function revokeTokensCreatedBy(
+  db: Database,
+  userId: string,
+  waveId?: string,
+): Promise<{ id: string; waveId: string; name: string }[]> {
+  return db
+    .update(waveServiceTokens)
+    .set({ revokedAt: new Date() })
+    .where(
+      and(
+        eq(waveServiceTokens.createdByUserId, userId),
+        isNull(waveServiceTokens.revokedAt),
+        ...(waveId ? [eq(waveServiceTokens.waveId, waveId)] : []),
+      ),
+    )
+    .returning({ id: waveServiceTokens.id, waveId: waveServiceTokens.waveId, name: waveServiceTokens.name });
+}
+
 export interface AuthenticatedToken {
   id: string;
   waveId: string;
   name: string;
   scopes: ServiceTokenScope[];
+  /** Tags the keys it issues may carry. */
+  tags: string[];
   createdByUserId: string | null;
 }
 
-export type TokenRefusal = "unknown" | "revoked" | "expired";
+export type TokenRefusal = "unknown" | "revoked" | "expired" | "creator-gone";
+
+/** The audit label of a token made on the server's shell (`shellActor()`); such a token has no account behind it. */
+const SHELL_LABEL = "shell:";
 
 /** `last_used_at` is written at most this often per token: it is a hint, not a log. */
 const TOUCH_EVERY_MS = 60 * 1000;
@@ -220,6 +269,23 @@ export async function authenticateServiceToken(
   if (!row) return "unknown";
   if (row.revokedAt) return "revoked";
   if (row.expiresAt.getTime() < Date.now()) return "expired";
+  // A token acts with its creator's say over the wave: someone who has left
+  // it, been made a plain member, or deleted their account has none left, and
+  // neither has their token. Revoking on those paths (`revokeTokensCreatedBy`)
+  // is the normal way; this is the check that does not depend on every path
+  // remembering. A token made on the shell has no account and answers to the
+  // operator. One whose account is gone (the column is set null) is told apart
+  // from it by the label.
+  if (row.createdByUserId) {
+    const [creator] = await db
+      .select({ role: waveMembers.role })
+      .from(waveMembers)
+      .where(and(eq(waveMembers.waveId, row.waveId), eq(waveMembers.userId, row.createdByUserId)))
+      .limit(1);
+    if (creator?.role !== "owner" && creator?.role !== "admin") return "creator-gone";
+  } else if (!row.createdBy.startsWith(SHELL_LABEL)) {
+    return "creator-gone";
+  }
 
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > TOUCH_EVERY_MS) {
     await db
@@ -232,6 +298,7 @@ export async function authenticateServiceToken(
     waveId: row.waveId,
     name: row.name,
     scopes: row.scopes as ServiceTokenScope[],
+    tags: row.tags,
     createdByUserId: row.createdByUserId,
   };
 }
