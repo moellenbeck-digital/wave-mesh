@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+---
+
+## 🔬 Development v0.22.0-develop.1 (04.12.2026)
+
 ### Neue Funktionen
 
 - **Wave-Vorauswahl bei `login`:** Ein Desktop-Launcher kann `login` mit `waveId` aufrufen. Der Daemon hängt den Wave als `&wave=<id>` an den Freigabelink (der Status zeigt genau diesen Link und nennt die `waveId`). Ist man am Control-Server in mehreren Waves, ist auf der Freigabeseite – auch im Web-Chooser – der genannte Wave schon ausgewählt; die Freigabe bleibt ein Klick. Wer dort nicht Mitglied ist, sieht die normale Auswahl ohne Fehler. Der Parameter übersteht auch Anmeldung und das Anlegen des ersten Waves. Ältere Daemons ignorieren das Feld.
