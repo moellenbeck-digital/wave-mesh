@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+---
+
+## 🔬 Development v0.22.0-develop.5 (04.12.2026)
+
 ### Entfernt
 
 - **`wave cert --hook` gibt es nicht mehr:** Der Befehl lief bei jeder Erneuerung mit root- bzw. Systemrechten, und das war mehr Vollmacht, als ein Zertifikat braucht. `wave cert --hook …` bricht jetzt mit einer Erklärung ab. Bestehende Zertifikate mit Hook werden weiter erneuert, der Hook läuft aber nicht mehr; das Log sagt es einmal. Lade den Dienst stattdessen selbst neu, wenn sich die Datei ändert, etwa mit einer systemd-Path-Unit (Linux) oder `WatchPaths` in launchd (macOS) auf `fullchain.pem`.
