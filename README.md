@@ -92,8 +92,10 @@ sudo ./dist/wave install
 ```
 
 `install` richtet die Maschine ein und kennt keinen Server: es kopiert das
-Binary nach `/usr/local/bin`, legt die Gruppe `wave` an, trägt dich ein,
-schreibt die Dienstdateien und startet Dienst und Tray-Icon. Beigetreten wird
+Binary nach `/usr/local/bin`, legt die Gruppe `wave` an (unter macOS per
+`dseditgroup`, unter Windows als lokale Gruppe; dort in einer Eingabeaufforderung
+mit Administratorrechten), trägt dich ein, schreibt die Dienstdateien und
+startet Dienst und Tray-Icon. Die Gruppe gilt erst nach neuer Anmeldung. Beigetreten wird
 danach mit `wave login <control-server-url>`, so oft du magst. Die
 Alltagsbefehle brauchen kein `sudo` mehr:
 

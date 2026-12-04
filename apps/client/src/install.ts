@@ -94,6 +94,14 @@ export interface InstallPlan {
    * at all rather than with a usage message.
    */
   requiresGroup?: string;
+  /**
+   * The group the plan's own commands create and fill, on the two systems
+   * whose groups `groupExists` cannot see (Directory Services, the Windows
+   * account database). Once those commands have succeeded the person is told
+   * to sign in again; there is nothing to check afterwards, because the
+   * commands are the only way to ask.
+   */
+  joinsGroup?: { name: string; member: string | null };
 }
 
 /**
@@ -211,6 +219,9 @@ export function primaryGroupOf(user: string, passwd = "/etc/passwd", group = "/e
   return gid;
 }
 
+/** The group the install creates where the account has none of its own to use. */
+export const DEDICATED_GROUP = "wave";
+
 /**
  * Which group may use the control socket.
  *
@@ -228,10 +239,12 @@ export function chooseSocketGroup(
 ): string {
   if (options.group) return options.group;
   // macOS keeps its accounts in Directory Services, so /etc/passwd knows
-  // nothing about them and there is no group named after the user to find.
-  // What every account that can run this install does have is "admin" -- it
-  // is what sudo just asked for, and it is already active in this session.
-  if (options.platform === "darwin") return "admin";
+  // nothing about them and there is no group named after the user to find --
+  // and "admin", the group every account that can run this install has, is
+  // the wrong answer: a Standard account is not in it, and the person the
+  // daemon is for is exactly that. Both macOS and Windows therefore get the
+  // dedicated group, which the install creates and fills.
+  if (options.platform === "darwin" || options.platform === "win32") return DEDICATED_GROUP;
   if (!options.user) return "wave";
   const own = primaryGroupOf(options.user, passwd, groups);
   return own === options.user ? own : "wave";
@@ -242,6 +255,12 @@ export interface InstallOptions {
   binaryPath?: string;
   /** The human's account, so the tray can run in their session. */
   user?: string;
+  /**
+   * The account as the group database names it, where that is not just `user`:
+   * on Windows `DOMAIN\\name`, which `Add-LocalGroupMember` needs to find a
+   * domain account. Only used to join the group.
+   */
+  userAccount?: string;
   userHome?: string;
   userId?: number;
   platform?: NodeJS.Platform;
@@ -384,7 +403,7 @@ ${parts.principal}
 `;
 }
 
-export function windowsTaskXml(binary: string): string {
+export function windowsTaskXml(binary: string, group?: string): string {
   return windowsTask({
     description: "wave-mesh tunnel daemon",
     triggers: `    <BootTrigger>
@@ -393,7 +412,8 @@ export function windowsTaskXml(binary: string): string {
     principal: `      <UserId>S-1-5-18</UserId>
       <RunLevel>HighestAvailable</RunLevel>`,
     binary,
-    args: "daemon",
+    // The daemon's own default is the group `wave`; anything else is named.
+    args: group && group !== DEDICATED_GROUP ? `daemon --group "${xmlText(group)}"` : "daemon",
   });
 }
 
@@ -487,7 +507,7 @@ ${extra}</dict>
 </plist>
 `;
 
-export function launchdDaemon(binary: string, group = "admin"): string {
+export function launchdDaemon(binary: string, group = DEDICATED_GROUP): string {
   // Without WAVE_SOCKET_GROUP the daemon leaves the socket root-only, and the
   // tray -- which runs in the user's session, not as root -- could never read it.
   const variables = `<key>WAVE_SOCKET_GROUP</key><string>${group}</string>`;
@@ -514,6 +534,78 @@ export function groupByHand(name: string, own: string | null): string {
   // an instruction with a placeholder in it is one more thing to look up. The
   // cost is said out loud, because on a NAS that group tends to be everyone.
   return t().groupByHand(name, own);
+}
+
+/**
+ * How to let one more account use the daemon, said as the command to run.
+ * The group is whatever the socket belongs to, so this works for `--group` too.
+ */
+export function addMemberHint(platform: NodeJS.Platform, group: string): string {
+  return platform === "win32"
+    ? `net localgroup ${group} <name> /add  (elevated prompt)`
+    : `sudo dseditgroup -o edit -a <name> -t user ${group}`;
+}
+
+/**
+ * macOS: make the group in Directory Services, then put the account in it.
+ *
+ * Both are idempotent without trusting the tool's exit status: `dseditgroup`
+ * fails on a group that exists, so the group is read first and only made when
+ * that fails; the account is checked with `checkmember` the same way. The
+ * account goes in as a positional parameter, never into the script text.
+ */
+export function darwinGroupCommands(group: string, user: string | undefined): string[][] {
+  const tool = "/usr/sbin/dseditgroup";
+  const commands = [
+    ["/bin/sh", "-c", `${tool} -o read "$1" >/dev/null 2>&1 || ${tool} -o create "$1"`, "sh", group],
+  ];
+  if (user) {
+    commands.push([
+      "/bin/sh",
+      "-c",
+      `${tool} -o checkmember -m "$2" "$1" >/dev/null 2>&1 || ${tool} -o edit -a "$2" -t user "$1"`,
+      "sh",
+      group,
+      user,
+    ]);
+  }
+  return commands;
+}
+
+/** A string as PowerShell reads it between single quotes. */
+const powershellQuote = (text: string): string => `'${text.replaceAll("'", "''")}'`;
+
+/**
+ * Windows: the local group and its member, through the LocalAccounts cmdlets.
+ *
+ * `net localgroup` would do, but "already exists" and "already a member" can
+ * only be told from other failures by reading its text, and that is localised.
+ * The cmdlets throw typed exceptions instead, so exactly those two are caught
+ * and everything else ends the script with a failing status.
+ */
+export function windowsGroupCommands(group: string, account: string | undefined): string[][] {
+  const powershell = (script: string): string[] => [
+    "powershell.exe",
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    script,
+  ];
+  const commands = [
+    powershell(
+      `try { New-LocalGroup -Name ${powershellQuote(group)} -Description 'wavemesh: may use the daemon' -ErrorAction Stop | Out-Null } ` +
+        "catch [Microsoft.PowerShell.Commands.GroupExistsException] { exit 0 }",
+    ),
+  ];
+  if (account) {
+    commands.push(
+      powershell(
+        `try { Add-LocalGroupMember -Group ${powershellQuote(group)} -Member ${powershellQuote(account)} -ErrorAction Stop } ` +
+          "catch [Microsoft.PowerShell.Commands.MemberExistsException] { exit 0 }",
+      ),
+    );
+  }
+  return commands;
 }
 
 /** Everything the install would do, without doing any of it. */
@@ -649,6 +741,7 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
     return {
       tray,
       socketGroup: group,
+      ...(dedicated ? { joinsGroup: { name: group, member: user ?? null } } : {}),
       files: [
         { path: DARWIN_DAEMON_PLIST, content: launchdDaemon(binary, group), mode: 0o644 },
         ...(tray ? [{ path: DARWIN_TRAY_PLIST, content: launchdTray(binary), mode: 0o644 }] : []),
@@ -659,6 +752,9 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
       // a changed plist is not. Booting the job out first is what makes an
       // upgrade actually apply.
       commands: [
+        // Before the daemon starts: it looks the group up once, when it binds
+        // the socket, and a group made afterwards is a socket nobody can open.
+        ...(dedicated ? darwinGroupCommands(group, user) : []),
         ["launchctl", "bootout", "system", DARWIN_DAEMON_PLIST],
         ["launchctl", "bootstrap", "system", DARWIN_DAEMON_PLIST],
         ["launchctl", "kickstart", "-k", "system/net.wave.daemon"],
@@ -670,13 +766,15 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
             ]
           : []),
       ],
-      notes:
-        tray && options.userId === undefined
+      notes: [
+        t().groupAccess(group, addMemberHint(platform, group)),
+        ...(tray && options.userId === undefined
           ? [
               "The tray agent is installed but not loaded: as the user who should see the icon, run " +
                 `\`launchctl bootstrap gui/$(id -u) ${DARWIN_TRAY_PLIST}\`.`,
             ]
-          : [],
+          : []),
+      ],
     };
   }
 
@@ -685,9 +783,11 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
     const trayDefinition = windowsTrayTaskDefinition();
     const trayUser = options.noTray ? undefined : user;
     const tray = Boolean(trayUser);
+    const account = options.userAccount ?? user;
     return {
       tray,
-      socketGroup: null,
+      socketGroup: group,
+      ...(dedicated ? { joinsGroup: { name: group, member: account ?? null } } : {}),
       ...(options.noTray
         ? {
             trayRestart: {
@@ -719,7 +819,7 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
         ["schtasks.exe", "/end", "/tn", WINDOWS_TRAY_TASK],
       ],
       files: [
-        { path: definition, content: windowsTaskXml(binary), encoding: "utf16le" as const },
+        { path: definition, content: windowsTaskXml(binary, group), encoding: "utf16le" as const },
         ...(tray
           ? [
               {
@@ -731,6 +831,10 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
           : []),
       ],
       commands: [
+        // The group first: the daemon reads it when it opens the pipe, and
+        // the task below starts it. Nothing here removes an account that was
+        // put in earlier.
+        ...(dedicated ? windowsGroupCommands(group, account) : []),
         // /f replaces an existing definition, so the same plan is a first
         // install and an upgrade without asking which one this is.
         ["schtasks.exe", "/create", "/f", "/tn", WINDOWS_DAEMON_TASK, "/xml", definition],
@@ -751,6 +855,7 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
       optional: tray ? [["schtasks.exe", "/run", "/tn", WINDOWS_TRAY_TASK]] : [],
       notes: [
         t().windowsElevated,
+        t().groupAccess(group, addMemberHint(platform, group)),
         // Said plainly because the failure it prevents reads as a network
         // fault: without LocalSystem, wireguard-go cannot own its UAPI pipe.
         t().windowsTask,
@@ -1076,6 +1181,11 @@ async function execute(
   // Asked of the database, not of the commands: a tool that is missing and a
   // tool whose arguments we guessed wrong leave exactly the same machine
   // behind, and the person needs the same sentence either way.
+  if (plan.joinsGroup && failed === 0) {
+    const { name, member } = plan.joinsGroup;
+    if (!member) note(t().groupNoMember(name, addMemberHint(platform, name)));
+    else note(platform === "win32" ? t().relogForGroupWindows(name) : t().relogForGroup(name));
+  }
   if (plan.requiresGroup) {
     if (groupExists(plan.requiresGroup, options.groupPath)) {
       note(t().relogForGroup(plan.requiresGroup));

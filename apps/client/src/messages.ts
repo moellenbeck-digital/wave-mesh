@@ -257,6 +257,12 @@ The language follows the system (LANG, LC_ALL, …); WAVE_LANG=en|de overrides i
     `updates: ${on ? "on" : "off"}, channel ${channel ?? "as the servers say"}`,
   relogForGroup: (group: string) =>
     `The '${group}' group applies only to sessions started after this one, so log out and back in — until then: sudo wave status`,
+  relogForGroupWindows: (group: string) =>
+    `The '${group}' group applies only to sessions started after this one, so sign out and back in — until then: an elevated prompt ("Run as administrator")`,
+  groupAccess: (group: string, how: string) =>
+    `Root and Administrators, and the members of the '${group}' group, may use the daemon. To let someone else in: ${how}`,
+  groupNoMember: (group: string, how: string) =>
+    `No account was put into the '${group}' group, so only root and Administrators can use the daemon. Add one: ${how}`,
   installFailed: (detail: string) => `wave install failed: ${detail}`,
   daemonNotAnswering: (socket: string) =>
     `The service was started, but nothing answers on ${socket}; wave is not set up. Look at: journalctl -u wave (Linux), the log of net.wave.daemon (macOS), schtasks /query /tn "wave daemon" (Windows)`,
@@ -551,6 +557,12 @@ Die Sprache folgt dem System (LANG, LC_ALL, …); WAVE_LANG=en|de setzt sie fest
     `Updates: ${on ? "an" : "aus"}, Kanal ${channel ?? "wie die Server sagen"}`,
   relogForGroup: (group) =>
     `Die Gruppe '${group}' gilt erst für Sitzungen, die nach dieser beginnen, also ab- und wieder anmelden — bis dahin: sudo wave status`,
+  relogForGroupWindows: (group) =>
+    `Die Gruppe '${group}' gilt erst für Sitzungen, die nach dieser beginnen, also ab- und wieder anmelden — bis dahin: Eingabeaufforderung mit Administratorrechten („Als Administrator ausführen“)`,
+  groupAccess: (group, how) =>
+    `root und Administratoren sowie die Mitglieder der Gruppe '${group}' dürfen den Dienst benutzen. Weitere Konten aufnehmen: ${how}`,
+  groupNoMember: (group, how) =>
+    `Kein Konto wurde in die Gruppe '${group}' aufgenommen, also können nur root und Administratoren den Dienst benutzen. Konto aufnehmen: ${how}`,
   installFailed: (detail) => `wave install gescheitert: ${detail}`,
   daemonNotAnswering: (socket) =>
     `Der Dienst wurde gestartet, aber auf ${socket} antwortet nichts; wave ist nicht eingerichtet. Nachsehen: journalctl -u wave (Linux), Log von net.wave.daemon (macOS), schtasks /query /tn "wave daemon" (Windows)`,
