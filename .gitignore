@@ -1,6 +1,13 @@
 # macOS Finder metadata
 .DS_Store
 
+# Local browser captures and generated UI/PDF review artifacts.
+# Reviewed documentation assets live in docs/design/ and docs/measurements/.
+/.playwright-mcp/
+/output/
+/tmp/
+/site-design-footer.png
+
 # Logs
 logs
 *.log

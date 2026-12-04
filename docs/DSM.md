@@ -65,6 +65,21 @@ offen: Die Browseranbindung verweigerte die Navigation wegen fehlender
 Netzwerkrichtlinie. Neue Freigaben, Zertifikatsausstellung und ein kompletter
 NAS-Neustart wurden bei dieser Installation nicht ausgelöst.
 
+**Stable-Upgrade vom 02.12.2026:** Die Selbstaktualisierung hatte Binary und
+Daemon bereits auf `0.21.0` angehoben; das Paketzentrum führte noch
+`0.20.1-1001`. Nach rootgeschützter Sicherung von Paket, Zustand und Unit unter
+`/volume1/wavemesh-backup-20261202-before-021-stable` wurde das veröffentlichte
+x86_64-SPK nach SHA-256-Prüfung installiert und `scripts/setup` erneut ausgeführt.
+Paketversion jetzt `0.21.0-3000`, Binary und Daemon `0.21.0`; Paketstatus
+`running`, systemd `active`, `running` und `enabled`. Das installierte Binary
+stimmt mit dem veröffentlichten Linux-Archiv überein. Anmeldung und
+`10.160.0.104` blieben erhalten. Ein HTTPS-GET über die Wave-Dienstadresse
+lieferte HTTP 200 mit gültiger TLS-Prüfung (`curl --resolve` wegen der
+DSM-Split-DNS-Grenze). Die DSM-Seite lieferte HTTP 200 mit neuer Navigation,
+die Verwaltungs-API ohne Sitzung HTTP 401. Die Paperless-Container liefen
+unverändert weiter. Eine vollständige angemeldete Browserprüfung und ein
+NAS-Neustart wurden dabei nicht durchgeführt.
+
 ## Inbetriebnahme ohne SSH
 
 1. Das SPK für die Architektur des NAS im **Paketzentrum → Manuelle
