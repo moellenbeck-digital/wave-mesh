@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { buildAuthorizationHeader, generateKeyPair } from "@wave/crypto";
 import { and, eq } from "drizzle-orm";
 import { setPolicy } from "../src/acl/store.ts";
 import { createApp } from "../src/app.ts";
@@ -6,7 +7,17 @@ import { listAudit } from "../src/audit.ts";
 import { setPassword } from "../src/auth/password.ts";
 import { createProviders } from "../src/auth/providers.ts";
 import type { Database } from "../src/db/client.ts";
-import { aclPolicies, auditLog, waveInvites, waveMembers, waveServiceTokens } from "../src/db/schema.ts";
+import {
+  aclPolicies,
+  auditLog,
+  customerAccounts,
+  nodes,
+  waveAuthKeys,
+  waveInvites,
+  waveMembers,
+  waveServiceTokens,
+  waves,
+} from "../src/db/schema.ts";
 import { createInvite } from "../src/waves/invites.ts";
 import { addMember } from "../src/waves/members.ts";
 import { ensureWaveForUser } from "../src/waves/provision.ts";
@@ -817,5 +828,321 @@ describe("managing tokens in the web", () => {
       headers: { authorization: `Bearer ${token.token}` },
     });
     expect(res.status).toBe(401);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pre-auth keys for one person's device (ticket #182)
+// ---------------------------------------------------------------------------
+
+const authKeys = (waveId: string, email: string) => `${members(waveId, email)}/auth-keys`;
+
+function makeMachine(hostname: string) {
+  const machine = generateKeyPair("ed25519");
+  return {
+    machine,
+    body: {
+      machineKey: machine.publicKey,
+      nodeKey: generateKeyPair("x25519").publicKey,
+      discoKey: generateKeyPair("x25519").publicKey,
+      hostname,
+      os: "linux" as const,
+    },
+  };
+}
+type Machine = ReturnType<typeof makeMachine>;
+
+const register = (machine: Machine, authKey: string) => {
+  const path = "/v1/machine/register";
+  const payload = JSON.stringify({ ...machine.body, authKey });
+  return app.request(path, {
+    method: "POST",
+    body: payload,
+    headers: {
+      "content-type": "application/json",
+      authorization: buildAuthorizationHeader({
+        machineKey: machine.machine.publicKey,
+        machinePrivateKey: machine.machine.privateKey,
+        method: "POST",
+        path,
+        body: payload,
+      }),
+    },
+  });
+};
+
+const KEYS = ["auth-keys:write"];
+
+/** A wave with its owner, a plain member and a token that may issue keys. */
+async function keyFixture() {
+  const { waveId, ownerId } = await waveFor("robin@example.com");
+  const memberId = await user("sam@example.com");
+  await addMember(db, waveId, memberId, "member");
+  const token = await tokenFor(waveId, { name: "activation", scopes: KEYS });
+  return { waveId, ownerId, memberId, token: token.token };
+}
+
+const keyRows = (waveId: string) => db.select().from(waveAuthKeys).where(eq(waveAuthKeys.waveId, waveId));
+
+describe("issuing a pre-auth key", () => {
+  test("a member gets a single-use key for ten minutes, bound to them", async () => {
+    const { waveId, memberId, token } = await keyFixture();
+    const before = Date.now();
+    const res = await call(token, "POST", authKeys(waveId, "Sam@Example.com"));
+    expect(res.status).toBe(201);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const { id, authKey, expiresAt, email } = res.body as Record<string, string>;
+    expect(email).toBe("sam@example.com");
+    expect(authKey?.startsWith("wavekey-")).toBe(true);
+    const lifetime = new Date(expiresAt ?? "").getTime() - before;
+    expect(lifetime).toBeGreaterThan(9 * 60_000);
+    expect(lifetime).toBeLessThan(10 * 60_000 + 30_000);
+
+    const [row] = await keyRows(waveId);
+    expect(row?.id).toBe(id);
+    expect(row?.userId).toBe(memberId);
+    expect(row?.reusable).toBe(false);
+    expect(row?.issuedBy).toBe("token:activation");
+    // Only the hash is stored, never the plaintext.
+    expect(JSON.stringify(row)).not.toContain(authKey ?? "?");
+  });
+
+  test("minutes, hostname and tag are carried by the key", async () => {
+    const { waveId, token } = await keyFixture();
+    const res = await call(token, "POST", authKeys(waveId, "sam@example.com"), {
+      minutes: 60,
+      hostname: "Kiosk-7",
+      tag: "tag:kiosk",
+    });
+    expect(res.status).toBe(201);
+    const lifetime = new Date(res.body.expiresAt as string).getTime() - Date.now();
+    expect(lifetime).toBeGreaterThan(59 * 60_000);
+    const [row] = await keyRows(waveId);
+    expect(row?.hostname).toBe("kiosk-7");
+    expect(row?.tags).toEqual(["tag:kiosk"]);
+  });
+
+  test("owners and admins get one too, and keep their role", async () => {
+    const { waveId, ownerId, token } = await keyFixture();
+    const adminId = await user("admin@example.com");
+    await addMember(db, waveId, adminId, "admin");
+
+    for (const [email, id, role] of [
+      ["robin@example.com", ownerId, "owner"],
+      ["admin@example.com", adminId, "admin"],
+    ] as const) {
+      expect((await call(token, "POST", authKeys(waveId, email))).status).toBe(201);
+      expect((await keyRows(waveId)).some((row) => row.userId === id)).toBe(true);
+      const [member] = await db
+        .select()
+        .from(waveMembers)
+        .where(and(eq(waveMembers.waveId, waveId), eq(waveMembers.userId, id)));
+      expect(member?.role).toBe(role);
+    }
+  });
+
+  test("without the scope it is 403 missing_scope, and nothing is issued", async () => {
+    const { waveId } = await keyFixture();
+    const other = await tokenFor(waveId, {
+      name: "members-only",
+      scopes: ["members:write", "acl-groups:write"],
+    });
+    const res = await call(other.token, "POST", authKeys(waveId, "sam@example.com"));
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("missing_scope");
+    expect(res.body.scope).toBe("auth-keys:write");
+    expect(await keyRows(waveId)).toHaveLength(0);
+  });
+
+  test("a token of another wave is 403 wrong_wave", async () => {
+    const one = await keyFixture();
+    const two = await waveFor("pat@example.com");
+    const res = await call(one.token, "POST", authKeys(two.waveId, "pat@example.com"));
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("wrong_wave");
+    expect(await keyRows(two.waveId)).toHaveLength(0);
+  });
+
+  test("someone who is no member is 409 not_member: no key, no invitation", async () => {
+    const { waveId, token } = await keyFixture();
+    await user("stranger@example.com"); // has an account, is not in this wave
+    for (const email of ["stranger@example.com", "nobody@example.com"]) {
+      const res = await call(token, "POST", authKeys(waveId, email));
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe("not_member");
+    }
+    expect(await keyRows(waveId)).toHaveLength(0);
+    expect(await db.select().from(waveInvites).where(eq(waveInvites.waveId, waveId))).toHaveLength(0);
+    // An invited person is not a member yet either.
+    await call(token, "PUT", members(waveId, "invited@example.com"));
+    expect((await call(token, "POST", authKeys(waveId, "invited@example.com"))).status).toBe(409);
+  });
+
+  test("minutes outside 1..60 or not a whole number is 400", async () => {
+    const { waveId, token } = await keyFixture();
+    for (const minutes of [0, -5, 61, 1000, 1.5, "10", null]) {
+      const res = await call(token, "POST", authKeys(waveId, "sam@example.com"), { minutes });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("invalid_minutes");
+    }
+    expect((await call(token, "POST", authKeys(waveId, "sam@example.com"), { minutes: 1 })).status).toBe(201);
+    expect((await call(token, "POST", authKeys(waveId, "sam@example.com"), { minutes: 60 })).status).toBe(
+      201,
+    );
+    expect(await keyRows(waveId)).toHaveLength(2);
+  });
+
+  test("a bad hostname, tag, address or body is 400; reusable is refused", async () => {
+    const { waveId, token } = await keyFixture();
+    const post = (body?: unknown, email = "sam@example.com") =>
+      call(token, "POST", authKeys(waveId, email), body);
+    expect((await post({ tag: "kiosk" })).body.code).toBe("invalid_tag");
+    expect((await post({ tag: "tag:Bad Tag" })).status).toBe(400);
+    expect((await post({ tag: 7 })).status).toBe(400);
+    expect((await post({ hostname: "has space" })).body.code).toBe("invalid_hostname");
+    expect((await post({ hostname: "-lead" })).status).toBe(400);
+    expect((await post({ hostname: "a".repeat(64) })).status).toBe(400);
+    expect((await post({ hostname: "" })).status).toBe(400);
+    expect((await post(undefined, "not-an-address")).body.code).toBe("invalid_email");
+    expect((await post([1])).body.code).toBe("invalid_json");
+    const reusable = await post({ reusable: true });
+    expect(reusable.status).toBe(422);
+    expect(reusable.body.code).toBe("reusable_not_allowed");
+    expect((await post({ reusable: false })).status).toBe(422);
+    expect(await keyRows(waveId)).toHaveLength(0);
+  });
+
+  test("the audit log names the token, the address and the key, never the plaintext", async () => {
+    const { waveId, token } = await keyFixture();
+    const res = await call(token, "POST", authKeys(waveId, "sam@example.com"), { tag: "tag:kiosk" });
+    const entry = (await auditOf(waveId)).find((row) => row.action === "auth-key.create");
+    expect(entry?.actor).toBe("token:activation");
+    expect(entry?.target).toBe("sam@example.com");
+    expect(entry?.detail?.authKey).toBe(res.body.id);
+    expect(entry?.detail?.expiresAt).toBe(res.body.expiresAt);
+    expect(JSON.stringify(entry)).not.toContain(res.body.authKey as string);
+    // A refused call leaves no entry.
+    await call(token, "POST", authKeys(waveId, "nobody@example.com"));
+    expect((await auditOf(waveId)).filter((row) => row.action === "auth-key.create")).toHaveLength(1);
+  });
+
+  test("the rate limit of the token applies", async () => {
+    await startApp({ rate: new TokenRateLimit(2, 60_000) });
+    const { waveId, token } = await keyFixture();
+    expect((await call(token, "POST", authKeys(waveId, "sam@example.com"))).status).toBe(201);
+    expect((await call(token, "POST", authKeys(waveId, "sam@example.com"))).status).toBe(201);
+    const limited = await call(token, "POST", authKeys(waveId, "sam@example.com"));
+    expect(limited.status).toBe(429);
+    expect(limited.body.code).toBe("rate_limited");
+    expect(await keyRows(waveId)).toHaveLength(2);
+  });
+
+  test("a token without a valid bearer is 401", async () => {
+    const { waveId } = await keyFixture();
+    expect((await call(null, "POST", authKeys(waveId, "sam@example.com"))).status).toBe(401);
+  });
+});
+
+describe("enrolling a device with an issued key", () => {
+  async function issue(waveId: string, token: string, email: string, body?: unknown) {
+    const res = await call(token, "POST", authKeys(waveId, email), body);
+    expect(res.status).toBe(201);
+    return res.body as { id: string; authKey: string; expiresAt: string };
+  }
+
+  test("the device is the member's, with the hostname and tag of the key, and nobody clicked", async () => {
+    const { waveId, memberId, token } = await keyFixture();
+    const key = await issue(waveId, token, "sam@example.com", { hostname: "lobby-pc", tag: "tag:kiosk" });
+
+    const res = await register(makeMachine("laptop-of-someone"), key.authKey);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { status: string; nodeId: string };
+    expect(body.status).toBe("authorized");
+
+    const [node] = await db.select().from(nodes).where(eq(nodes.id, body.nodeId));
+    expect(node?.waveId).toBe(waveId);
+    // The member's, not the token creator's and not the owner's.
+    expect(node?.userId).toBe(memberId);
+    expect(node?.hostname).toBe("lobby-pc");
+    expect(node?.tags).toEqual(["tag:kiosk"]);
+
+    const enrol = (await auditOf(waveId)).find((row) => row.action === "device.enrol");
+    expect(enrol?.actor).toBe(`auth-key:${key.id}`);
+    expect(enrol?.detail).toMatchObject({
+      authKey: key.id,
+      user: "sam@example.com",
+      issuedBy: "token:activation",
+    });
+  });
+
+  test("without hostname and tag the device names itself and has no tags", async () => {
+    const { waveId, token } = await keyFixture();
+    const key = await issue(waveId, token, "sam@example.com");
+    const body = (await (await register(makeMachine("sams-laptop"), key.authKey)).json()) as {
+      nodeId: string;
+    };
+    const [node] = await db.select().from(nodes).where(eq(nodes.id, body.nodeId));
+    expect(node?.hostname).toBe("sams-laptop");
+    expect(node?.tags).toEqual([]);
+  });
+
+  test("a second device with the same key is refused", async () => {
+    const { waveId, token } = await keyFixture();
+    const key = await issue(waveId, token, "sam@example.com");
+    expect((await register(makeMachine("one"), key.authKey)).status).toBe(200);
+    expect((await register(makeMachine("two"), key.authKey)).status).toBe(403);
+    expect(await db.select().from(nodes)).toHaveLength(1);
+  });
+
+  test("an expired key is refused", async () => {
+    const { waveId, token } = await keyFixture();
+    const key = await issue(waveId, token, "sam@example.com");
+    await db
+      .update(waveAuthKeys)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(waveAuthKeys.id, key.id));
+    expect((await register(makeMachine("late"), key.authKey)).status).toBe(403);
+    expect(await db.select().from(nodes)).toHaveLength(0);
+  });
+
+  test("a member removed after the key was issued cannot use it", async () => {
+    const { waveId, token } = await keyFixture();
+    const key = await issue(waveId, token, "sam@example.com");
+    const remover = await tokenFor(waveId, { name: "remover", scopes: ["members:write"] });
+    expect((await call(remover.token, "DELETE", members(waveId, "sam@example.com"))).status).toBe(200);
+    expect((await register(makeMachine("late"), key.authKey)).status).toBe(403);
+    expect(await db.select().from(nodes)).toHaveLength(0);
+  });
+
+  test("the device limit holds like in the browser flow, and the key stays usable", async () => {
+    const config = testConfig({ WAVE_BASE_URL: BASE_URL, WAVE_FREE_DEVICE_LIMIT: "1" });
+    app = createApp({
+      db,
+      config,
+      providers: createProviders(config),
+      signingKey: testSigningKey(),
+      apiRateLimit: new TokenRateLimit(10_000),
+    });
+    const { waveId, ownerId, token } = await keyFixture();
+    // A customer account without billing is a free one: the limit applies.
+    await db.insert(customerAccounts).values({ id: "ca_robin", ownerUserId: ownerId });
+    await db.update(waves).set({ accountId: "ca_robin" }).where(eq(waves.id, waveId));
+
+    const first = await issue(waveId, token, "sam@example.com");
+    const second = await issue(waveId, token, "sam@example.com");
+    expect((await register(makeMachine("one"), first.authKey)).status).toBe(200);
+
+    const refused = makeMachine("two");
+    const res = await register(refused, second.authKey);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { code: string }).code).toBe("device_limit");
+    const [spare] = await db.select().from(waveAuthKeys).where(eq(waveAuthKeys.id, second.id));
+    expect(spare?.uses).toBe(0);
+
+    // A place is freed; the same key now enrols the same device.
+    await db.delete(nodes);
+    expect((await register(refused, second.authKey)).status).toBe(200);
+    const [spent] = await db.select().from(waveAuthKeys).where(eq(waveAuthKeys.id, second.id));
+    expect(spent?.uses).toBe(1);
   });
 });

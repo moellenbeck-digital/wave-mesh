@@ -511,6 +511,22 @@ export const waveAuthKeys = pgTable(
     reusable: boolean("reusable").notNull().default(false),
     /** Devices enrolled with it, for the same reason. */
     uses: integer("uses").notNull().default(0),
+    /**
+     * What the device is called when it enrols with this key, if the issuer said
+     * so (ticket #182). Null: the device names itself, as ever.
+     */
+    hostname: text("hostname"),
+    /**
+     * The tags the device gets when it enrols (`tag:kiosk`). Set by whoever
+     * issued the key, never by the device: the same rule as for any tag.
+     */
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    /**
+     * Who issued the key when it was not a person in the web UI or the shell:
+     * `token:<name>` for a service token of the management API. Goes into the
+     * audit entry of the enrolment, so a device can be traced to the call.
+     */
+    issuedBy: text("issued_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),

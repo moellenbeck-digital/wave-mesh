@@ -12,13 +12,14 @@ import { DeviceLimitError, deviceLimitReached, ensureDeviceSlot } from "../billi
 import { upgradeUrl } from "../billing/plan.ts";
 import { isSuspended } from "../billing/subscriptions.ts";
 import type { Database } from "../db/client.ts";
-import { authRequests, nodes, waveMembers, waveServices, waves } from "../db/schema.ts";
+import { authRequests, nodes, users, waveMembers, waveServices, waves } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { localeOf } from "../i18n.ts";
 import { newId } from "../ids.ts";
 import { allocateIpv4, ipv6ForIpv4, uniqueHostname } from "../net/addressing.ts";
 import { buildNetmap, type SigningKey, signNetmap } from "../netmap/build.ts";
 import { authKeyWave, claimAuthKey, releaseAuthKey } from "../waves/auth-keys.ts";
+import { roleOf } from "../waves/members.ts";
 import { pierLeaving, unpublishLeavingPier } from "../waves/pier-dns.ts";
 import { plainLinkNotice } from "./account-link.ts";
 import { type NetmapHub, publishEndpoints } from "./control-ws.ts";
@@ -162,12 +163,23 @@ export function machineRoutes({
         return c.json({ error: "this pre-auth key cannot be used" }, 403);
       }
 
+      // A key is its holder's decision, and the holder may have left the wave
+      // since it was issued (the management API issues them for members, and a
+      // member can be removed before the device shows up). The key goes with them.
+      if (!(await roleOf(db, wave.id, claimed.userId))) {
+        await releaseAuthKey(db, claimed.id);
+        return c.json({ error: "this pre-auth key cannot be used" }, 403);
+      }
+
       let nodeId: string;
       try {
         nodeId = await createNode(db, {
           wave,
           userId: claimed.userId,
-          device: request,
+          // What the issuer named the device wins over what the device calls
+          // itself: the launcher asked for that name (#182).
+          device: { ...request, hostname: claimed.hostname ?? request.hostname },
+          tags: claimed.tags,
           deviceLimit: config.freeDeviceLimit,
         });
       } catch (error) {
@@ -179,11 +191,24 @@ export function machineRoutes({
       }
       // Nobody clicked anything, so the key is the actor's stand-in: whoever
       // made it made this decision in advance.
+      const [owner] = await db
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, claimed.userId))
+        .limit(1);
       await audit(
         db,
         wave.id,
         { userId: claimed.userId, label: `auth-key:${claimed.id}` },
-        { action: "device.enrol", target: request.hostname, detail: { authKey: claimed.id } },
+        {
+          action: "device.enrol",
+          target: request.hostname,
+          detail: {
+            authKey: claimed.id,
+            user: owner?.email ?? claimed.userId,
+            ...(claimed.issuedBy ? { issuedBy: claimed.issuedBy } : {}),
+          },
+        },
       );
       await hub?.broadcast(wave.id);
       return c.json({
@@ -610,6 +635,8 @@ async function createNode(
     wave: typeof waves.$inferSelect;
     userId: string;
     device: DeviceFacts;
+    /** Tags the device starts with; only a pre-auth key issued with them has any. */
+    tags?: string[];
     /** Distinct devices a free hosted account may hold. */
     deviceLimit: number;
   },
@@ -654,6 +681,7 @@ async function createNode(
       discoKey: input.device.discoKey,
       hostname,
       os: input.device.os,
+      tags: input.tags ?? [],
       ipv4,
       ipv6: ipv6ForIpv4(input.wave.ipv6Prefix, input.wave.ipv4Prefix, ipv4),
       keyExpiresAt: new Date(Date.now() + NODE_KEY_TTL_MS),

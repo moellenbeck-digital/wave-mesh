@@ -35,12 +35,24 @@ export async function createAuthKey(
     label?: string;
     reusable?: boolean;
     days?: number;
+    /** Validity in minutes; wins over `days`. The management API issues short-lived keys (#182). */
+    minutes?: number;
+    /** What the device is called when it enrols with this key. */
+    hostname?: string;
+    /** The tags the device gets when it enrols. Already checked by the caller. */
+    tags?: string[];
+    /** `token:<name>` when a service token issued it; goes into the audit entry of the enrolment. */
+    issuedBy?: string;
   },
 ): Promise<CreatedAuthKey> {
   // Prefixed so that a key found in a log or a manifest is recognisable as one
   // -- and so a scanner looking for leaked secrets has something to match.
   const token = `wavekey-${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")}`;
-  const expiresAt = new Date(Date.now() + (input.days ?? DEFAULT_TTL_DAYS) * 24 * 60 * 60 * 1000);
+  const lifetimeMs =
+    input.minutes !== undefined
+      ? input.minutes * 60 * 1000
+      : (input.days ?? DEFAULT_TTL_DAYS) * 24 * 60 * 60 * 1000;
+  const expiresAt = new Date(Date.now() + lifetimeMs);
   const id = newId("ak");
 
   await db.insert(waveAuthKeys).values({
@@ -50,6 +62,9 @@ export async function createAuthKey(
     tokenHash: hashKey(token),
     label: input.label ?? null,
     reusable: input.reusable ?? false,
+    hostname: input.hostname ?? null,
+    tags: [...new Set(input.tags ?? [])].sort(),
+    issuedBy: input.issuedBy ?? null,
     expiresAt,
   });
   return { id, token, expiresAt };
@@ -59,6 +74,10 @@ export interface UsableAuthKey {
   id: string;
   waveId: string;
   userId: string;
+  /** What the issuer named the device, if they did. */
+  hostname: string | null;
+  tags: string[];
+  issuedBy: string | null;
 }
 
 /**
@@ -99,7 +118,14 @@ export async function claimAuthKey(db: Database, token: string): Promise<UsableA
     .returning({ id: waveAuthKeys.id });
   if (claimed.length === 0) return null;
 
-  return { id: key.id, waveId: key.waveId, userId: key.userId };
+  return {
+    id: key.id,
+    waveId: key.waveId,
+    userId: key.userId,
+    hostname: key.hostname,
+    tags: key.tags,
+    issuedBy: key.issuedBy,
+  };
 }
 
 /**

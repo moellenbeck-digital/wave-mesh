@@ -3,7 +3,8 @@ info:
   title: wavemesh Management API
   version: "1"
   description: |
-    Manage the members and ACL groups of one wave with a service token, without a web session.
+    Manage the members and ACL groups of one wave with a service token, without a web session, and issue
+    single-use pre-auth keys so that a member's device can log in without a browser click.
     Tokens are created by owners and admins (web UI or `wave-admin service-token`), are valid for exactly one
     wave and carry scopes. Every valid token may read; changing needs the scope named per operation.
     Repeating a call ends in the same state with a 2xx answer (`unchanged`) and writes nothing.
@@ -16,6 +17,7 @@ security:
 tags:
   - name: members
   - name: acl-groups
+  - name: auth-keys
 paths:
   /waves/{wave}/members:
     get:
@@ -126,6 +128,73 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /waves/{wave}/members/{email}/auth-keys:
+    post:
+      tags: [auth-keys]
+      summary: Issue a single-use pre-auth key for a member's device
+      description: |
+        Scope `auth-keys:write`. The person must already be a member of the wave (also the owner and admins:
+        the device then belongs to them; their role does not change); otherwise 409 `not_member`, and nobody
+        is invited -- use `PUT /members/{email}` first. The key is bound to this wave and this person and can be
+        redeemed once: the device logs in with `login {controlUrl, authKey}` without a browser approval and
+        appears under the person, not under the token. The plaintext is in this answer only; the server keeps
+        the hash. `Cache-Control: no-store`. The device limit and billing apply when the key is redeemed, as
+        for the browser approval; a refused device leaves the key unspent. Every call issues a new key; there is
+        no idempotency. The audit log records `auth-key.create` (actor `token:<name>`) and, on redemption,
+        `device.enrol`.
+      operationId: createMemberAuthKey
+      parameters:
+        - $ref: "#/components/parameters/wave"
+        - $ref: "#/components/parameters/email"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                minutes:
+                  type: integer
+                  minimum: 1
+                  maximum: 60
+                  default: 10
+                  description: How long the key can be redeemed. Outside 1..60: 400 `invalid_minutes`.
+                hostname:
+                  type: string
+                  pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                  description: |
+                    Name of the device in the wave (a DNS label; upper case is lowered). If it is taken, the
+                    allocator appends a number, as for any device.
+                tag:
+                  type: string
+                  pattern: "^tag:[a-z0-9][a-z0-9-]*$"
+                  description: |
+                    Device tag. Like every tag it makes the policy judge the device by the tag alone, no longer
+                    as its owner's device.
+                reusable:
+                  type: boolean
+                  description: Not accepted. Any value: 422 `reusable_not_allowed`. Keys from the API are single-use.
+      responses:
+        "201":
+          description: The key was issued
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, authKey, expiresAt, email]
+                properties:
+                  id: { type: string, description: Id of the key, as in the audit log }
+                  authKey: { type: string, description: "`wavekey-…`, shown only here" }
+                  expiresAt: { type: string, format: date-time }
+                  email: { type: string, description: Normalised address of the person the key is for }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /waves/{wave}/acl-groups:
     get:
@@ -265,12 +334,17 @@ components:
             - invalid_email
             - invalid_group
             - invalid_json
+            - invalid_minutes
+            - invalid_hostname
+            - invalid_tag
             - not_found
             - no_policy
             - no_inviter
+            - not_member
             - people_limit
             - seat_limit
             - role_not_allowed
+            - reusable_not_allowed
             - invalid_policy
             - rate_limited
         message: { type: string, description: English, for logs }
@@ -303,7 +377,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unprocessable:
-      description: Role not allowed, or the policy would be invalid (nothing saved)
+      description: Role not allowed, a reusable key requested, or the policy would be invalid (nothing saved)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

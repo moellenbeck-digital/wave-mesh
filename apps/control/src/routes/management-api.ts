@@ -1,3 +1,4 @@
+import { TAG_PATTERN } from "@wave/proto";
 import { eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { aclSubjects, getPolicy, setPolicy } from "../acl/store.ts";
@@ -7,6 +8,7 @@ import { AccountSeatLimitError, SeatLimitError } from "../billing/seats.ts";
 import type { Database } from "../db/client.ts";
 import { aclPolicies, users, waves } from "../db/schema.ts";
 import type { Config } from "../env.ts";
+import { createAuthKey } from "../waves/auth-keys.ts";
 import { createInvite, listInvites, looksLikeEmail, normaliseEmail, revokeInvite } from "../waves/invites.ts";
 import { addMember, listMembers, removeMember, roleOf } from "../waves/members.ts";
 import { pierLeaving, unpublishLeavingPier } from "../waves/pier-dns.ts";
@@ -51,6 +53,10 @@ export interface ManagementApiDeps {
 type Vars = { token: AuthenticatedToken };
 
 const GROUP_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/** A DNS label: what a device name has to be to come out of the allocator unchanged. */
+const HOSTNAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const AUTH_KEY_DEFAULT_MINUTES = 10;
+const AUTH_KEY_MAX_MINUTES = 60;
 
 export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: ManagementApiDeps) {
   const app = new Hono<{ Variables: Vars }>();
@@ -331,6 +337,126 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
       email,
       ...(removed ? { removedDevices: outcome.removedDevices } : {}),
     });
+  });
+
+  // --- pre-auth keys ---------------------------------------------------------
+  // A key for one person's device (ticket #182). It is single-use and short-lived
+  // on purpose: the activation service issues it the moment the device asks and
+  // hands it straight to the launcher. Nothing here invites anybody -- a person
+  // who is not a member is refused, and `PUT members/{email}` is the way in.
+  app.post("/api/v1/waves/:wave/members/:email/auth-keys", async (c) => {
+    const refusal = lacksScope(c, "auth-keys:write");
+    if (refusal) return refusal;
+    const waveId = c.req.param("wave") ?? "";
+    const token = c.get("token");
+    const email = emailParam(c, c.req.param("email") ?? "");
+    if (email instanceof Response) return email;
+    const body = await optionalBody(c);
+    if (body instanceof Response) return body;
+
+    // The API hands out one kind of key. A reusable one would be a standing way
+    // in; that stays with a person (web UI, shell).
+    if (body.reusable !== undefined) {
+      return fail(c, 422, "reusable_not_allowed", "keys issued through the API are always single-use");
+    }
+
+    let minutes = AUTH_KEY_DEFAULT_MINUTES;
+    if (body.minutes !== undefined) {
+      const given = body.minutes;
+      if (
+        typeof given !== "number" ||
+        !Number.isInteger(given) ||
+        given < 1 ||
+        given > AUTH_KEY_MAX_MINUTES
+      ) {
+        return fail(
+          c,
+          400,
+          "invalid_minutes",
+          `minutes is a whole number from 1 to ${AUTH_KEY_MAX_MINUTES}`,
+          { max: AUTH_KEY_MAX_MINUTES },
+        );
+      }
+      minutes = given;
+    }
+
+    let hostname: string | undefined;
+    if (body.hostname !== undefined) {
+      const given = typeof body.hostname === "string" ? body.hostname.trim().toLowerCase() : "";
+      if (!HOSTNAME.test(given)) {
+        return fail(
+          c,
+          400,
+          "invalid_hostname",
+          "a hostname is 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen",
+        );
+      }
+      hostname = given;
+    }
+
+    let tag: string | undefined;
+    if (body.tag !== undefined) {
+      if (typeof body.tag !== "string" || !TAG_PATTERN.test(body.tag)) {
+        return fail(c, 400, "invalid_tag", "not a tag (tags look like tag:kiosk)");
+      }
+      tag = body.tag;
+    }
+
+    type Outcome =
+      | { kind: "not-member" }
+      | { kind: "issued"; key: Awaited<ReturnType<typeof createAuthKey>> };
+
+    const outcome = await db.transaction(async (tx): Promise<Outcome> => {
+      const t = tx as unknown as Database;
+      // The same lock as every change of a wave's people: a member removed at
+      // this moment is either gone before we look or gets their key after.
+      await t.select({ id: waves.id }).from(waves).where(eq(waves.id, waveId)).for("update");
+      const [user] = await t.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+      // Owners and admins qualify like anybody else: the device becomes theirs.
+      if (!user || !(await roleOf(t, waveId, user.id))) return { kind: "not-member" };
+      const key = await createAuthKey(t, {
+        waveId,
+        userId: user.id,
+        label: `token:${token.name}`,
+        reusable: false,
+        minutes,
+        hostname,
+        tags: tag ? [tag] : [],
+        issuedBy: `token:${token.name}`,
+      });
+      return { kind: "issued", key };
+    });
+
+    if (outcome.kind === "not-member") {
+      return fail(
+        c,
+        409,
+        "not_member",
+        `${email} is not a member of this wave; add them with PUT /members/{email} first`,
+      );
+    }
+
+    await audit(db, waveId, actorOf(token), {
+      action: "auth-key.create",
+      target: email,
+      detail: {
+        authKey: outcome.key.id,
+        expiresAt: outcome.key.expiresAt.toISOString(),
+        ...(hostname ? { hostname } : {}),
+        ...(tag ? { tag } : {}),
+      },
+    });
+    // The plaintext exists only in this answer; the database keeps its hash.
+    return c.json(
+      {
+        id: outcome.key.id,
+        authKey: outcome.key.token,
+        expiresAt: outcome.key.expiresAt.toISOString(),
+        email,
+      },
+      201,
+      { "cache-control": "no-store" },
+    );
   });
 
   // --- ACL groups ----------------------------------------------------------

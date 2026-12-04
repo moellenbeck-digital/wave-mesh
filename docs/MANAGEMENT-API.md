@@ -1,7 +1,8 @@
 # Management-API (Service-Token)
 
 Ein externer Dienst – etwa der Aktivierungsdienst eines Launchers – kann die **Mitglieder** eines Waves und
-deren **ACL-Gruppen** automatisch verwalten, ohne Web-Sitzung und ohne Datenbankzugriff. Dafür bekommt jedes
+deren **ACL-Gruppen** automatisch verwalten und **Einmal-Pre-Auth-Keys** für Geräte der Mitglieder ausstellen,
+ohne Web-Sitzung und ohne Datenbankzugriff. Dafür bekommt jedes
 Wave **Service-Tokens**, die Owner und Admins verwalten, und eine versionierte REST-API unter
 `/api/v1/waves/{wave}/…` mit `Authorization: Bearer <token>`.
 
@@ -26,7 +27,7 @@ wave-admin revoke-service-token <wave> <id|name>
 | Eigenschaft | Bedeutung |
 |---|---|
 | Name | Kleinbuchstaben, Ziffern, `.`, `-`, `_`. Im Audit-Log heißt das Token `token:<name>`. Unter den gültigen Tokens eines Waves eindeutig; ein widerrufener Name wird wieder frei. |
-| Bereiche | `members:write`, `acl-groups:write`, `auth-keys:write` (nur reserviert, noch ohne Endpunkt). **Lesen darf jedes gültige Token** des Waves. |
+| Bereiche | `members:write`, `acl-groups:write`, `auth-keys:write` (Pre-Auth-Keys ausstellen). **Lesen darf jedes gültige Token** des Waves. |
 | Laufzeit | 90 Tage, höchstens 365. Abgelaufene Tokens liefern 401. |
 | Speicherung | Nur der SHA-256 des Tokens, dazu Name, Bereiche, Ablauf, erstellt von/am, widerrufen am, zuletzt benutzt. Das Token beginnt mit `wavetoken-`, damit ein Secret-Scanner es erkennt. |
 
@@ -56,6 +57,11 @@ curl -H "Authorization: Bearer $TOKEN" $API/acl-groups
 # Einen Eintrag einer Gruppe setzen oder entfernen
 curl -X PUT    -H "Authorization: Bearer $TOKEN" $API/acl-groups/friends/members/max@example.com
 curl -X DELETE -H "Authorization: Bearer $TOKEN" $API/acl-groups/friends/members/max@example.com
+
+# Einmal-Pre-Auth-Key für ein Gerät eines Mitglieds (Bereich auth-keys:write)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"minutes":10,"hostname":"lobby-pc","tag":"tag:kiosk"}' $API/members/max@example.com/auth-keys
+# → 201 {"id":"ak_…","authKey":"wavekey-…","expiresAt":"…","email":"max@example.com"}
 ```
 
 Die E-Mail-Adresse steht URL-kodiert im Pfad (`%40` für `@` geht ebenso). Beim Gruppennamen ist `friends`
@@ -90,6 +96,40 @@ dasselbe wie `group:friends`.
   `rate_limited`, Header `Retry-After` (Sekunden bis zum Fensterende). Das Limit ist im Speicher des
   Control-Servers und zählt pro Prozess – wie alles dort läuft Control mit einer Replika.
 
+## Pre-Auth-Keys für Geräte von Mitgliedern
+
+`POST /api/v1/waves/{wave}/members/{email}/auth-keys` stellt einen Key für **ein Gerät dieser Person** aus. Der
+Aktivierungsdienst reicht ihn an den Launcher weiter; das Gerät meldet sich damit per
+`login {controlUrl, authKey}` an – ohne Browser-Freigabe. Das Gerät gehört der Person, nicht dem Dienst: Es
+erscheint in der Weboberfläche unter ihr, und die ACLs gelten für sie.
+
+Body (alles optional, JSON-Objekt):
+
+| Feld | Bedeutung |
+|---|---|
+| `minutes` | Gültigkeit in Minuten, Standard 10, ganze Zahl von 1 bis 60 – sonst 400 `invalid_minutes`. |
+| `hostname` | Name des Geräts im Wave (DNS-Label, Kleinbuchstaben/Ziffern/`-`; sonst 400 `invalid_hostname`). Ist er vergeben, hängt Control wie bei jedem Gerät eine Zahl an. Ohne Angabe nennt sich das Gerät selbst. |
+| `tag` | Geräte-Tag, z. B. `tag:kiosk` (sonst 400 `invalid_tag`). Wie jedes Tag: Die Policy beurteilt das Gerät dann nur nach dem Tag, nicht mehr als Gerät seines Nutzers. |
+| `reusable` | Wird nicht angenommen (422 `reusable_not_allowed`). Ein Key aus der API gilt immer genau einmal. |
+
+Antwort 201: `{ id, authKey, expiresAt, email }`, Header `Cache-Control: no-store`. **Den Klartext (`wavekey-…`)
+gibt es nur in dieser Antwort**; Control speichert nur den SHA-256. Jeder Aufruf stellt einen neuen Key aus (nicht
+idempotent).
+
+- **Nur Mitglieder.** Ist die Person kein Mitglied des Waves (auch bei offener Einladung): 409 `not_member`,
+  es wird nichts eingeladen. Der Dienst nimmt sie vorher mit `PUT /members/{email}` auf. Owner und Admins
+  bekommen ebenfalls Keys; das Gerät gehört dann ihnen, ihre Rolle bleibt.
+- **Einlösen** geht den vorhandenen Weg (`POST /v1/machine/register` mit `authKey`): Das Gerät wird der Person
+  aus dem Key zugeordnet, Hostname und Tag aus dem Key werden übernommen. Ein zweites Gerät mit demselben Key, ein
+  abgelaufener oder widerrufener Key und die Pause des Waves lehnen ab (403). Wurde die Person inzwischen aus
+  dem Wave entfernt, ist auch ihr Key wertlos.
+- **Gerätelimit und Billing** gelten beim Einlösen wie bei der Browser-Freigabe. Wird das Gerät abgelehnt
+  (`device_limit`), bleibt der Key unverbraucht und kann später noch eingelöst werden.
+- **Audit.** Beim Ausstellen `auth-key.create` (Akteur `token:<name>`, Ziel die E-Mail-Adresse, Detail `authKey`
+  = Key-Id und `expiresAt`), beim Einlösen `device.enrol` (Akteur `auth-key:<id>`, Detail `authKey`, `user` und
+  `issuedBy` = `token:<name>`). Der Klartext steht nie im Log.
+- Rate-Limit und Fehlercodes sind dieselben wie bei den übrigen Endpunkten.
+
 ## Fehler
 
 JSON `{ "code": "…", "message": "…" }`, je nach Fall mit Zusatzfeldern.
@@ -100,15 +140,16 @@ JSON `{ "code": "…", "message": "…" }`, je nach Fall mit Zusatzfeldern.
 | 403 | `wrong_wave` | Gültiges Token, aber für ein anderes Wave |
 | 403 | `missing_scope` | Dem Token fehlt der Bereich (`scope` nennt ihn) |
 | 403 | `protected_member` | Owner/Admin soll entfernt oder herabgestuft werden |
-| 400 | `invalid_email`, `invalid_group`, `invalid_json` | Ungültige Eingabe |
+| 400 | `invalid_email`, `invalid_group`, `invalid_json`, `invalid_minutes`, `invalid_hostname`, `invalid_tag` | Ungültige Eingabe |
 | 404 | `not_found` | Unbekannter Endpunkt |
-| 409 | `no_policy`, `no_inviter`, `people_limit`, `seat_limit` | Zustand verhindert die Änderung |
-| 422 | `role_not_allowed`, `invalid_policy` | Rolle nicht erlaubt; Policy danach ungültig |
+| 409 | `no_policy`, `no_inviter`, `people_limit`, `seat_limit`, `not_member` | Zustand verhindert die Änderung (`not_member`: kein Key für Nicht-Mitglieder) |
+| 422 | `role_not_allowed`, `reusable_not_allowed`, `invalid_policy` | Rolle nicht erlaubt; wiederverwendbarer Key verlangt; Policy danach ungültig |
 | 429 | `rate_limited` | Limit überschritten (`Retry-After`) |
 
 ## Sicherheit
 
-Ein Token mit `members:write` kann Personen in das Wave einladen und aufnehmen – behandle es wie ein Passwort:
+Ein Token mit `members:write` kann Personen in das Wave einladen und aufnehmen, eines mit `auth-keys:write` Geräten
+den Zugang ins Wave eröffnen – behandle es wie ein Passwort:
 nur im Geheimnisspeicher des Dienstes, kurze Laufzeit, einen Namen je Dienst, bei Verdacht sofort widerrufen
 (Weboberfläche oder `revoke-service-token`). Es wirkt sofort. Die Tokens sind auch kein Web-Login:
 `/api/waves/{id}/…` (Sitzung) lehnt sie ab, und die Verwaltung der Tokens selbst geht nur mit einer Sitzung als
