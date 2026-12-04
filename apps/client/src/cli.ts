@@ -59,6 +59,8 @@ const { values, positionals } = parseArgs({
     dsm: { type: "boolean", default: false },
     "no-dsm": { type: "boolean", default: false },
     binary: { type: "string" },
+    "no-tray": { type: "boolean", default: false },
+    json: { type: "boolean", default: false },
     "socket-user": { type: "string" },
     "auth-key": { type: "string", default: process.env.WAVE_AUTH_KEY ?? "" },
     wildcard: { type: "boolean", default: false },
@@ -480,7 +482,7 @@ async function main(): Promise<number> {
     return 0;
   }
   if (command === "install" || command === "uninstall") {
-    const { homeOf, install, uninstall } = await import("./install.ts");
+    const { daemonAnswers, homeOf, runInstall, uninstall } = await import("./install.ts");
     // Windows has no sudo: an elevated prompt keeps the account it was started
     // from, so USERNAME is the person whose session the tray belongs in.
     const user = process.platform === "win32" ? process.env.USERNAME : process.env.SUDO_USER;
@@ -503,7 +505,17 @@ async function main(): Promise<number> {
       userHome: home ?? (process.env.SUDO_USER ? `/home/${process.env.SUDO_USER}` : undefined),
       userId: process.env.SUDO_UID ? Number(process.env.SUDO_UID) : undefined,
     };
-    return command === "install" ? install(target) : uninstall(target);
+    if (command === "uninstall") return uninstall(target);
+    // --json: the one object goes to stdout and everything a person would
+    // read to stderr, so a package script can parse the first and show the
+    // second. The object is printed in every case, failures included.
+    const report = await runInstall(
+      { ...target, noTray: values["no-tray"], socketPath: values.daemon, verify: daemonAnswers },
+      undefined,
+      values.json ? (message) => console.error(message) : undefined,
+    );
+    if (values.json) console.log(JSON.stringify(report));
+    return report.ok ? 0 : 1;
   }
 
   let daemon: DaemonClient | null = null;
