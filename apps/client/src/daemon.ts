@@ -159,6 +159,22 @@ interface ClientData {
   watch?: (status: Status) => void;
 }
 
+/**
+ * The approval link with the wave the caller wants preselected. The server
+ * checks membership; here it is only carried, URL-encoded. No wave, or a link
+ * that is not a URL, leaves the link as it came.
+ */
+export function withWave(authUrl: string, waveId?: string): string {
+  if (!waveId) return authUrl;
+  try {
+    const url = new URL(authUrl);
+    url.searchParams.set("wave", waveId);
+    return url.toString();
+  } catch {
+    return authUrl;
+  }
+}
+
 /** One enrolment as the daemon holds it: the tunnel, plus how it is going. */
 interface Runtime {
   profile: Profile;
@@ -171,6 +187,8 @@ interface Runtime {
   starting?: Promise<void>;
   state: TunnelState;
   authUrl: string | null;
+  /** The wave `login` asked the approval page to preselect; added to `authUrl`. */
+  wantedWave?: string;
   message: string | null;
   /** `message` as a code, while the control server cannot be reached. */
   notice: Notice | null;
@@ -275,6 +293,7 @@ export class Daemon {
           controlUrl: runtime.profile.controlUrl,
           state: runtime.state,
           authUrl: runtime.authUrl,
+          waveId: runtime.wantedWave,
           message: runtime.message,
           notice: runtime.notice,
           events: [...runtime.events],
@@ -474,7 +493,7 @@ export class Daemon {
         onUpdate: (offer) => this.options.updater?.receive(profile.controlUrl, offer),
         onControlConnected: () => void this.options.updater?.confirm(),
         onAuthUrl: (url) => {
-          runtime.authUrl = url;
+          runtime.authUrl = withWave(url, runtime.wantedWave);
           runtime.state = "waiting-for-approval";
           void this.publish();
         },
@@ -624,7 +643,7 @@ export class Daemon {
    * attempted, so a device that gets interrupted mid-enrolment can simply be
    * told `wave up` again rather than starting over.
    */
-  async login(wanted: string, authKey?: string, newWave = false): Promise<Notice | null> {
+  async login(wanted: string, authKey?: string, newWave = false, waveId?: string): Promise<Notice | null> {
     const controlUrl = normaliseControlUrl(wanted);
     if (!controlUrl) return this.refuse(notice("not-a-control-url", { name: wanted }));
 
@@ -632,6 +651,9 @@ export class Daemon {
     // project's network there -- is a new enrolment; the approval asks which.
     const profile = await ensureProfile(this.options.statePath, controlUrl, { another: newWave });
     await this.sync();
+    // Named before the attempt starts: the link is made when the server answers.
+    const runtime = this.runtimes.get(profileKey(profile));
+    if (runtime) runtime.wantedWave = waveId || undefined;
     await this.upOne(profile, authKey);
     return null;
   }
@@ -1351,7 +1373,12 @@ export class Daemon {
         return;
       }
       case "login": {
-        const refused = await this.login(parsed.data.controlUrl, parsed.data.authKey, parsed.data.newWave);
+        const refused = await this.login(
+          parsed.data.controlUrl,
+          parsed.data.authKey,
+          parsed.data.newWave,
+          parsed.data.waveId,
+        );
         if (refused) reply(refusal(refused));
         else reply({ type: "status", status: await this.status() });
         return;
