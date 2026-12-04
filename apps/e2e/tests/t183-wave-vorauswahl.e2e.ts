@@ -168,7 +168,9 @@ async function expectPlainChoice(page: Page, alpha: string, beta: string) {
   await expect(radioOf(page, alpha)).toHaveCount(1);
   await expect(radioOf(page, beta)).toHaveCount(1);
   await expect(page.locator('form[action="/machine/authorize"] input[type="radio"]:checked')).toHaveCount(0);
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  // Next.js hängt einen leeren Ansager (`role="alert"`, ohne Text) an jede Seite; eine Fehlermeldung hat Text.
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
+  await expect(page.locator(".wc-alert-error")).toHaveCount(0);
   await expect(page.getByText(/Application error|Something went wrong/i)).toHaveCount(0);
   await expect(page.locator('form[action="/machine/authorize"] button[type="submit"]')).toBeVisible();
 }
@@ -193,11 +195,13 @@ test.describe("Wave-Vorauswahl bei login", () => {
 
     const a = await createWave(owner.page, nameAlpha, `${nameAlpha}.wave.internal`);
     alpha = { id: await waveId(a), name: nameAlpha };
+    // Die Startseite zeigt nur eine Wave: alpha wird eingeladen, solange ihre Karte noch steht (wie in t67).
+    const link = await invite(owner.page, a, fremdMail, "member");
+
     const b = await createWave(owner.page, nameBeta, `${nameBeta}.wave.internal`);
     beta = { id: await waveId(b), name: nameBeta };
 
     // Eine Wave, in der der Eigentümer nicht Mitglied ist: das Zweitkonto legt sie selbst an.
-    const link = await invite(owner.page, a, fremdMail, "member");
     await accept(fremd.page, link, fremdMail);
     const f = await createWave(fremd.page, nameFremd, `${nameFremd}.wave.internal`);
     foreignId = await waveId(f);
