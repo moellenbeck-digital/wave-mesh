@@ -352,7 +352,7 @@ test.describe("Service-Tokens verwalten", () => {
     expect(await res.json()).toMatchObject({ result: "added" });
 
     const after = await readPolicy(owner.page);
-    expect([...after.groups[GROUP_KEY]].sort()).toEqual([extraMail, memberMail].sort());
+    expect([...(after.groups[GROUP_KEY] ?? [])].sort()).toEqual([extraMail, memberMail].sort());
     // Alles andere bleibt, wie es war: die zweite Gruppe und beide Regeln.
     expect(without(after, GROUP_KEY)).toEqual(without(before, GROUP_KEY));
   });
