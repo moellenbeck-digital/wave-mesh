@@ -125,6 +125,15 @@ const EnvSchema = z.object({
     z.coerce.number().int().min(1).default(DEFAULT_FREE_DEVICE_LIMIT),
   ),
   /**
+   * Calls per minute one service token may make against the management API
+   * (`/api/v1`, ticket #191); beyond it the answer is 429 with `Retry-After`.
+   * Empty is the default, not zero, for the same reason as above.
+   */
+  WAVE_API_RATE_LIMIT: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.coerce.number().int().min(1).default(120),
+  ),
+  /**
    * How many waves a free hosted account may hold (billing/plan.ts). Empty is
    * the default, not zero, for the same reason as above.
    */
@@ -285,6 +294,8 @@ export type Config = {
   billing?: { token: string; retentionDays: number };
   /** Distinct devices a free hosted account may register; see billing/device-limit.ts. */
   freeDeviceLimit: number;
+  /** Management API calls per minute per service token. */
+  apiRateLimit: number;
   /** Waves a free hosted account may hold; see billing/plan.ts. */
   freeMaxWaves: number;
   /** Whether `/signup` is served and offered on the login page; see WAVE_SIGNUP_ENABLED. */
@@ -411,6 +422,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     secureCookies: raw.WAVE_BASE_URL.startsWith("https://"),
     billing: billingConfig(raw.WAVE_BILLING_TOKEN, raw.WAVE_BILLING_RETENTION_DAYS),
     freeDeviceLimit: raw.WAVE_FREE_DEVICE_LIMIT,
+    apiRateLimit: raw.WAVE_API_RATE_LIMIT,
     freeMaxWaves: raw.WAVE_FREE_MAX_WAVES,
     signupEnabled: raw.WAVE_SIGNUP_ENABLED,
     smtp: parseSmtp(raw),

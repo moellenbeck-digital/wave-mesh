@@ -146,6 +146,14 @@ export function WaveCard({
           <a href={`/waves/${wave.id}/dns`} className="text-accent">
             {t.certificatesLink}
           </a>
+          {/* Wer Mitglieder verwaltet, verwaltet auch die Tokens, mit denen ein
+              Dienst das an seiner Stelle tut -- derselbe Personenkreis. */}
+          <span aria-hidden className="mx-3 text-slate">
+            ·
+          </span>
+          <a href={`/waves/${wave.id}/tokens`} className="text-accent" id={`tokens-link-${wave.id}`}>
+            {t.tokensLink}
+          </a>
         </p>
       ) : null}
 

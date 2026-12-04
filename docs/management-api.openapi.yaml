@@ -1,0 +1,318 @@
+openapi: 3.0.3
+info:
+  title: wavemesh Management API
+  version: "1"
+  description: |
+    Manage the members and ACL groups of one wave with a service token, without a web session.
+    Tokens are created by owners and admins (web UI or `wave-admin service-token`), are valid for exactly one
+    wave and carry scopes. Every valid token may read; changing needs the scope named per operation.
+    Repeating a call ends in the same state with a 2xx answer (`unchanged`) and writes nothing.
+    See docs/MANAGEMENT-API.md.
+servers:
+  - url: https://control.example.net/api/v1
+    description: The control server of your installation
+security:
+  - serviceToken: []
+tags:
+  - name: members
+  - name: acl-groups
+paths:
+  /waves/{wave}/members:
+    get:
+      tags: [members]
+      summary: List members and open invitations
+      operationId: listMembers
+      parameters:
+        - $ref: "#/components/parameters/wave"
+      responses:
+        "200":
+          description: Members with their role, and invitations not yet answered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members, invites]
+                properties:
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      required: [email, role, devices, joinedAt]
+                      properties:
+                        email: { type: string, nullable: true }
+                        name: { type: string, nullable: true }
+                        role: { type: string, enum: [owner, admin, member] }
+                        devices: { type: integer, description: Devices this person has in the wave }
+                        joinedAt: { type: string, format: date-time }
+                  invites:
+                    type: array
+                    items:
+                      type: object
+                      required: [email, role, expiresAt]
+                      properties:
+                        email: { type: string }
+                        role: { type: string, enum: [admin, member] }
+                        expiresAt: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /waves/{wave}/members/{email}:
+    put:
+      tags: [members]
+      summary: Add a member (or invite, if there is no account yet)
+      description: |
+        Scope `members:write`. An existing account becomes a member at once; otherwise an invitation is made
+        (written under the token's creator, or the wave's owner for a token made on the shell).
+        Only the role `member` can be given. The owner and admins cannot be demoted: 403 `protected_member`.
+        The invitation link is only in the answer that created it.
+      operationId: putMember
+      parameters:
+        - $ref: "#/components/parameters/wave"
+        - $ref: "#/components/parameters/email"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { type: string, enum: [member], default: member }
+      responses:
+        "200":
+          description: The state now holds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result, email]
+                properties:
+                  result: { type: string, enum: [added, invited, unchanged] }
+                  email: { type: string }
+                  role: { type: string, enum: [member], description: Present for added and invited }
+                  state:
+                    type: string
+                    enum: [member, invited]
+                    description: Present for unchanged
+                  inviteUrl: { type: string, description: Present for invited only, once }
+                  expiresAt: { type: string, format: date-time, description: Present for invited only }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [members]
+      summary: Remove a member with their devices, or revoke an open invitation
+      description: |
+        Scope `members:write`. Nothing there is 200 `unchanged`. The owner and admins cannot be removed:
+        403 `protected_member`.
+      operationId: deleteMember
+      parameters:
+        - $ref: "#/components/parameters/wave"
+        - $ref: "#/components/parameters/email"
+      responses:
+        "200":
+          description: The state now holds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result, email]
+                properties:
+                  result: { type: string, enum: [removed, revoked, unchanged] }
+                  email: { type: string }
+                  removedDevices: { type: integer, description: Present for removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /waves/{wave}/acl-groups:
+    get:
+      tags: [acl-groups]
+      summary: List the groups of the policy with their members
+      operationId: listAclGroups
+      parameters:
+        - $ref: "#/components/parameters/wave"
+      responses:
+        "200":
+          description: The groups; empty without a policy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policyVersion, groups]
+                properties:
+                  policyVersion: { type: integer, nullable: true }
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, selector, members]
+                      properties:
+                        name: { type: string, example: friends }
+                        selector: { type: string, example: "group:friends" }
+                        members:
+                          type: array
+                          items: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /waves/{wave}/acl-groups/{group}/members/{email}:
+    put:
+      tags: [acl-groups]
+      summary: Add one entry to a group
+      description: |
+        Scope `acl-groups:write`. Changes only this entry in `groups` of the policy document, then runs the same
+        check as `set-acl`; if the result is invalid nothing is saved (422 `invalid_policy`). A missing group is
+        made. Without a policy there is no document to change: 409 `no_policy`. Afterwards new netmaps go out.
+      operationId: putAclGroupMember
+      parameters:
+        - $ref: "#/components/parameters/wave"
+        - $ref: "#/components/parameters/group"
+        - $ref: "#/components/parameters/email"
+      responses:
+        "200":
+          description: The state now holds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result, group, email]
+                properties:
+                  result: { type: string, enum: [added, unchanged] }
+                  group: { type: string }
+                  email: { type: string }
+                  policyVersion: { type: integer, description: Present for added }
+                  warnings: { type: array, items: { type: string }, description: Present for added }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [acl-groups]
+      summary: Remove one entry from a group
+      description: |
+        Scope `acl-groups:write`. An entry or group that is not there is 200 `unchanged`. A group that becomes
+        empty stays, so that rules naming it remain valid.
+      operationId: deleteAclGroupMember
+      parameters:
+        - $ref: "#/components/parameters/wave"
+        - $ref: "#/components/parameters/group"
+        - $ref: "#/components/parameters/email"
+      responses:
+        "200":
+          description: The state now holds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result, group, email]
+                properties:
+                  result: { type: string, enum: [removed, unchanged] }
+                  group: { type: string }
+                  email: { type: string }
+                  policyVersion: { type: integer, description: Present for removed }
+                  warnings: { type: array, items: { type: string }, description: Present for removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: A service token of this wave (`wavetoken-…`)
+  parameters:
+    wave:
+      name: wave
+      in: path
+      required: true
+      description: The id of the wave. The token must belong to it.
+      schema: { type: string }
+    email:
+      name: email
+      in: path
+      required: true
+      description: Email address, URL-encoded; compared lowercase.
+      schema: { type: string, format: email }
+    group:
+      name: group
+      in: path
+      required: true
+      description: Group name (`friends`; `group:friends` is the same).
+      schema: { type: string, pattern: "^(group:)?[a-z0-9][a-z0-9-]{0,62}$" }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Stable, machine-readable
+          enum:
+            - token_missing
+            - token_invalid
+            - token_revoked
+            - token_expired
+            - wrong_wave
+            - missing_scope
+            - protected_member
+            - invalid_email
+            - invalid_group
+            - invalid_json
+            - not_found
+            - no_policy
+            - no_inviter
+            - people_limit
+            - seat_limit
+            - role_not_allowed
+            - invalid_policy
+            - rate_limited
+        message: { type: string, description: English, for logs }
+        scope: { type: string, description: With missing_scope }
+        role: { type: string, description: With protected_member }
+        errors: { type: array, items: { type: string }, description: With invalid_policy }
+        warnings: { type: array, items: { type: string }, description: With invalid_policy }
+        retryAfter: { type: integer, description: With rate_limited, seconds }
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Token missing, unknown, revoked or expired
+      headers:
+        WWW-Authenticate: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Token of another wave (`wrong_wave`), missing scope, or owner/admin (`protected_member`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: The state prevents the change
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unprocessable:
+      description: Role not allowed, or the policy would be invalid (nothing saved)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Too many calls for this token
+      headers:
+        Retry-After:
+          description: Seconds until the window ends
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

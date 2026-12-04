@@ -1541,6 +1541,35 @@ Was daran nicht verhandelbar ist:
   Konto gibt**. Sonst könnte jeder, der einladen darf, ein fremdes Konto
   übernehmen, indem er dessen Adresse einlädt.
 
+## Management-API mit Service-Token (`/api/v1`, #191)
+
+Ein externer Dienst verwaltet Mitglieder und ACL-Gruppen eines Waves ohne Web-Sitzung: `routes/management-api.ts`,
+Tokens in `waves/service-tokens.ts` (Tabelle `wave_service_tokens`, Migration 0029). Beschreibung für Nutzer:
+`docs/MANAGEMENT-API.md` und `docs/management-api.openapi.yaml` — wer einen Endpunkt ändert, zieht beide nach.
+
+- **Ein Token ist wie ein Pre-Auth-Key behandelt:** 32 Zufallsbytes, einmal angezeigt, nur der SHA-256 gespeichert,
+  ein Wave, Ablauf (90 Tage, höchstens 365), widerrufbar. Der Klartext steht nur in der Antwort des `POST`
+  (Weboberfläche: JSON-Aufruf aus einer Client-Komponente, nie ein Redirect mit Token in der URL) bzw. in der
+  Ausgabe von `admin.ts service-token`. Lesen darf jedes gültige Token, Ändern braucht den Bereich
+  (`members:write`, `acl-groups:write`; `auth-keys:write` ist nur reserviert).
+- **Der Akteur im Audit-Log ist das Token** (`token:<name>`, `actor_user_id` leer). Der Nutzer, der es erzeugt hat
+  (`created_by_user_id`, bei einem Shell-Token leer), kommt nur in `detail` — und ist bei Einladungen der
+  `invited_by_user_id`, ersatzweise der Owner (`inviterFor`). Der Name ist unter den gültigen Tokens eines Waves
+  eindeutig (Teilindex ohne widerrufene).
+- **Idempotent heißt: nichts schreiben.** Ein Aufruf, der den Zustand nicht ändert, antwortet 200 `unchanged` und
+  erzeugt keine Policy-Version, keinen Netzkarten-Schub und keinen Audit-Eintrag. Auch Einladungen: ein zweiter
+  `PUT` für dieselbe Adresse legte sonst eine neue an und widerriefe den Link der ersten.
+- **Gleichzeitige Änderungen laufen unter Zeilensperre in der schreibenden Transaktion:** Mitglieder sperren die
+  Wave-Zeile, ACL-Gruppen die Policy-Zeile (`for update`), lesen darin den Stand und schreiben. Wer erst liest und
+  dann in einer zweiten Anweisung schreibt, überschreibt den Parallelaufruf.
+- **Ohne Policy keine Gruppenänderung (409 `no_policy`).** Eine Policy aus dem Nichts anzulegen machte aus „alle
+  sehen alle“ ein „keiner sieht keinen“.
+- **Owner und Admins sind für die API unerreichbar:** `PUT` auf sie wäre ein Herabstufen, `DELETE` ein Entfernen —
+  beides 403 `protected_member`. Die API vergibt nur `member`.
+- **Fehler sind `{ code, message }`, der `code` ist der Vertrag**; die Meldungen sind Englisch wie das übrige
+  Maschinenprotokoll. Das Rate-Limit (`WAVE_API_RATE_LIMIT`, je Token, fest im Speicher) greift nach der
+  Authentifizierung, 429 mit `Retry-After`.
+
 ## Abrechnung (Stripe)
 
 **Ein Wave auf unserem Server kann gekauft werden**, auf wave-mesh.org mit

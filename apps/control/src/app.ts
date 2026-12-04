@@ -44,6 +44,7 @@ import { certRoutes } from "./routes/cert.ts";
 import { controlWebsocket, NetmapHub } from "./routes/control-ws.ts";
 import { DeviceFeed, deviceFeedRoutes } from "./routes/device-feed.ts";
 import { machineRoutes } from "./routes/machine.ts";
+import { managementApiRoutes } from "./routes/management-api.ts";
 import { pageMessages } from "./routes/messages.ts";
 import { safeNext } from "./routes/next.ts";
 import { passwordRoutes } from "./routes/password.ts";
@@ -59,6 +60,7 @@ import { listDevices } from "./waves/devices.ts";
 import { invitesFor } from "./waves/invites.ts";
 import { wavesOf } from "./waves/members.ts";
 import { suggestWave, waveSetup } from "./waves/provision.ts";
+import type { TokenRateLimit } from "./waves/service-tokens.ts";
 
 export interface AppDeps {
   db: Database;
@@ -82,6 +84,8 @@ export interface AppDeps {
   dnsFetch?: typeof fetch;
   /** Throttles for creating waves on a hosted server (ticket #117). Only the tests replace them. */
   creationThrottles?: CreationThrottles;
+  /** Rate limit of the management API per service token (ticket #191). Only the tests replace it. */
+  apiRateLimit?: TokenRateLimit;
   /**
    * How mail goes out (ticket #150). Built from WAVE_SMTP_URL by default; the
    * tests pass a sink. Without either, the password registration does not exist.
@@ -113,6 +117,7 @@ export function createApp({
   releases,
   dnsFetch,
   creationThrottles,
+  apiRateLimit,
   mailer: givenMailer,
   signupThrottles,
   resetThrottles,
@@ -197,6 +202,7 @@ export function createApp({
   );
   app.route("/", updateRoutes({ db, releases: updates, nonces }));
   app.route("/", waveRoutes({ db, config, hub, providers, dnsFetch, creationThrottles }));
+  app.route("/", managementApiRoutes({ db, config, hub, dnsFetch, rateLimit: apiRateLimit }));
   app.route("/", billingRoutes({ db, config, hub }));
 
   /**

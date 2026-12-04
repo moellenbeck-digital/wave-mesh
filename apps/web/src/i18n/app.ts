@@ -223,6 +223,7 @@ const en = {
     "Every device is then called {pattern}. Connected devices pick that up with the next netmap; a certificate is only possible for a domain you own.",
   accessLink: "Access: who reaches whom →",
   certificatesLink: "Certificates: DNS provider →",
+  tokensLink: "Service tokens: API access →",
   devicesTitle: "Devices",
   wavePaused:
     "This wave is paused because its subscription is not active. Devices stay enrolled but reach nobody until it is again.",
@@ -494,6 +495,7 @@ const de: typeof en = {
     "Danach heißt jedes Gerät {pattern}. Verbundene Geräte übernehmen das mit der nächsten Netzkarte; ein Zertifikat gibt es nur für eine Domain, die dir gehört.",
   accessLink: "Zugriff: wer wen erreicht →",
   certificatesLink: "Zertifikate: DNS-Provider →",
+  tokensLink: "Service-Tokens: API-Zugang →",
   devicesTitle: "Geräte",
   wavePaused:
     "Dieser Wave ist pausiert, weil sein Abo nicht aktiv ist. Die Geräte bleiben angemeldet, erreichen aber niemanden, bis es wieder aktiv ist.",

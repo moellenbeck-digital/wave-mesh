@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+### Neue Funktionen
+
+- **Management-API mit Service-Token:** Ein externer Dienst (z. B. der Aktivierungsdienst des Launchers) kann die Mitglieder eines Waves und deren ACL-Gruppen automatisch verwalten – ohne Web-Sitzung und ohne Datenbankzugriff. Owner und Admins erzeugen, listen und widerrufen die Tokens je Wave in der Weboberfläche („Service-Tokens“ neben Zugriff und Zertifikaten) oder mit `wave-admin service-token`, `service-tokens` und `revoke-service-token`. Das Token wird genau einmal angezeigt, gespeichert wird nur sein Hash; es gilt nur für sein Wave, hat Bereiche (`members:write`, `acl-groups:write`) und läuft ab (Standard 90 Tage). Die versionierte REST-API unter `/api/v1/waves/{wave}/…` listet und ändert Mitglieder (Einladung, falls es das Konto noch nicht gibt) sowie einzelne Einträge der ACL-Gruppen. Wiederholte Aufrufe sind idempotent (`added`/`invited`/`removed`/`unchanged`), gleichzeitige Änderungen überschreiben sich nicht, jede Änderung steht mit dem Token als Akteur im Audit-Log, und je Token gilt ein Rate-Limit (`WAVE_API_RATE_LIMIT`, Standard 120 Aufrufe/Minute, danach 429 mit `Retry-After`). Owner und Admins lassen sich über die API weder entfernen noch herabstufen. Beschreibung: `docs/MANAGEMENT-API.md` und `docs/management-api.openapi.yaml`.
+
 ---
 
 ## 🔬 Development v0.22.0-develop.1 (04.12.2026)

@@ -522,6 +522,47 @@ export const waveAuthKeys = pgTable(
 );
 
 /**
+ * A bearer token for the management API of one wave (ticket #191).
+ *
+ * Where a pre-auth key lets a device in, this lets a *service* manage the
+ * wave: an activation service adds members and ACL group entries without a web
+ * session and without database access. Same treatment as the key: 32 random
+ * bytes, shown once, only the SHA-256 stored, bound to one wave, expiring,
+ * revocable.
+ *
+ * `scopes` is what it may change (`members:write`, `acl-groups:write`,
+ * `auth-keys:write`); reading is open to every valid token of the wave. The
+ * creator is nullable: a token made on the shell has no account behind it, and
+ * a deleted account must not take the token down with it -- that is what
+ * revoking is for.
+ */
+export const waveServiceTokens = pgTable(
+  "wave_service_tokens",
+  {
+    id: text("id").primaryKey(),
+    waveId: text("wave_id")
+      .notNull()
+      .references(() => waves.id, { onDelete: "cascade" }),
+    /** What the audit log calls it: `token:<name>`. Unique among the wave's live tokens. */
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    scopes: jsonb("scopes").$type<string[]>().notNull(),
+    createdByUserId: text("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** Who, in words, as the audit log keeps it: an address or `shell:<user>`. */
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("wave_service_tokens_hash_idx").on(t.tokenHash),
+    index("wave_service_tokens_wave_idx").on(t.waveId),
+    uniqueIndex("wave_service_tokens_name_idx").on(t.waveId, t.name).where(sql`${t.revokedAt} is null`),
+  ],
+);
+
+/**
  * A device waiting for a human to approve it. Created by an unauthenticated
  * registration and consumed either by the browser flow or a pre-auth key.
  */
@@ -877,6 +918,7 @@ export const schema = {
   customerAccounts,
   accountSubscriptions,
   waveAuthKeys,
+  waveServiceTokens,
   waveServices,
   wavePiers,
   identities,
