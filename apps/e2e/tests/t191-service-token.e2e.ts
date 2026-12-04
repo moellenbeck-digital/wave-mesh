@@ -299,6 +299,12 @@ test.describe("Service-Tokens verwalten", () => {
   }, async ({ request }) => {
     const token = await createToken(`${tokenName}-inv`);
 
+    // Das Testkonto hat ein Personenlimit von 3 (409 `people_limit`): Eigentümer, Mitglied und Zweitkonto belegen
+    // es schon. Das Zweitkonto verlässt die Wave kurz, damit die Einladung als dritte Person Platz hat.
+    const freed = await api(request, token, "DELETE", memberPath(extraMail));
+    expect(freed.status()).toBe(200);
+    await expect(memberRow(await ownerCard(), extraMail)).toHaveCount(0);
+
     const res = await api(request, token, "PUT", memberPath(newMail));
     expect(res.status()).toBe(200);
     expect(await res.json()).toMatchObject({ result: "invited", email: newMail, role: "member" });
@@ -312,6 +318,12 @@ test.describe("Service-Tokens verwalten", () => {
     expect(revoked.status()).toBe(200);
     expect(await revoked.json()).toMatchObject({ result: "revoked" });
     await expect(memberRow(await ownerCard(), newMail)).toHaveCount(0);
+
+    // Das Zweitkonto kehrt für den folgenden Fall (DELETE members) zurück.
+    const back = await api(request, token, "PUT", memberPath(extraMail));
+    expect(back.status()).toBe(200);
+    expect(await back.json()).toMatchObject({ result: "added", email: extraMail });
+    await expect(memberRow(await ownerCard(), extraMail)).toHaveCount(1);
   });
 
   test("DELETE members entfernt das Mitglied aus der Oberfläche, Owner und Admins sind geschützt", {
