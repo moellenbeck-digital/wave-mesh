@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+---
+
+## 🔬 Development v0.22.0-develop.3 (04.12.2026)
+
 ### Neue Funktionen
 
 - **Geräteanmeldung ohne Browser-Klick (Management-API):** Ein Dienst mit Service-Token (Bereich `auth-keys:write`, bisher nur reserviert) stellt mit `POST /api/v1/waves/{wave}/members/{email}/auth-keys` einen Pre-Auth-Key für ein Gerät eines Mitglieds aus. Das Gerät meldet sich damit per `login {controlUrl, authKey}` an und erscheint in der Weboberfläche unter dem Nutzer, nicht unter dem Token. Der Key gilt genau einmal und standardmäßig 10 Minuten (`minutes` von 1 bis 60); optional geben `hostname` und `tag` dem Gerät Namen und Geräte-Tag. Der Klartext (`wavekey-…`) steht nur in der Antwort. Ist die Person kein Mitglied, antwortet die API mit 409 `not_member` und lädt niemanden ein; wiederverwendbare Keys gibt es über die API nicht. Gerätelimit und Abrechnung gelten beim Einlösen wie bei der Browser-Freigabe, ein abgelehntes Gerät lässt den Key unverbraucht. Das Audit-Log zeigt `auth-key.create` (Akteur `token:<name>`) und die Anmeldung des Geräts mit Bezug zum Key. Beschreibung: `docs/MANAGEMENT-API.md`.
