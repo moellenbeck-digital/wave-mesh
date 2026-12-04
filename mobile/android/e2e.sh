@@ -104,6 +104,10 @@ adb pull /sdcard/Android/data/org.wavemesh.app/files/ui-qa/. "$out/screenshots/"
 # (a crash, a missing runner) is red as well.
 grep -E '^(OK|FAILURES|Tests run|INSTRUMENTATION_(FAILED|CODE)|  *\.\.\.)|Error in ' "$out/instrumentation.txt" | tail -20 || true
 grep -E 'INSTRUMENTATION_STATUS: (test|class)=' "$out/instrumentation.txt" | paste - - | sed 's/INSTRUMENTATION_STATUS: //g' | sort -u >"$out/cases.txt" || true
+# A skipped case (assumption failure, code -4) is not red, but it says why.
+if grep -q 'INSTRUMENTATION_STATUS_CODE: -4' "$out/instrumentation.txt"; then
+  grep -oE '(t[0-9]+ skipped|AssumptionViolatedException)[^\r]*' "$out/instrumentation.txt" | sort -u | sed 's/^/skipped: /' | tee "$out/skipped.txt"
+fi
 if grep -q '^OK (0 tests)' "$out/instrumentation.txt"; then
   echo "no case ran" >&2
   exit 3

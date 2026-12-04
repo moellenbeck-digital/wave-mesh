@@ -73,6 +73,7 @@ jobs:
           WAVE_TEST_CONTROL_URL: ${{ secrets.WAVE_TEST_CONTROL_URL }}
           WAVE_TEST_LOGIN_EMAIL: ${{ secrets.WAVE_TEST_LOGIN_EMAIL }}
           WAVE_TEST_LOGIN_PASSWORD: ${{ secrets.WAVE_TEST_LOGIN_PASSWORD }}
+          WAVE_TEST_WAVE: ${{ secrets.WAVE_TEST_WAVE }}
           WAVE_TEST_TARGET: ${{ secrets.WAVE_TEST_TARGET }}
         with:
           api-level: 34
@@ -120,4 +121,5 @@ jobs:
             grep -E '^(OK|FAILURES|Tests run)' e2e-out/instrumentation.txt 2>/dev/null || echo "no instrumentation result"
             echo '```'
             if [ -s e2e-out/cases.txt ]; then echo; echo '```'; cat e2e-out/cases.txt; echo '```'; fi
+            if [ -s e2e-out/skipped.txt ]; then echo; echo '**Skipped:**'; echo '```'; cat e2e-out/skipped.txt; echo '```'; fi
           } >>"$GITHUB_STEP_SUMMARY"
