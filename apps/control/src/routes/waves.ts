@@ -56,6 +56,16 @@ import {
   suggestWave,
   waveSetup,
 } from "../waves/provision.ts";
+import {
+  createServiceToken,
+  DEFAULT_TOKEN_TTL_DAYS,
+  listServiceTokens,
+  MAX_TOKEN_TTL_DAYS,
+  revokeServiceToken,
+  SERVICE_TOKEN_SCOPES,
+  ServiceTokenInputError,
+  stateOf as serviceTokenState,
+} from "../waves/service-tokens.ts";
 import { plainLinkNotice } from "./account-link.ts";
 import type { NetmapHub } from "./control-ws.ts";
 import { linkUpgrade, type PageMessages, pageMessages } from "./messages.ts";
@@ -985,6 +995,102 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
     if (!(await removeDnsCredential(db, waveId))) return c.json({ error: say(c).apiNoProvider }, 404);
     await audit(db, waveId, userActor(auth.user), { action: "dns.provider.remove" });
     return c.json(await dnsView(waveId));
+  });
+
+  /**
+   * Service tokens of the wave (ticket #191), for whoever manages it: the same
+   * settings as `admin.ts service-token`. The plaintext is in the answer to the
+   * POST and nowhere else -- the list never has it, and the database only keeps
+   * its hash.
+   */
+  const tokenView = (row: Awaited<ReturnType<typeof listServiceTokens>>[number]) => ({
+    id: row.id,
+    name: row.name,
+    scopes: row.scopes,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+    revokedAt: row.revokedAt?.toISOString() ?? null,
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    state: serviceTokenState(row),
+  });
+
+  app.get("/api/waves/:id/service-tokens", async (c) => {
+    const waveId = c.req.param("id");
+    const auth = await authorize(c, waveId, "manage");
+    if (auth instanceof Response) return auth;
+    return c.json({
+      scopes: SERVICE_TOKEN_SCOPES,
+      defaultDays: DEFAULT_TOKEN_TTL_DAYS,
+      maxDays: MAX_TOKEN_TTL_DAYS,
+      tokens: (await listServiceTokens(db, waveId)).map(tokenView),
+    });
+  });
+
+  app.post("/api/waves/:id/service-tokens", async (c) => {
+    const waveId = c.req.param("id");
+    const auth = await authorize(c, waveId, "manage");
+    if (auth instanceof Response) return auth;
+    if (!isJson(c)) return c.json({ error: say(c).apiExpectedJson }, 415);
+    const body = (await c.req.json().catch(() => undefined)) as
+      | { name?: unknown; scopes?: unknown; days?: unknown }
+      | undefined;
+    if (!body || typeof body !== "object") return c.json({ error: say(c).apiNotJson }, 400);
+
+    const m = say(c);
+    const user = auth.user;
+    let created: Awaited<ReturnType<typeof createServiceToken>>;
+    try {
+      created = await createServiceToken(db, {
+        waveId,
+        name: typeof body.name === "string" ? body.name : "",
+        scopes: Array.isArray(body.scopes) ? body.scopes.map(String) : [],
+        days: body.days === undefined || body.days === null ? undefined : Number(body.days),
+        createdBy: { userId: user.id, label: userActor(user).label },
+      });
+    } catch (error) {
+      if (error instanceof ServiceTokenInputError) {
+        const message = {
+          name: m.apiTokenName,
+          "name-taken": m.apiTokenNameTaken,
+          scopes: m.apiTokenScopes(SERVICE_TOKEN_SCOPES.join(", ")),
+          days: m.apiTokenDays(MAX_TOKEN_TTL_DAYS),
+        }[error.reason];
+        return c.json({ error: message, reason: error.reason }, error.reason === "name-taken" ? 409 : 400);
+      }
+      throw error;
+    }
+    await audit(db, waveId, userActor(user), {
+      action: "service-token.create",
+      target: created.name,
+      detail: { id: created.id, scopes: created.scopes, expiresAt: created.expiresAt.toISOString() },
+    });
+    return c.json(
+      {
+        id: created.id,
+        name: created.name,
+        scopes: created.scopes,
+        expiresAt: created.expiresAt.toISOString(),
+        // The only time it exists in the clear.
+        token: created.token,
+      },
+      201,
+      { "cache-control": "no-store" },
+    );
+  });
+
+  app.delete("/api/waves/:id/service-tokens/:tokenId", async (c) => {
+    const waveId = c.req.param("id");
+    const auth = await authorize(c, waveId, "manage");
+    if (auth instanceof Response) return auth;
+    const revoked = await revokeServiceToken(db, waveId, c.req.param("tokenId"));
+    if (!revoked) return c.json({ error: say(c).apiNoSuchToken }, 404);
+    await audit(db, waveId, userActor(auth.user), {
+      action: "service-token.revoke",
+      target: revoked.name,
+      detail: { id: revoked.id },
+    });
+    return c.json({ id: revoked.id, name: revoked.name, revoked: true });
   });
 
   app.get("/api/waves/:id/audit", async (c) => {

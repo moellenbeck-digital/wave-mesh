@@ -65,6 +65,16 @@ import {
   normaliseWaveName,
   setWaveDomain,
 } from "./waves/provision.ts";
+import {
+  createServiceToken,
+  listServiceTokens,
+  MAX_TOKEN_TTL_DAYS,
+  normaliseScopes,
+  revokeServiceToken,
+  SERVICE_TOKEN_SCOPES,
+  ServiceTokenInputError,
+  stateOf as serviceTokenState,
+} from "./waves/service-tokens.ts";
 import { listServices, removeService, serviceUrl } from "./waves/services.ts";
 
 /**
@@ -174,6 +184,9 @@ const COMMANDS = [
   "auth-key",
   "auth-keys",
   "revoke-auth-key",
+  "service-token",
+  "service-tokens",
+  "revoke-service-token",
   "allow-wildcard",
   "deny-wildcard",
   "allow-pier",
@@ -212,6 +225,8 @@ const CHANGES = new Set([
   "remove-service",
   "auth-key",
   "revoke-auth-key",
+  "service-token",
+  "revoke-service-token",
   "allow-wildcard",
   "deny-wildcard",
   "allow-pier",
@@ -264,6 +279,9 @@ const usage = `${m.usageTitle}
   ${invocation} auth-key            <wave> [label] [--reusable] [--days N]
   ${invocation} auth-keys           <wave>
   ${invocation} revoke-auth-key     <wave> <id>
+  ${invocation} service-token       <wave> <name> --scopes <${SERVICE_TOKEN_SCOPES.join(",")}> [--days N]
+  ${invocation} service-tokens      <wave>
+  ${invocation} revoke-service-token <wave> <id|name>
   ${invocation} allow-wildcard      <wave> <hostname|node-id>
   ${invocation} deny-wildcard       <wave> <hostname|node-id>
   ${invocation} set-pier            <wave> <hostname|node-id> [--ipv4 <addr>] [--ipv6 <addr>] [--label pier]
@@ -495,6 +513,80 @@ async function main(): Promise<never> {
     const target = await wave(selector);
     const revoked = await revokeAuthKey(db, target.id, id);
     return done(revoked ? 0 : 1, revoked ? m.keyRevoked(id) : m.noUsableKey(id, target.name));
+  }
+
+  if (command === "service-token") {
+    // `--flag=value` and `--flag value` both, because the usage shows the second.
+    const positional: string[] = [];
+    const flags = new Map<string, string>();
+    for (let i = 0; i < rest.length; i++) {
+      const entry = rest[i] ?? "";
+      if (!entry.startsWith("--")) {
+        positional.push(entry);
+        continue;
+      }
+      const [flag = "", inline] = entry.split(/=(.*)/s);
+      flags.set(flag, inline ?? rest[++i] ?? "");
+    }
+    const [selector, name] = positional;
+    if (!name) return done(1, usage);
+    const target = await wave(selector);
+
+    const scopes = normaliseScopes((flags.get("--scopes") ?? "").split(","));
+    if (!scopes) return done(1, m.badTokenScopes(SERVICE_TOKEN_SCOPES.join(", ")));
+    const days = flags.has("--days") ? Number(flags.get("--days")) : undefined;
+
+    let created: Awaited<ReturnType<typeof createServiceToken>>;
+    try {
+      // The shell has no account: `createdByUserId` stays empty, and an
+      // invitation made through the token is written under the owner.
+      created = await createServiceToken(db, {
+        waveId: target.id,
+        name,
+        scopes,
+        days,
+        createdBy: { userId: null, label: shellActor().label },
+      });
+    } catch (error) {
+      if (error instanceof ServiceTokenInputError) {
+        if (error.reason === "name") return done(1, m.badTokenName);
+        if (error.reason === "name-taken") return done(1, m.tokenNameTaken(name, target.name));
+        if (error.reason === "days") return done(1, m.badTokenDays(MAX_TOKEN_TTL_DAYS));
+        return done(1, m.badTokenScopes(SERVICE_TOKEN_SCOPES.join(", ")));
+      }
+      throw error;
+    }
+    auditDetail = { id: created.id, scopes: created.scopes, expiresAt: created.expiresAt.toISOString() };
+
+    console.log(m.tokenManages(target.name, created.expiresAt.toISOString()));
+    console.log(m.tokenScopes(created.scopes.join(", ")));
+    console.log(m.keyShownOnce);
+    console.log("");
+    console.log(`  ${created.token}`);
+    console.log("");
+    console.log(m.tokenExample(`${config.baseUrl}/api/v1/waves/${target.id}/members`));
+    return done(0, "");
+  }
+
+  if (command === "service-tokens") {
+    const target = await wave(rest[0]);
+    const tokens = await listServiceTokens(db, target.id);
+    console.log(`${target.name} (${target.dnsSuffix})`);
+    for (const token of tokens) {
+      console.log(
+        `  ${token.id}  ${m.keyState(serviceTokenState(token)).padEnd(10)} ${token.name.padEnd(24)} ${token.scopes.join(",")}  ${m.tokenLastUsed(token.lastUsedAt?.toISOString() ?? null)}`,
+      );
+    }
+    if (tokens.length === 0) console.log(m.noTokens);
+    return done(0);
+  }
+
+  if (command === "revoke-service-token") {
+    const [selector, id] = rest;
+    if (!id) return done(1, usage);
+    const target = await wave(selector);
+    const revoked = await revokeServiceToken(db, target.id, id);
+    return done(revoked ? 0 : 1, revoked ? m.tokenRevoked(revoked.name) : m.noUsableToken(id, target.name));
   }
 
   if (command === "allow-wildcard" || command === "deny-wildcard") {

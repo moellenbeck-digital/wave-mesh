@@ -407,6 +407,37 @@ export async function fetchAudit(waveId: string, limit = 30): Promise<AuditEntry
   return ((await res.json()) as { entries: AuditEntry[] }).entries;
 }
 
+/** A service token of a wave, as `/api/waves/:id/service-tokens` lists it -- never the token itself. */
+export type ServiceTokenScope = "members:write" | "acl-groups:write" | "auth-keys:write";
+export type ServiceTokenState = "usable" | "expired" | "revoked";
+
+export interface ServiceToken {
+  id: string;
+  name: string;
+  scopes: ServiceTokenScope[];
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+  state: ServiceTokenState;
+}
+
+export interface ServiceTokenList {
+  scopes: ServiceTokenScope[];
+  defaultDays: number;
+  maxDays: number;
+  tokens: ServiceToken[];
+}
+
+/** Null is a wave the caller may not manage -- or is not in. */
+export async function fetchServiceTokens(waveId: string): Promise<ServiceTokenList | null> {
+  const res = await controlFetch(`/api/waves/${encodeURIComponent(waveId)}/service-tokens`);
+  if (res.status === 403 || res.status === 404) return null;
+  if (!res.ok) throw new Error(`control server answered ${res.status} for the service tokens of ${waveId}`);
+  return (await res.json()) as ServiceTokenList;
+}
+
 /** How a wave answers dns-01 (D7), as `/api/waves/:id/dns` reports it -- never the credential itself. */
 export type DnsProviderKind = "cloudflare" | "hetzner" | "ionos" | "inwx" | "manual";
 

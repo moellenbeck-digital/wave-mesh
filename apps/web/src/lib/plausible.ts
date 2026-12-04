@@ -88,7 +88,7 @@ const ROUTES: Route = {
     login: { static: { "2fa": {} } },
     waves: {
       static: { new: {} },
-      param: { name: ":id", next: { static: { access: {}, invited: {} } } },
+      param: { name: ":id", next: { static: { access: {}, invited: {}, tokens: {} } } },
     },
   },
 };
