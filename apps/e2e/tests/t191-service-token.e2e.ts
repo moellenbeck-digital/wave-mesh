@@ -10,13 +10,27 @@
  * Mit dem Token wird ein echter Aufruf der API (`GET /api/v1/waves/<id>/members`) gemacht — das belegt, dass
  * das angezeigte Token auch wirklich gilt und der Widerruf wirkt.
  *
- * Nicht prüfbar: die schreibenden Endpunkte der API, Idempotenz, parallele Aufrufe und Rate-Limit — das sind
- * keine Oberflächenfälle und stehen in `apps/control/test/management-api.test.ts`.
+ * Schreibende Endpunkte: Je Fall erzeugt der Eigentümer ein eigenes Token in der Oberfläche, ruft damit die API
+ * (`PUT`/`DELETE members/{email}`, `PUT`/`DELETE acl-groups/{gruppe}/members/{email}`) und prüft die Folge an der
+ * Oberfläche: Mitgliederliste und offene Einladung auf `/`, Policy-Dokument auf `/waves/<id>/access`. Der API-Aufruf
+ * läuft über die `request`-Fixture, also ohne die Sitzung des Eigentümers. Ein Drittkonto (`t191-extra@example.test`,
+ * feste Adresse) tritt in `beforeAll` bei und wird dort wieder entfernt: Dann hat es ein Konto, ist aber kein
+ * Mitglied, und `PUT` nimmt es als bestehenden Nutzer auf. Die Policy legt der Eigentümer auf der Zugriffsseite an
+ * (ohne Policy antwortet die API 409 `no_policy`).
+ *
+ * Nicht prüfbar:
+ * - Dass `DELETE members/{email}` auch die Geräte des Mitglieds entfernt: In der Oberfläche lässt sich kein Gerät
+ *   anlegen (es braucht einen Client, der sich anmeldet). Der Fall prüft das Mitglied und `removedDevices: 0`; die
+ *   Geräte belegt `management-api.test.ts`.
+ * - 422 bei ungültiger Policy: Die Oberfläche speichert kein ungültiges Dokument, der Zustand ist nicht herstellbar.
+ * - Audit-Log mit Akteur `token:<name>`, Idempotenz im Detail, parallele Aufrufe und Rate-Limit: Die Weboberfläche
+ *   zeigt den Akteur nicht bzw. ein Limit lässt sich am Dev-System nicht niedrig setzen; Belege in
+ *   `apps/control/test/management-api.test.ts`.
  *
  * Selektoren sind Ids der Komponente (`service-token-*`) und `data-token-name`. Beschriftungen gelten für
  * `en-US` (Config); der deutsche Fall öffnet dafür einen eigenen Kontext.
  */
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { type APIRequestContext, type BrowserContext, expect, type Page, test } from "@playwright/test";
 import {
   accept,
   createWave,
@@ -24,6 +38,7 @@ import {
   env,
   invite,
   login,
+  memberRow,
   newSession,
   waveCard,
   waveId,
@@ -33,6 +48,20 @@ const run = Math.random().toString(36).slice(2, 8);
 const waveName = `t191-${run}`;
 const memberMail = "t191-member@example.test";
 const tokenName = `launcher-${run}`;
+/** Hat ein Konto (feste Adresse), ist aber nicht Mitglied: Ziel von `PUT members` und der ACL-Gruppe. */
+const extraMail = "t191-extra@example.test";
+/** Eine Adresse ohne Konto, je Lauf neu: `PUT members` lädt sie ein. */
+const newMail = `t191-new-${run}@example.test`;
+const GROUP = "friends";
+const GROUP_KEY = `group:${GROUP}`;
+/** Ausgangspolicy des ACL-Falls: neben der geänderten Gruppe eine zweite und zwei Regeln, die unberührt bleiben. */
+const POLICY = {
+  groups: { [GROUP_KEY]: [memberMail], "group:crew": ["t191-crew@example.test"] },
+  acls: [
+    { src: [GROUP_KEY], dst: ["*"] },
+    { src: ["group:crew"], dst: ["*"] },
+  ],
+};
 
 let owner: { ctx: BrowserContext; page: Page };
 let member: { ctx: BrowserContext; page: Page };
@@ -45,6 +74,64 @@ const row = (page: Page, name: string) => page.locator(`li[data-token-name="${na
 async function openTokens(page: Page) {
   await page.goto(`/waves/${id}/tokens`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
+/** Die Startseite des Eigentümers, frisch geladen, mit der Karte der Test-Wave. */
+async function ownerCard() {
+  await owner.page.goto("/");
+  return waveCard(owner.page, waveName);
+}
+
+/** Erzeugt ein Token in der Oberfläche und liefert den Klartext (nur für diesen Test im Speicher). */
+async function createToken(name: string, scopes: string[] = []): Promise<string> {
+  await openTokens(owner.page);
+  await owner.page.locator("#service-token-name").fill(name);
+  for (const scope of scopes) await owner.page.locator(`[id="service-token-scope-${scope}"]`).check();
+  await expect(async () => {
+    await owner.page.locator("#service-token-create").click();
+    await expect(owner.page.locator("#service-token-plaintext")).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 20_000 });
+  const token = await owner.page.locator("#service-token-plaintext").inputValue();
+  expect(token).toMatch(/^wavetoken-\S{20,}$/);
+  await owner.page.locator("#service-token-done").click();
+  return token;
+}
+
+/** Ein Aufruf der Verwaltungs-API mit Bearer-Token, ohne Sitzung. */
+function api(request: APIRequestContext, token: string, method: "PUT" | "DELETE", path: string) {
+  return request.fetch(`${env("APP_URL")}/api/v1/waves/${id}/${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}` },
+  });
+}
+
+const memberPath = (email: string) => `members/${encodeURIComponent(email)}`;
+const groupPath = (email: string) => `acl-groups/${GROUP}/members/${encodeURIComponent(email)}`;
+
+type Policy = { groups: Record<string, string[]>; acls: unknown[] };
+
+const policySection = (page: Page) =>
+  page.locator("details", { has: page.locator("summary", { hasText: "Edit as JSON" }) });
+
+/** Öffnet das JSON der Policy auf der Zugriffsseite und liefert das Textfeld. */
+async function openPolicy(page: Page) {
+  await page.goto(`/waves/${id}/access`);
+  await policySection(page).locator("summary").click();
+  const box = page.locator(`#policy-${id}`);
+  await expect(box).toBeVisible();
+  return box;
+}
+
+async function readPolicy(page: Page): Promise<Policy> {
+  const box = await openPolicy(page);
+  return JSON.parse(await box.inputValue()) as Policy;
+}
+
+/** Die Policy ohne eine Gruppe: der Rest, der von einer Änderung an dieser Gruppe unberührt bleiben muss. */
+function without(policy: Policy, key: string): Omit<Policy, "groups"> & { groups: Record<string, string[]> } {
+  const groups = { ...policy.groups };
+  delete groups[key];
+  return { ...policy, groups };
 }
 
 async function callApi(token: string) {
@@ -68,6 +155,22 @@ test.describe("Service-Tokens verwalten", () => {
     id = await waveId(card);
     const link = await invite(owner.page, card, memberMail, "member");
     await accept(member.page, link, memberMail);
+
+    // Das Drittkonto tritt bei (legt das Konto an) und wird wieder entfernt: Konto ja, Mitglied nein.
+    const extraCtx = await newSession(browser);
+    try {
+      const extraPage = await extraCtx.newPage();
+      await accept(extraPage, await invite(owner.page, card, extraMail, "member"), extraMail);
+    } finally {
+      await extraCtx.close();
+    }
+    await owner.page.goto("/");
+    await memberRow(await waveCard(owner.page, waveName), extraMail)
+      .getByRole("button", { name: "Remove" })
+      .click();
+    await expect(async () => {
+      await expect(memberRow(await ownerCard(), extraMail)).toHaveCount(0, { timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
   });
 
   test.afterAll(async () => {
@@ -168,6 +271,107 @@ test.describe("Service-Tokens verwalten", () => {
     const res = await callApi(plaintext);
     expect(res.status()).toBe(401);
     expect(((await res.json()) as { code: string }).code).toBe("token_revoked");
+  });
+
+  test("PUT members mit einem bestehenden Nutzer: er steht in der Mitgliederliste", { tag: "@t191" }, async ({
+    request,
+  }) => {
+    const token = await createToken(`${tokenName}-put`);
+    await expect(memberRow(await ownerCard(), extraMail)).toHaveCount(0);
+
+    const res = await api(request, token, "PUT", memberPath(extraMail));
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({ result: "added", email: extraMail, role: "member" });
+
+    const row = memberRow(await ownerCard(), extraMail);
+    await expect(row).toHaveCount(1);
+    await expect(row.locator('select[name="role"]')).toHaveValue("member");
+
+    // Ein zweiter Aufruf ändert nichts.
+    const again = await api(request, token, "PUT", memberPath(extraMail));
+    expect(again.status()).toBe(200);
+    expect(await again.json()).toMatchObject({ result: "unchanged" });
+    await expect(memberRow(await ownerCard(), extraMail)).toHaveCount(1);
+  });
+
+  test("PUT members mit einer unbekannten E-Mail: die Einladung erscheint als offen", {
+    tag: "@t191",
+  }, async ({ request }) => {
+    const token = await createToken(`${tokenName}-inv`);
+
+    const res = await api(request, token, "PUT", memberPath(newMail));
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({ result: "invited", email: newMail, role: "member" });
+
+    const row = memberRow(await ownerCard(), newMail);
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText("invited, not joined yet");
+
+    // Aufräumen: DELETE auf eine offene Einladung widerruft sie, die Zeile verschwindet.
+    const revoked = await api(request, token, "DELETE", memberPath(newMail));
+    expect(revoked.status()).toBe(200);
+    expect(await revoked.json()).toMatchObject({ result: "revoked" });
+    await expect(memberRow(await ownerCard(), newMail)).toHaveCount(0);
+  });
+
+  test("DELETE members entfernt das Mitglied aus der Oberfläche, Owner und Admins sind geschützt", {
+    tag: "@t191",
+  }, async ({ request }) => {
+    const token = await createToken(`${tokenName}-del`);
+    await expect(memberRow(await ownerCard(), extraMail)).toHaveCount(1);
+
+    // removedDevices: 0, weil sich in der Oberfläche kein Gerät anlegen lässt (siehe Dateikopf).
+    const res = await api(request, token, "DELETE", memberPath(extraMail));
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({ result: "removed", removedDevices: 0 });
+    await expect(memberRow(await ownerCard(), extraMail)).toHaveCount(0);
+
+    // Der Eigentümer lässt sich nicht entfernen und bleibt in der Liste.
+    const owned = await api(request, token, "DELETE", memberPath(env("APP_USER")));
+    expect(owned.status()).toBe(403);
+    expect(((await owned.json()) as { code: string }).code).toBe("protected_member");
+    await expect(memberRow(await ownerCard(), env("APP_USER"))).toHaveCount(1);
+  });
+
+  test("PUT acl-groups ergänzt nur diesen Eintrag der Gruppe auf der Zugriffsseite", {
+    tag: "@t191",
+  }, async ({ request }) => {
+    // Ausgangspolicy auf der Zugriffsseite anlegen; ohne Policy antwortet die API 409.
+    const box = await openPolicy(owner.page);
+    await expect(async () => {
+      await box.fill(JSON.stringify(POLICY, null, 2));
+      await policySection(owner.page).getByRole("button", { name: "Save", exact: true }).click();
+      await expect(owner.page.getByText("Applied.")).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 20_000 });
+    const before = await readPolicy(owner.page);
+    expect(before.groups[GROUP_KEY]).toEqual([memberMail]);
+
+    const token = await createToken(`${tokenName}-acl-put`, ["acl-groups:write"]);
+    const res = await api(request, token, "PUT", groupPath(extraMail));
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({ result: "added" });
+
+    const after = await readPolicy(owner.page);
+    expect([...(after.groups[GROUP_KEY] ?? [])].sort()).toEqual([extraMail, memberMail].sort());
+    // Alles andere bleibt, wie es war: die zweite Gruppe und beide Regeln.
+    expect(without(after, GROUP_KEY)).toEqual(without(before, GROUP_KEY));
+  });
+
+  test("DELETE acl-groups entfernt nur diesen Eintrag, die Gruppe und der Rest der Policy bleiben", {
+    tag: "@t191",
+  }, async ({ request }) => {
+    const before = await readPolicy(owner.page);
+    expect(before.groups[GROUP_KEY]).toContain(extraMail);
+
+    const token = await createToken(`${tokenName}-acl-del`, ["acl-groups:write"]);
+    const res = await api(request, token, "DELETE", groupPath(extraMail));
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({ result: "removed" });
+
+    const after = await readPolicy(owner.page);
+    // Die Gruppe bleibt mit dem übrigen Eintrag, der Rest der Policy ist unverändert.
+    expect(after.groups[GROUP_KEY]).toEqual([memberMail]);
+    expect(without(after, GROUP_KEY)).toEqual(without(before, GROUP_KEY));
   });
 
   test("Auf Deutsch: Bereich, Beschriftungen und Hinweise sind übersetzt", { tag: "@t191" }, async ({
