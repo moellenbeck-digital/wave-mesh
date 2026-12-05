@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { ensureSeatFor, lockWaveAccount } from "../billing/seats.ts";
 import type { Database } from "../db/client.ts";
-import { users, waveBilling, waveInvites, waves } from "../db/schema.ts";
+import { identities, users, waveBilling, waveInvites, waves } from "../db/schema.ts";
 import { normaliseEmail } from "../email.ts";
 import { newId } from "../ids.ts";
 import { addMember } from "./members.ts";
@@ -176,6 +176,33 @@ export async function listInvites(db: Database, waveId: string): Promise<Pending
 export type AcceptRefusal = "gone" | "wrong-address" | "unverified-address";
 
 /**
+ * Whether an unverified account is one an invitation made (`/invite/<token>/
+ * claim`): a password and no provider behind it.
+ *
+ * Such an account never proved its mailbox, and is deliberately not called
+ * verified -- the link was shown to the person who invited, so calling it
+ * verified would let anyone who may invite make "the" account of an address
+ * they do not own. What it may still do is take another invitation for the
+ * same address: the token in that link is the same proof the first one was,
+ * no more and no less, and without this an invited person could join exactly
+ * one wave. An unverified account from a provider stays out; that is the
+ * sloppy-provider case the check below is there for.
+ */
+async function madeByInvitation(db: Database, userId: string): Promise<boolean> {
+  const account = await db
+    .select({ passwordHash: users.passwordHash })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!account[0]?.passwordHash) return false;
+  const logins = await db
+    .select({ provider: identities.provider })
+    .from(identities)
+    .where(eq(identities.userId, userId));
+  return logins.length > 0 && logins.every((login) => login.provider === "password");
+}
+
+/**
  * Redeems an invitation for a signed-in user.
  *
  * Two checks carry this: the address has to match, and it has to be one the
@@ -199,7 +226,7 @@ export async function acceptInvite(
   const invite = await loadInvite(db, token);
   if (!invite) return "gone";
   if (!user.email || normaliseEmail(user.email) !== invite.email) return "wrong-address";
-  if (!user.emailVerified) return "unverified-address";
+  if (!user.emailVerified && !(await madeByInvitation(db, user.id))) return "unverified-address";
 
   // One step, under the same lock an invitation takes for its seat count
   // (billing/seats.ts): spent and joined at once. Two statements on their

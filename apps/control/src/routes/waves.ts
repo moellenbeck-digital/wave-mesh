@@ -1337,10 +1337,13 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
       return page(c, (m) => [m.accountExists, m.signInAsAndReopen(invite.email)], 409);
     }
 
-    // The address counts as verified because a manager of the wave vouched for
-    // it by inviting it -- the same standing `admin.ts set-password` gives an
-    // address the operator types.
-    const { userId } = await setPassword(db, invite.email, password);
+    // Not a verified address: the link was shown to whoever invited, so all it
+    // proves is that somebody had it -- and where anyone may open a wave,
+    // anyone may invite. Called verified, this account would be the one a
+    // later provider login for the address is attached to, with a password
+    // its owner never saw. What the link does carry is the seat in this wave,
+    // which `acceptInvite` gives it below.
+    const { userId } = await setPassword(db, invite.email, password, { verified: false });
     const { token: sessionToken, expiresAt } = await createSession(db, userId, {
       userAgent: c.req.header("user-agent") ?? null,
       ip: c.req.header("x-forwarded-for") ?? null,

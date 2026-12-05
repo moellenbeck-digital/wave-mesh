@@ -5,7 +5,7 @@ import { createApp } from "../src/app.ts";
 import { listAudit } from "../src/audit.ts";
 import { createProviders } from "../src/auth/providers.ts";
 import type { Database } from "../src/db/client.ts";
-import { aclPolicies, auditLog, nodes, waveInvites, waveMembers, waves } from "../src/db/schema.ts";
+import { aclPolicies, auditLog, nodes, users, waveInvites, waveMembers, waves } from "../src/db/schema.ts";
 import { buildNetmap } from "../src/netmap/build.ts";
 import { createInvite, revokeInvite } from "../src/waves/invites.ts";
 import {
@@ -244,6 +244,50 @@ describe("a second user in the same wave", () => {
       body: new URLSearchParams({ email: "ada@example.com", password: "correct horse battery" }),
     });
     expect(again.status).toBe(302);
+  });
+
+  test("a claimed account is not the address's verified one, so a provider login is not attached to it", async () => {
+    // The link is shown to whoever invited. Mallory invites an address that is
+    // not hers and takes the link herself.
+    const mallory = await signUp("mallory@example.com");
+    const wave = await waveOf(mallory);
+    const token = await invite(wave.id, "ada@example.com", await userIdOf(mallory));
+    const claimed = await app.request(`/invite/${token}/claim`, {
+      method: "POST",
+      body: new URLSearchParams({ password: "mallory knows this one" }),
+    });
+    expect(claimed.status).toBe(303);
+    const planted = new CookieJar();
+    planted.absorb(claimed);
+
+    // Ada arrives later, through a provider that vouches for the address.
+    const ada = await signUp("ada@example.com");
+    const accounts = await db.select().from(users).where(eq(users.email, "ada@example.com"));
+    expect(accounts.map((account) => account.emailVerified).sort()).toEqual([false, true]);
+
+    // Her account is her own: what she makes is not in the one with the
+    // password she never saw, and she is not in Mallory's wave.
+    const hers = (await me(ada)).waves.map((w) => w.id);
+    expect(hers).not.toContain(wave.id);
+    expect((await me(planted)).waves.map((w) => w.id)).toEqual([wave.id]);
+  });
+
+  test("a claimed account can take a second invitation for its address, with that link", async () => {
+    const robin = await signUp("robin@example.com");
+    const first = await waveOf(robin);
+    const claimed = await app.request(
+      `/invite/${await invite(first.id, "ada@example.com", await userIdOf(robin))}/claim`,
+      { method: "POST", body: new URLSearchParams({ password: "correct horse battery" }) },
+    );
+    const ada = new CookieJar();
+    ada.absorb(claimed);
+
+    const grace = await signUp("grace@example.com");
+    const second = await waveOf(grace);
+    const token = await invite(second.id, "ada@example.com", await userIdOf(grace));
+    await app.request(`/invite/${token}`, { headers: { cookie: ada.header() } });
+
+    expect((await me(ada)).waves.map((w) => w.id).sort()).toEqual([first.id, second.id].sort());
   });
 
   test("a claim cannot take over an address that already has an account", async () => {

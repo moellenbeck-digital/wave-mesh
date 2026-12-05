@@ -65,11 +65,20 @@ export async function verifyPasswordOf(db: Database, userId: string, password: s
   return ok && Boolean(hash);
 }
 
-/** Creates the account if needed and sets its password. */
+/**
+ * Creates the account if needed and sets its password.
+ *
+ * `verified` says whether whoever calls this has reason to believe the address
+ * belongs to the person setting the password. The operator at the shell does
+ * (the default); a link that was shown to somebody else does not, and an
+ * account made on its word must not be one a later provider login for the
+ * same address is quietly attached to (auth/identity.ts).
+ */
 export async function setPassword(
   db: Database,
   email: string,
   password: string,
+  options: { verified?: boolean } = {},
 ): Promise<{ userId: string; created: boolean }> {
   const normalized = normalizeEmail(email);
   const hash = await hashPassword(password);
@@ -87,7 +96,7 @@ export async function setPassword(
     email: normalized,
     // The operator vouches for the address by creating the account, which is
     // what lets a later provider login attach to the same user.
-    emailVerified: true,
+    emailVerified: options.verified ?? true,
     passwordHash: hash,
   });
   await db.insert(identities).values({
