@@ -4,6 +4,12 @@ import { createDb } from "./db/client.ts";
 import { loadConfig } from "./env.ts";
 import { resolveSigningKey } from "./netmap/signing-key.ts";
 
+// One request must not be able to end the process for everyone else. Handlers
+// catch what they expect; this is for what they did not -- logged, so it gets
+// fixed, and survived, because the alternative is an outage anyone can cause.
+process.on("uncaughtException", (error) => console.error("uncaught exception:", error));
+process.on("unhandledRejection", (reason) => console.error("unhandled rejection:", reason));
+
 const config = loadConfig();
 const { db } = createDb(config.databaseUrl);
 const providers = createProviders(config);

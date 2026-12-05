@@ -6,6 +6,12 @@ import { startStunServer } from "./stun-server.ts";
  * forward packets for those that cannot reach each other directly (relay, WS).
  * Both are pure infrastructure -- neither can read what it carries.
  */
+// One request must not be able to end the process for everyone else. Handlers
+// catch what they expect; this is for what they did not -- logged, so it gets
+// fixed, and survived, because the alternative is an outage anyone can cause.
+process.on("uncaughtException", (error) => console.error("uncaught exception:", error));
+process.on("unhandledRejection", (reason) => console.error("unhandled rejection:", reason));
+
 const stunPort = Number(process.env.WAVE_STUN_PORT ?? 3478);
 const relayPort = Number(process.env.WAVE_RELAY_PORT ?? 3479);
 const hostname = process.env.WAVE_RELAY_HOST ?? "0.0.0.0";

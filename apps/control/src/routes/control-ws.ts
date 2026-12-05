@@ -335,7 +335,16 @@ export function controlWebsocket({ db, hub, nonces, releases }: ControlWsDeps) {
 
         async onMessage(event, ws) {
           if (!connection || !node) return;
-          const parsed = ClientMessage.safeParse(JSON.parse(String(event.data)));
+          // Hono calls this without awaiting it, so anything thrown here is an
+          // unhandled rejection, and that ends the server for every wave on it.
+          // A frame that is not JSON is dropped like one that is not a message.
+          let json: unknown;
+          try {
+            json = JSON.parse(String(event.data));
+          } catch {
+            return;
+          }
+          const parsed = ClientMessage.safeParse(json);
           if (!parsed.success) return;
 
           if (parsed.data.type === "ping") {

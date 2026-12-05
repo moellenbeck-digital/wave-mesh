@@ -59,6 +59,23 @@ const waitFor = async <T>(predicate: () => T | undefined | false, timeoutMs = 30
 };
 
 describe("relay", () => {
+  test("answers text that is not JSON instead of dying on it", async () => {
+    const server = await startServer();
+    const socket = new WebSocket(`ws://127.0.0.1:${server.port}/relay`);
+    cleanup.push(() => socket.close());
+    const replies: string[] = [];
+    socket.addEventListener("message", (event) => replies.push(String(event.data)));
+    socket.addEventListener("open", () => socket.send("not json"));
+
+    const reply = await waitFor(() => replies[0]);
+    expect(JSON.parse(reply)).toEqual({ t: "error", message: "malformed handshake" });
+
+    // The server is still there for everyone else.
+    const alice = connect(server.port, generateKeyPair("x25519"));
+    await alice.ready;
+    expect(server.connections()).toBe(1);
+  });
+
   test("forwards a packet between two authenticated clients", async () => {
     const server = await startServer();
     const alice = connect(server.port, generateKeyPair("x25519"));

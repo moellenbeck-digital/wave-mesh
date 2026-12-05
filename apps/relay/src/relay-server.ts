@@ -74,7 +74,16 @@ export async function startRelayServer(options: RelayServerOptions): Promise<Rel
 
       message(ws, raw) {
         if (typeof raw === "string") {
-          const parsed = ClientHandshake.safeParse(JSON.parse(raw));
+          // Reached before anything is proven about the sender: text that is
+          // not JSON has to be an answer, not an exception -- an uncaught one
+          // in this handler ends the process, and the STUN server with it.
+          let json: unknown;
+          try {
+            json = JSON.parse(raw);
+          } catch {
+            return send(ws, { t: "error", message: "malformed handshake" });
+          }
+          const parsed = ClientHandshake.safeParse(json);
           if (!parsed.success) return send(ws, { t: "error", message: "malformed handshake" });
 
           if (parsed.data.t === "hello") {

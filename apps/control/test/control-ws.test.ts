@@ -115,6 +115,29 @@ const waitFor = async <T>(predicate: () => T | undefined | false, timeoutMs = 40
 };
 
 describe("heartbeat", () => {
+  test("drops a frame that is not JSON and keeps serving", async () => {
+    const { base } = await startServer();
+    const machine = makeMachine("a");
+    await enrol(base, machine, await login(base));
+
+    const { socket, messages } = connect(base, machine);
+    await waitFor(() => messages.find((m) => m.type === "netmap"));
+
+    // Thrown inside the handler this would be an unhandled rejection, which
+    // ends the process -- and with it every other test in this file.
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    cleanup.push(() => {
+      process.off("unhandledRejection", onRejection);
+    });
+
+    socket.send("not json");
+    socket.send(JSON.stringify({ type: "ping" }));
+    await waitFor(() => messages.find((m) => m.type === "pong"));
+    expect(rejections).toEqual([]);
+  });
+
   test("answers a ping and records that the node is alive", async () => {
     const { db, base } = await startServer();
     const machine = makeMachine("a");
