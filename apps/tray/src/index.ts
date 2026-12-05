@@ -7,6 +7,7 @@ import { ManagementController } from "./management.ts";
 import { managementWords } from "./management-messages.ts";
 import { createManagementWindow, type ManagementWindow } from "./management-window.ts";
 import { setLocale, t } from "./messages.ts";
+import { openUrl } from "./open-url.ts";
 import { createUpdatePrompt, promptText } from "./prompt.ts";
 import { actionForId, iconFor, menuFor, tooltipFor } from "./view.ts";
 import { createTrayWindow, NoWindowBackend, type TrayWindow } from "./window.ts";
@@ -24,14 +25,7 @@ export interface TrayOptions {
   socketPath?: string;
 }
 
-/** The platforms differ only in the name of the "open this" command. */
-function openCommand(target: string): string[] {
-  if (process.platform === "darwin") return ["open", target];
-  if (process.platform === "win32") return ["cmd", "/c", "start", "", target];
-  return ["xdg-open", target];
-}
-
-const open = (target: string) => Bun.spawn(openCommand(target), { stdout: "ignore", stderr: "ignore" });
+const open = (target: string) => openUrl(target);
 
 export async function runTray(options: TrayOptions = {}): Promise<void> {
   // Once, before anything is worded. The tray runs as the person in their
