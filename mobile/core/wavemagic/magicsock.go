@@ -764,6 +764,11 @@ func (s *Sock) onDisco(owner *peer, pathKey string, message wavedisco.Message) {
 		// difference between two paths (see rttAlpha).
 		pending.path.RTT = SmoothRTT(pending.path.RTT, now.Sub(pending.sentAt))
 		pending.path.LastPongAt = now
+		// Back from the very address it was sent to: that address is this
+		// peer's, whoever else said it was theirs (see claimLocked).
+		if pending.path.Key == pathKey && !pending.path.ViaRelay {
+			s.claimLocked(pending.path.Endpoint, owner, true)
+		}
 		s.selectBestLocked(owner)
 		// The peer tells us how it saw us; that is a candidate for our own list.
 		if message.Observed.Port != 0 {
@@ -1060,12 +1065,36 @@ func (s *Sock) selectBestLocked(target *peer) {
 func (s *Sock) pathFor(owner *peer, from netip.AddrPort) (string, bool) {
 	key := from.String()
 	if _, ok := owner.paths[key]; ok {
-		s.byAddress[from] = owner
+		s.claimLocked(from, owner, false)
 		return key, false
 	}
 	owner.paths[key] = &Path{Key: key, Endpoint: from, Learned: true}
-	s.byAddress[from] = owner
+	s.claimLocked(from, owner, false)
 	return key, true
+}
+
+// claimLocked notes whose packets the ones from this address are. The caller
+// holds the lock.
+//
+// WireGuard traffic carries no name this layer can read, so it is told apart
+// by where it comes from -- and where a peer is, is mostly the peer's own
+// word: the candidates it announces, or an address one of its packets claims
+// to come from. Taking that word over an address somebody else is answering
+// from would let any member of the wave name another's address and have that
+// peer's traffic handed to the wrong tunnel, which ends it.
+//
+// So only an answer moves an address that is in use: a pong to a ping sent to
+// exactly that address is something only the peer behind it can produce. A
+// claim without one takes the address while nobody is answering from it, and
+// loses it again to whoever does.
+func (s *Sock) claimLocked(address netip.AddrPort, claimant *peer, answered bool) {
+	if holder := s.byAddress[address]; !answered && holder != nil && holder != claimant {
+		if held := holder.paths[address.String()]; held != nil &&
+			!held.LastPongAt.IsZero() && s.now().Sub(held.LastPongAt) <= pathTimeout {
+			return
+		}
+	}
+	s.byAddress[address] = claimant
 }
 
 func (s *Sock) mergeCandidates(owner *peer, candidates []netip.AddrPort, learned bool) {
@@ -1077,7 +1106,7 @@ func (s *Sock) mergeCandidates(owner *peer, candidates []netip.AddrPort, learned
 		if _, exists := owner.paths[key]; !exists {
 			owner.paths[key] = &Path{Key: key, Endpoint: endpoint, Learned: learned}
 		}
-		s.byAddress[endpoint] = owner
+		s.claimLocked(endpoint, owner, false)
 	}
 }
 

@@ -29,15 +29,23 @@ async function waitFor<T>(predicate: () => T | undefined | false, timeoutMs = 40
 /** Stands in for wireguard-go: records what arrives and can inject packets. */
 async function fakeWireguard() {
   const received: Uint8Array[] = [];
+  // The loopback port each packet came from: which peer it was handed in as.
+  const receivedFrom: number[] = [];
   const socket = await Bun.udpSocket({
     hostname: "127.0.0.1",
     port: 0,
-    socket: { data: (_s, data) => void received.push(new Uint8Array(data)) },
+    socket: {
+      data: (_s, data, port) => {
+        received.push(new Uint8Array(data));
+        receivedFrom.push(port);
+      },
+    },
   });
   cleanup.push(() => socket.close());
   return {
     port: socket.port,
     received,
+    receivedFrom,
     send(data: Uint8Array, to: { ip: string; port: number }) {
       socket.send(data, to.port, to.ip);
     },
@@ -250,6 +258,70 @@ describe("packet forwarding", () => {
     stranger.send(wireguardPacket(9), a.sock.port, "127.0.0.1");
     await Bun.sleep(150);
     expect(a.wg.received).toHaveLength(0);
+  });
+
+  /** The loopback port `on` hands `peer`'s traffic to WireGuard from. */
+  const handedInAs = (on: Node, peer: Node) => on.sock.endpointForWireguard(peer.config.nodeKey)?.port;
+  const sourceOf = (on: Node, marker: number) =>
+    on.wg.receivedFrom[on.wg.received.findIndex((packet) => packet[63] === marker)];
+
+  test("a member that names another's address does not get that peer's traffic", async () => {
+    // WireGuard traffic is told apart by where it comes from, and a candidate
+    // list is the peer's own word. Taken at face value, any member could name
+    // another's address and have that tunnel's packets handed in as its own.
+    const victim = await makeNode();
+    const b = await makeNode();
+    const liar = await makeNode();
+    const address = { ip: "127.0.0.1", port: b.sock.port };
+    await victim.sock.setPeers([{ ...b.config, candidates: [address] }]);
+    await b.sock.setPeers([{ ...victim.config, candidates: [{ ip: "127.0.0.1", port: victim.sock.port }] }]);
+    victim.sock.enableProbing();
+    b.sock.enableProbing();
+    talk(victim, b);
+    await waitFor(() => victim.sock.status().find((peer) => peer.best));
+
+    // The next netmap: the other member now says B's address is its own.
+    await victim.sock.setPeers([
+      { ...b.config, candidates: [address] },
+      { ...liar.config, candidates: [address] },
+    ]);
+    // And keeps saying so, the way a punch hint does. Every one of B's own
+    // packets puts the address right again, so one claim proves nothing: it
+    // has to lose each time, with B's traffic right behind it.
+    const markers = Array.from({ length: 20 }, (_, index) => 100 + index);
+    for (const marker of markers) {
+      victim.sock.punchNow(liar.config.nodeKey, [address]);
+      talk(b, victim, marker);
+      await Bun.sleep(5);
+    }
+
+    await waitFor(() =>
+      markers.every((marker) => victim.wg.received.some((packet) => packet[63] === marker)),
+    );
+    const asLiar = markers.filter((marker) => sourceOf(victim, marker) === handedInAs(victim, liar));
+    expect(asLiar).toEqual([]);
+    expect(sourceOf(victim, 100)).toBe(handedInAs(victim, b));
+  });
+
+  test("an address named by two peers goes to the one that answers from it", async () => {
+    const victim = await makeNode();
+    const b = await makeNode();
+    const liar = await makeNode();
+    const address = { ip: "127.0.0.1", port: b.sock.port };
+    // Named by both before either was heard from; the liar is merged last.
+    await victim.sock.setPeers([
+      { ...b.config, candidates: [address] },
+      { ...liar.config, candidates: [address] },
+    ]);
+    await b.sock.setPeers([{ ...victim.config, candidates: [{ ip: "127.0.0.1", port: victim.sock.port }] }]);
+    victim.sock.enableProbing();
+    b.sock.enableProbing();
+    talk(victim, b);
+    await waitFor(() => victim.sock.status().find((peer) => peer.best));
+
+    talk(b, victim, 78);
+    await waitFor(() => victim.wg.received.some((packet) => packet[63] === 78));
+    expect(sourceOf(victim, 78)).toBe(handedInAs(victim, b));
   });
 
   test("ignores a disco packet sealed with the wrong key", async () => {

@@ -613,8 +613,32 @@ export class MagicSock {
       if (!peer.paths.has(address)) {
         peer.paths.set(address, { key: address, endpoint, viaRelay: false, learned });
       }
-      this.byAddress.set(address, peer);
+      this.claim(address, peer, false);
     }
+  }
+
+  /**
+   * Notes whose packets the ones from this address are.
+   *
+   * WireGuard traffic carries no name this layer can read, so it is told apart
+   * by where it comes from -- and where a peer is, is mostly the peer's own
+   * word: the candidates it announces, or an address one of its packets
+   * claims to come from. Taking that word over an address somebody else is
+   * answering from would let any member of the wave name another's address
+   * and have that peer's traffic handed to the wrong tunnel, which ends it.
+   *
+   * So only an answer moves an address that is in use: a pong to a ping sent
+   * to exactly that address is something only the peer behind it can produce.
+   * A claim without one takes the address while nobody is answering from it,
+   * and loses it again to whoever does.
+   */
+  private claim(address: string, peer: Peer, answered: boolean): void {
+    const holder = this.byAddress.get(address);
+    if (!answered && holder && holder !== peer) {
+      const held = holder.paths.get(address);
+      if (held?.lastPongAt !== undefined && this.now() - held.lastPongAt <= PATH_TIMEOUT_MS) return;
+    }
+    this.byAddress.set(address, peer);
   }
 
   /**
@@ -712,7 +736,7 @@ export class MagicSock {
         peer.paths.set(address, path);
         this.log(`learned ${address} for ${peer.config.nodeKey.slice(0, 8)} from an inbound packet`);
       }
-      this.byAddress.set(address, peer);
+      this.claim(address, peer, false);
       this.onDiscoPacket(data, peer, path);
       return;
     }
@@ -762,6 +786,9 @@ export class MagicSock {
       const sample = this.now() - pending.sentAt;
       pending.path.rttMs = smoothRtt(pending.path.rttMs, sample);
       pending.path.lastPongAt = this.now();
+      // Back from the very address it was sent to: that address is this peer's,
+      // whoever else said it was theirs (see claim).
+      if (path === pending.path && !path.viaRelay) this.claim(path.key, peer, true);
       this.selectBest(peer);
       // The peer tells us how it saw us; that is a candidate for our own list.
       if (message.observed.port !== 0) this.rememberReflexive(message.observed);
