@@ -8,6 +8,36 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.22.0 (05.12.2026)
+
+*Stabile Version – enthält alles aus v0.22.0-develop.1 bis develop.5 und dazu die Fehlerbehebungen aus der Sicherheitsprüfung.*
+
+### Neue Funktionen (gegenüber v0.21.0)
+
+- **Management-API mit Service-Token:** Mitglieder, ACL-Gruppen und Pre-Auth-Keys eines Waves lassen sich von einem externen Dienst verwalten, ohne Web-Sitzung. Tokens je Wave in der Weboberfläche oder mit `wave-admin service-token`. Beschreibung: `docs/MANAGEMENT-API.md`. *(seit develop.2, Pre-Auth-Keys seit develop.3, Einschränkungen seit develop.4)*
+- **Wave-Vorauswahl bei `login`** und **`wave install --no-tray` / `--json`** für Desktop-Launcher. *(seit develop.1)*
+- **Daemon ohne Administratorrechte bedienen (macOS, Windows)** über die Gruppe `wave`; Updates und Update-Einstellungen bleiben Administratoren vorbehalten. *(seit develop.1)*
+
+### Entfernt
+
+- **`wave cert --hook`** gibt es nicht mehr; Dienste lädt man über eine systemd-Path-Unit bzw. `WatchPaths` (launchd) auf `fullchain.pem` neu. *(seit develop.5)*
+
+### Sicherheit und Fehlerbehebungen
+
+- **Netzkarten werden strenger geprüft:** Ein Gerät nimmt nur eine Netzkarte an, die für es selbst ausgestellt ist, und keine ältere als die zuletzt angewandte. Als Routen werden nur einzelne Wave-Adressen übernommen, nie ganze Netze. Filterregeln enthalten nur noch Adressbereiche und können keine Befehle in Firewall-Skripte schreiben. Gilt auch für iOS und Android.
+- **Kein fremder Peer kann den Verkehr eines anderen übernehmen:** Eine Adresse, von der ein Peer gerade antwortet, wechselt nur nach einer bestätigten Antwort den Besitzer.
+- **Daemon, Relay und Control-Server stürzen nicht mehr über fehlerhafte Eingaben ab** (überlange DNS-Namen, kaputte WebSocket-Nachrichten).
+- **Zertifikatsnamen** müssen gültige DNS-Namen sein; sie werden nicht mehr ungeprüft zu Verzeichnispfaden.
+- **Anmeldung:** Fremde Seiten können keine Formulare mehr im Namen eines angemeldeten Browsers absenden. Weiterleitungen nach der Anmeldung verlassen den Server nicht mehr. Passwort- und Code-Versuche werden auch bei gleichzeitigen Anfragen korrekt gezählt.
+- **Hinter einem Reverse Proxy** unterscheidet der Server Clients jetzt über `X-Forwarded-For`, aber nur von den in `WAVE_TRUSTED_PROXIES` genannten Proxys. **Betreiber:** Variable setzen, sonst teilen sich alle Clients eine Drossel (der Server warnt beim Start).
+- **Entfernte Mitglieder** werden sofort vom Control-Server getrennt, nicht erst beim nächsten Herzschlag.
+- **Einladungslinks** legen kein bestätigtes Konto mehr an; die Adresse muss später nachgewiesen werden.
+- **Geteilter Pier:** Kein Wave kann eine Domain unter der Zone des geteilten Piers als eigenen Suffix wählen.
+- **Windows:** Task-Definitionen und PID-Dateien liegen neben dem Binary unter `Program Files\wave`, nicht mehr unter ProgramData. Das Tray öffnet nur noch `http(s)`-Links und nicht mehr über `cmd`.
+- **Releases** entstehen nur noch aus Commits auf `main`.
+
+---
+
 ## 🔬 Development v0.22.0-develop.5 (04.12.2026)
 
 ### Entfernt
