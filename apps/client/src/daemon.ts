@@ -1377,7 +1377,16 @@ export class Daemon {
     const reply = (message: unknown) => socket.write(encodeMessage(message));
     const refusal = (said: Notice) => ({ type: "error", message: englishText(said), notice: said });
 
-    const parsed = Request.safeParse(JSON.parse(line));
+    // A line that is not JSON is an unknown command like any other. Thrown
+    // from here it would be a rejection nobody handles -- `handle` is not
+    // awaited -- and anyone allowed on the socket could end the daemon with it.
+    let json: unknown;
+    try {
+      json = JSON.parse(line);
+    } catch {
+      json = null;
+    }
+    const parsed = Request.safeParse(json);
     if (!parsed.success) {
       reply(refusal(notice("unknown-command")));
       return;

@@ -88,16 +88,30 @@ export class RelayClient {
   }
 
   private onHandshake(raw: string): void {
-    const parsed = RelayHandshake.safeParse(JSON.parse(raw));
+    // The relay is the least trusted party a node talks to. Text that is not
+    // JSON, or a key that is not a key, must not be an exception in a message
+    // listener: that ends the daemon.
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const parsed = RelayHandshake.safeParse(json);
     if (!parsed.success) return;
     const message = parsed.data;
 
     if (message.t === "challenge") {
-      const token = open(
-        sharedKey(this.options.discoPrivateKey, message.relayKey),
-        Buffer.from(message.nonce, "base64"),
-        Buffer.from(message.box, "base64"),
-      );
+      let token: Uint8Array | null;
+      try {
+        token = open(
+          sharedKey(this.options.discoPrivateKey, message.relayKey),
+          Buffer.from(message.nonce, "base64"),
+          Buffer.from(message.box, "base64"),
+        );
+      } catch {
+        token = null;
+      }
       if (!token) {
         this.log("relay challenge could not be opened");
         this.socket?.close();

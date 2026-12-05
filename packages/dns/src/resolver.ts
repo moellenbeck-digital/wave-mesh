@@ -276,20 +276,29 @@ export async function startDnsServer(options: DnsServerOptions): Promise<DnsServ
     socket: {
       async data(socket, data, port, address) {
         queries++;
-        const packet = new Uint8Array(data);
-        const decision = resolve(packet, config);
-        if (decision.kind === "drop") return;
+        // Whatever a query does to the code below, it must not leave this
+        // handler: it is async, nothing awaits it, and a rejection here is
+        // the end of the process this resolver lives in. Under Linux and
+        // Windows it listens on the tunnel address, so the query may be any
+        // peer's.
+        try {
+          const packet = new Uint8Array(data);
+          const decision = resolve(packet, config);
+          if (decision.kind === "drop") return;
 
-        if (decision.kind === "answer") {
-          send(socket, decision.packet, port, address);
-          return;
-        }
-        for (const nameserver of decision.nameservers) {
-          const answer = await forward(packet, nameserver);
-          if (answer) {
-            send(socket, answer, port, address);
+          if (decision.kind === "answer") {
+            send(socket, decision.packet, port, address);
             return;
           }
+          for (const nameserver of decision.nameservers) {
+            const answer = await forward(packet, nameserver);
+            if (answer) {
+              send(socket, answer, port, address);
+              return;
+            }
+          }
+        } catch (error) {
+          log(`dns query dropped: ${error instanceof Error ? error.message : String(error)}`);
         }
       },
       error: (_socket, error) =>

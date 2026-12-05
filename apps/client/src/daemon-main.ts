@@ -88,6 +88,13 @@ export async function runDaemon(values: DaemonArgs): Promise<void> {
     socketUser: process.env.WAVE_SOCKET_USER || undefined,
   });
 
+  // The daemon holds every wave of this machine; one handler that throws must
+  // not take them all down, least of all on input from the network or the
+  // socket. Each handler catches what it expects; this is for the rest --
+  // logged, so it gets fixed, and survived.
+  process.on("uncaughtException", (error) => console.error("uncaught exception:", error));
+  process.on("unhandledRejection", (reason) => console.error("unhandled rejection:", reason));
+
   await startDaemon(daemon);
   // A build on trial proves itself by reaching a control server. With nothing
   // to connect to there is nothing it could prove, and nothing it can break.

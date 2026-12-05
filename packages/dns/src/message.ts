@@ -20,6 +20,7 @@ export type ResponseCode = (typeof ResponseCode)[keyof typeof ResponseCode];
 
 const CLASS_IN = 1;
 const MAX_NAME_LENGTH = 255;
+const MAX_LABEL_LENGTH = 63;
 const POINTER_MASK = 0xc0;
 
 export interface Question {
@@ -79,10 +80,23 @@ function decodeName(packet: Uint8Array, offset: number): { value: string; next: 
     if ((size & POINTER_MASK) === POINTER_MASK) return null;
     cursor++;
     if (size === 0) break;
+    // The two high bits are 00 for a label, so 63 is as long as one gets. The
+    // values in between were let through, and such a name cannot be written
+    // back into an answer: `encodeName` threw, in a handler nothing catches,
+    // and one query from a peer ended the daemon.
+    if (size > MAX_LABEL_LENGTH) return null;
 
     length += size + 1;
     if (length > MAX_NAME_LENGTH || cursor + size > packet.length) return null;
-    labels.push(new TextDecoder().decode(packet.subarray(cursor, cursor + size)));
+    let label: string;
+    try {
+      // Fatal, for the same reason: bytes that are not UTF-8 would decode to
+      // replacement characters, which encode longer than what was read.
+      label = new TextDecoder("utf-8", { fatal: true }).decode(packet.subarray(cursor, cursor + size));
+    } catch {
+      return null;
+    }
+    labels.push(label);
     cursor += size;
   }
   return { value: labels.join("."), next: cursor };
@@ -93,7 +107,7 @@ function encodeName(name: string): Uint8Array {
   const bytes: number[] = [];
   for (const label of labels) {
     const encoded = new TextEncoder().encode(label);
-    if (encoded.length > 63) throw new Error(`label too long: ${label}`);
+    if (encoded.length > MAX_LABEL_LENGTH) throw new Error(`label too long: ${label}`);
     bytes.push(encoded.length, ...encoded);
   }
   bytes.push(0);

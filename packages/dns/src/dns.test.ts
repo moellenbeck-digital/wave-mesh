@@ -111,6 +111,17 @@ describe("query parsing", () => {
     expect(decodeQuery(query("a.b").subarray(0, 14))).toBeNull();
   });
 
+  test("rejects a label longer than a label can be, and one that is not text", () => {
+    // 64 to 191 are neither a length nor a pointer. Read as a length, such a
+    // name could not be written back into the answer, and that threw.
+    expect(decodeQuery(query(`${"a".repeat(64)}.rl.wave.example.com`))).toBeNull();
+    expect(decodeQuery(query(`${"a".repeat(63)}.rl.wave.example.com`))).not.toBeNull();
+    const notText = query("xx.rl.wave.example.com");
+    notText[13] = 0xff;
+    notText[14] = 0xfe;
+    expect(decodeQuery(notText)).toBeNull();
+  });
+
   test("rejects a response, which is not ours to answer", () => {
     const packet = query("laptop.rl.wave.example.com");
     new DataView(packet.buffer).setUint16(2, 0x8180);
@@ -260,6 +271,50 @@ describe("server", () => {
     expect(answer).not.toBeNull();
     expect(readAnswers(answer as Uint8Array).records).toHaveLength(1);
     expect(server.queries()).toBe(1);
+  });
+
+  test("a query it cannot answer does not end the process it runs in", async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    cleanup.push(() => {
+      process.off("unhandledRejection", onRejection);
+    });
+    const server = await startDnsServer({ address: "127.0.0.1", port: 0, config });
+    cleanup.push(() => server.close());
+
+    // In the zone, and in the reverse zone: both used to be echoed back.
+    expect(await ask(server, query(`${"a".repeat(64)}.rl.wave.example.com`), 200)).toBeNull();
+    expect(await ask(server, query(`${"a".repeat(64)}.77.10.in-addr.arpa`, RecordType.PTR), 200)).toBeNull();
+
+    // Still answering, and nothing was thrown past the handler.
+    expect(await ask(server, query("laptop.rl.wave.example.com"))).not.toBeNull();
+    expect(rejections).toEqual([]);
+  });
+
+  test("even a resolver that throws is survived", async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    cleanup.push(() => {
+      process.off("unhandledRejection", onRejection);
+    });
+    const dropped: string[] = [];
+    const server = await startDnsServer({
+      address: "127.0.0.1",
+      port: 0,
+      config,
+      log: (line) => dropped.push(line),
+      forward: async () => {
+        throw new Error("upstream fell over");
+      },
+    });
+    cleanup.push(() => server.close());
+
+    expect(await ask(server, query("host.corp.example.com"), 200)).toBeNull();
+    expect(await ask(server, query("laptop.rl.wave.example.com"))).not.toBeNull();
+    expect(dropped.some((line) => line.includes("upstream fell over"))).toBe(true);
+    expect(rejections).toEqual([]);
   });
 
   test("picks up a changed netmap without restarting", async () => {

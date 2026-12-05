@@ -142,7 +142,14 @@ export class ControlSocket {
   }
 
   private async onMessage(raw: string): Promise<void> {
-    const parsed = ServerMessage.safeParse(JSON.parse(raw));
+    // Not JSON is not a message; dropped, not thrown where nothing catches it.
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const parsed = ServerMessage.safeParse(json);
     if (!parsed.success) return;
     const message = parsed.data;
 
