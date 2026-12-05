@@ -5,6 +5,7 @@ import { type AccountMessages, accountMessages } from "@/i18n/account";
 import { type AppMessages, appMessages, providerName } from "@/i18n/app";
 import { fetchAuthOptions, fetchMe } from "@/lib/control";
 import { getLocale } from "@/lib/i18n";
+import { safeNext } from "@/lib/next";
 
 /** The codes the control server redirects back with, never its own wording. */
 const ERRORS: Record<string, (t: AppMessages, a: AccountMessages) => string> = {
@@ -13,12 +14,6 @@ const ERRORS: Record<string, (t: AppMessages, a: AccountMessages) => string> = {
   // The second step timed out or ran out of guesses: the password again.
   expired: (_t, a) => a.loginExpired,
 };
-
-/** Only relative paths, so a crafted link cannot bounce the user off-site. */
-function safeNext(value: string | undefined): string | undefined {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return undefined;
-  return value;
-}
 
 export default async function LoginPage({
   searchParams,

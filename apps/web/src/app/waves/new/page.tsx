@@ -4,10 +4,7 @@ import { appMessages } from "@/i18n/app";
 import { rich } from "@/i18n/rich";
 import { fetchMe } from "@/lib/control";
 import { getLocale } from "@/lib/i18n";
-
-/** Only relative paths, so a crafted link cannot bounce the user off-site. */
-const safeNext = (value: string | undefined): string | undefined =>
-  value?.startsWith("/") && !value.startsWith("//") ? value : undefined;
+import { safeNext } from "@/lib/next";
 
 /**
  * Wo ein Wave entsteht. Die Domain wird hier gefragt und nicht vergeben: unter
