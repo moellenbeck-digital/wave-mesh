@@ -41,9 +41,11 @@ ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
 ENV WAVE_CONTROL_URL=http://127.0.0.1:8080
 
 # The standalone output is a server plus exactly the modules it traced; static
-# assets are not part of it and have to be laid back in beside it.
+# assets are not part of it and have to be laid back in beside it -- the build's
+# chunks and public/ (the wordmark), which without this line is a 404.
 COPY --from=build /app/apps/web/.next/standalone ./
 COPY --from=build /app/apps/web/.next/static apps/web/.next/static
+COPY --from=build /app/apps/web/public apps/web/public
 
 USER bun
 EXPOSE 3000
