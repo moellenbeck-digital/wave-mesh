@@ -26,7 +26,7 @@ import {
   VERSION,
 } from "@wave/ipc";
 import { ControlClient } from "./api.ts";
-import { certPaths, dueCertificates, issueCertificate, namesOf } from "./certs.ts";
+import { certPaths, dueCertificates, isCertName, issueCertificate, namesOf } from "./certs.ts";
 import { up as bringUp, type EngineOptions, newerTunnel, type Tunnel } from "./engine.ts";
 import {
   chooseCertificate,
@@ -1205,12 +1205,16 @@ export class Daemon {
   async certs(): Promise<CertificateStatus[]> {
     const profiles = await this.sync();
     return profiles.flatMap((profile) =>
-      profile.certs.map((record) => ({
-        profileId: profileKey(profile),
-        controlUrl: profile.controlUrl,
-        ...record,
-        ...certPaths(this.options.statePath, record.name),
-      })),
+      // A record whose name is no name has no place a certificate could be;
+      // left out, so that one such entry does not take the whole list with it.
+      profile.certs
+        .filter((record) => isCertName(record.name))
+        .map((record) => ({
+          profileId: profileKey(profile),
+          controlUrl: profile.controlUrl,
+          ...record,
+          ...certPaths(this.options.statePath, record.name),
+        })),
     );
   }
 

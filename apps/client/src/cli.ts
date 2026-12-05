@@ -849,14 +849,16 @@ async function main(): Promise<number> {
   }
 
   if (command === "certs") {
-    const { certPaths } = await import("./certs.ts");
+    const { certPaths, isCertName } = await import("./certs.ts");
     printCertificates(
       (await loadProfiles(values.state)).flatMap((profile) =>
-        profile.certs.map((record) => ({
-          controlUrl: profile.controlUrl,
-          ...record,
-          ...certPaths(values.state, record.name),
-        })),
+        profile.certs
+          .filter((record) => isCertName(record.name))
+          .map((record) => ({
+            controlUrl: profile.controlUrl,
+            ...record,
+            ...certPaths(values.state, record.name),
+          })),
       ),
     );
     return 0;

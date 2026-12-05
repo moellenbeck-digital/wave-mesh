@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPair, leafOf } from "@wave/crypto";
-import { certPaths, dueCertificates, issueCertificate } from "../src/certs.ts";
+import { certPaths, dueCertificates, isCertName, issueCertificate } from "../src/certs.ts";
 import type { DsmPaths } from "../src/dsm.ts";
 import { loadProfiles, type Profile, saveProfiles } from "../src/state.ts";
 import { type FakeControl, fakeControl } from "./fake-control.ts";
@@ -48,9 +48,56 @@ describe("where a certificate lands", () => {
     expect(paths.keyPath).toBe("/var/lib/wave/certs/laptop.wave.example.com/key.pem");
     expect(paths.chainPath).toBe("/var/lib/wave/certs/laptop.wave.example.com/fullchain.pem");
   });
+
+  test("a wildcard under a name without the star", () => {
+    expect(certPaths("/var/lib/wave/state.json", "*.wave.example.com").dir).toBe(
+      "/var/lib/wave/certs/wildcard.wave.example.com",
+    );
+  });
+
+  test("never outside certs/: a name is a DNS name or it is refused", () => {
+    // The daemon writes as root, and the name comes over a socket ordinary
+    // accounts may use.
+    for (const name of [
+      "../../../../etc/logrotate.d",
+      "..",
+      ".",
+      "",
+      "a/b",
+      "a\\b",
+      "/etc/cron.d",
+      "a..b",
+      ".hidden",
+      "x.*.example.com",
+      "*.",
+      "name\n",
+      "a b.example.com",
+      "C:evil",
+    ]) {
+      expect(isCertName(name)).toBe(false);
+      expect(() => certPaths("/var/lib/wave/state.json", name)).toThrow("not a name");
+    }
+    for (const name of ["laptop", "Laptop.Wave.example.com", "_svc.a-b.example.com", "*.wave.example.com"]) {
+      expect(isCertName(name)).toBe(true);
+    }
+  });
 });
 
 describe("asking for one", () => {
+  test("a name that is a path is refused before the server is asked or a file written", async () => {
+    running = fakeControl();
+    const path = await statePath();
+    const profile = profileFor(running.url);
+    await saveProfiles(path, [profile]);
+    const outside = join(path, "..", "..", "wave-escaped");
+
+    await expect(
+      issueCertificate({ statePath: path, profile, names: ["../../wave-escaped"], sleep: async () => {} }),
+    ).rejects.toThrow("not a name");
+    expect(existsSync(outside)).toBe(false);
+    expect(running.ordered).toEqual([]);
+  });
+
   test("writes the chain, keeps the key private and remembers the dates", async () => {
     running = fakeControl();
     const path = await statePath();

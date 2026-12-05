@@ -37,10 +37,29 @@ export interface CertPaths {
  * character in a unix path and an illegal one in a Windows filename, and a
  * directory whose name is a glob is a trap for every script that ever touches
  * it.
+ *
+ * The name has to be a DNS name before it is a directory. It arrives over the
+ * daemon's socket, which ordinary accounts may use, or from a netmap, and the
+ * daemon writes as root: `../../../etc/logrotate.d` would put a file whose
+ * contents the control server chose wherever its author liked.
  */
 export function certPaths(statePath: string, name: string): CertPaths {
+  if (!isCertName(name)) throw new Error(`${JSON.stringify(name)} is not a name a certificate can carry`);
   const dir = join(dirname(statePath), "certs", name.replace(/^\*\./, "wildcard."));
   return { dir, keyPath: join(dir, "key.pem"), chainPath: join(dir, "fullchain.pem") };
+}
+
+const CERT_LABEL = /^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$/i;
+
+/**
+ * A host name as a CA would certify it, with or without one leading `*.`:
+ * dot-separated labels of letters, digits, `-` and `_`. Nothing else has any
+ * business in a request, and nothing else is safe to turn into a path.
+ */
+export function isCertName(name: string): boolean {
+  if (name.length === 0 || name.length > 253) return false;
+  const labels = (name.startsWith("*.") ? name.slice(2) : name).split(".");
+  return labels.every((label) => CERT_LABEL.test(label));
 }
 
 export interface IssueOptions {
@@ -96,6 +115,10 @@ export async function issueCertificate(options: IssueOptions): Promise<CertResul
   const log = options.log ?? (() => {});
   const client = new ControlClient(options.profile);
   const names = await resolveNames(options);
+  // Before anything is asked of the server: the names end up in a request it
+  // signs off on and in the path the answer is written to.
+  const odd = names.find((candidate) => !isCertName(candidate));
+  if (odd !== undefined) throw new Error(`${JSON.stringify(odd)} is not a name a certificate can carry`);
   const name = names[0] as string;
 
   const key = generateCertificateKey();
