@@ -47,8 +47,16 @@ export const runDir = (env: NodeJS.ProcessEnv = process.env): string =>
 export const pidFilePath = (iface: string, env: NodeJS.ProcessEnv = process.env): string =>
   join(runDir(env), `${iface}.pid`);
 
-/** PowerShell single-quoted string; doubling is how a quote escapes itself. */
-export const psQuote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+/**
+ * PowerShell single-quoted string; doubling is how a quote escapes itself.
+ *
+ * All five of them: PowerShell's tokenizer ends such a string at the
+ * typographic quotes (U+2018 to U+201B) as readily as at the plain one, so a
+ * value that only had `'` doubled could still close the string and go on as
+ * script.
+ */
+export const psQuote = (value: string): string =>
+  `'${value.replace(/['\u2018-\u201B]/g, (quote) => quote + quote)}'`;
 
 /**
  * `ConvertTo-Json` emits a bare object for one result and an array for several,

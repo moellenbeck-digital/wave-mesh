@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import type { FilterRule } from "@wave/proto";
+import { type FilterRule, FilterRule as FilterRuleSchema } from "@wave/proto";
 import { nftGate } from "../src/forward-gate.ts";
 import { spawnWithInputFile, unenforcedFilter } from "../src/link.ts";
 import { DarwinLink } from "../src/link-darwin.ts";
@@ -184,6 +184,36 @@ describe("the iptables chain, where there is no nft", () => {
       iptablesFilterRules([{ ...nas, src: ["192.0.2.1/32\n-A INPUT -j ACCEPT"] }], "ip", "mangle"),
     ).toThrow("not an address");
     expect(() => iptablesFilterChain("wave0 -j ACCEPT", [], "ip", "mangle")).toThrow("interface name");
+  });
+});
+
+describe("what the server calls an address", () => {
+  // Each of these would be the server writing the firewall document itself:
+  // a second rule for nft and pf, a second statement for PowerShell.
+  const hostile = [
+    "10.64.0.1/32 } accept\n    drop\n",
+    "fd00::1');Start-Process calc;#",
+    "10.64.0.1/32\npass in quick all",
+  ];
+
+  test("is not taken as a netmap unless it is one", () => {
+    for (const src of hostile) {
+      expect(FilterRuleSchema.safeParse({ ...nas, src: [src] }).success).toBe(false);
+      expect(FilterRuleSchema.safeParse({ ...nas, dst: [src] }).success).toBe(false);
+    }
+    expect(FilterRuleSchema.safeParse(nas).success).toBe(true);
+  });
+
+  test("reaches no backend's document either way", () => {
+    for (const src of hostile) {
+      const rules = [{ ...nas, src: [src] }];
+      expect(() => nftFilterRuleset("wave0", rules)).toThrow("not an address");
+      expect(() => pfAnchorRules("utun7", rules)).toThrow("not an address");
+      expect(() => windowsFirewallScript("wave0", rules)).toThrow("not an address");
+    }
+    expect(() => nftFilterRuleset("wave0", [{ ...nas, dst: [hostile[0] as string] }])).toThrow(
+      "not an address",
+    );
   });
 });
 

@@ -92,6 +92,9 @@ describe("psQuote", () => {
   test("doubles a quote rather than letting it end the string", () => {
     expect(psQuote("wave0")).toBe("'wave0'");
     expect(psQuote("it's")).toBe("'it''s'");
+    // PowerShell ends a single-quoted string at the typographic quotes too.
+    expect(psQuote("x\u2019;calc #")).toBe("'x\u2019\u2019;calc #'");
+    expect(psQuote("\u2018\u201A\u201B")).toBe("'\u2018\u2018\u201A\u201A\u201B\u201B'");
   });
 });
 

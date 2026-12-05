@@ -5,6 +5,19 @@ const records = (...names: string[]) => names.map((name) => ({ name, ipv4: "10.7
 const reverse = ["77.10.in-addr.arpa"];
 
 describe("planDns", () => {
+  test("a suffix that is not a name is left out, wherever it came from", () => {
+    // It becomes a file name on macOS and part of a script on Windows.
+    const routes = [{ suffix: "x\u2019;calc #" }, { suffix: "../../etc" }, { suffix: "Corp.Example.com." }];
+    expect(planDns({ zone: "rolenz-digital.de", records: [], routes, reverse }).suffixes).toEqual([
+      "corp.example.com",
+      "77.10.in-addr.arpa",
+    ]);
+    expect(planDns({ zone: "a b.internal", records: [], routes, reverse })).toEqual({
+      suffixes: ["corp.example.com", "77.10.in-addr.arpa"],
+      names: [],
+    });
+  });
+
   test("a .internal zone is routed whole and searched, as before", () => {
     const plan = planDns({
       zone: "rl.wave.internal",

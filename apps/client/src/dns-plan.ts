@@ -36,13 +36,20 @@ export interface DnsPlanInput {
 const SAFE_NAME = /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/;
 
 export function planDns(input: DnsPlanInput): DnsPlan {
-  const delegated = [...input.routes.map((route) => route.suffix), ...input.reverse];
-
-  if (isReservedZone(input.zone)) {
-    return { suffixes: [input.zone, ...delegated], names: [], search: input.zone };
-  }
+  // Suffixes come from the netmap as free strings and go the same way as the
+  // names below, so they pass the same test: one that does not is left out,
+  // not handed to the system for it to make sense of.
+  const delegated = [...input.routes.map((route) => route.suffix), ...input.reverse]
+    .map(normalizeName)
+    .filter((suffix) => SAFE_NAME.test(suffix));
 
   const zone = normalizeName(input.zone);
+  if (isReservedZone(input.zone)) {
+    return SAFE_NAME.test(zone)
+      ? { suffixes: [zone, ...delegated], names: [], search: zone }
+      : { suffixes: delegated, names: [] };
+  }
+
   const covered = new Set(delegated.map(normalizeName));
   const names = [
     ...new Set(

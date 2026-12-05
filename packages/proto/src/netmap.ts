@@ -152,8 +152,11 @@ export type FilterPorts = z.infer<typeof FilterPorts>;
  * of the services it fronts.
  */
 export const FilterRule = z.looseObject({
-  src: z.array(z.string()),
-  dst: z.array(z.string()),
+  // CIDRs and nothing else: every platform writes these into a firewall
+  // document or a script that runs as root, and a free string there is the
+  // server -- or whoever stands in for it -- writing that document itself.
+  src: z.array(Cidr),
+  dst: z.array(Cidr),
   ports: z.array(FilterPorts),
 });
 export type FilterRule = z.infer<typeof FilterRule>;

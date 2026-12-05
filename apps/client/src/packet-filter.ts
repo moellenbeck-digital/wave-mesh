@@ -46,11 +46,22 @@ const portSet = (ranges: FilterPorts[], proto: "tcp" | "udp"): string | null => 
   return items.length > 0 ? `{ ${[...new Set(items)].join(", ")} }` : null;
 };
 
+/**
+ * Addresses go into documents and scripts that root hands to a firewall;
+ * anything that is not one stays out. The netmap's schema says the same, and
+ * this says it again where the string is written: the rules reach these
+ * functions from more callers than the one that parsed a netmap.
+ */
+function checked(cidr: string): string {
+  if (!/^[0-9a-fA-F:.]+(\/\d{1,3})?$/.test(cidr)) throw new Error(`not an address: ${JSON.stringify(cidr)}`);
+  return cidr;
+}
+
 function ruleLines(rule: FilterRule): string[] {
   const lines: string[] = [];
   for (const fam of ["ip", "ip6"] as const) {
-    const src = rule.src.filter((cidr) => family(cidr) === fam);
-    const dst = rule.dst.filter((cidr) => family(cidr) === fam);
+    const src = rule.src.filter((cidr) => family(cidr) === fam).map(checked);
+    const dst = rule.dst.filter((cidr) => family(cidr) === fam).map(checked);
     if (src.length === 0 || dst.length === 0) continue;
     const match = `${fam} saddr { ${src.join(", ")} } ${fam} daddr { ${dst.join(", ")} }`;
     for (const proto of ["tcp", "udp"] as const) {
@@ -104,12 +115,6 @@ export function nftFilterRuleset(iface: string, rules: FilterRule[] | null): str
 export type FilterTable = "mangle" | "filter";
 
 export const iptablesChainName = (iface: string): string => `WAVE-ACL-${iface}`;
-
-/** Addresses go into a line-based document; anything that is not one stays out. */
-function checked(cidr: string): string {
-  if (!/^[0-9a-fA-F:.]+(\/\d{1,3})?$/.test(cidr)) throw new Error(`not an address: ${JSON.stringify(cidr)}`);
-  return cidr;
-}
 
 export function iptablesFilterRules(rules: FilterRule[], fam: "ip" | "ip6", table: FilterTable): string[] {
   const lines = [
@@ -296,8 +301,14 @@ export function pfAnchorRules(iface: string, rules: FilterRule[]): string {
   ];
   for (const rule of rules) {
     for (const fam of ["ip", "ip6"] as const) {
-      const src = rule.src.filter((cidr) => family(cidr) === fam).map(bare);
-      const dst = rule.dst.filter((cidr) => family(cidr) === fam).map(bare);
+      const src = rule.src
+        .filter((cidr) => family(cidr) === fam)
+        .map(checked)
+        .map(bare);
+      const dst = rule.dst
+        .filter((cidr) => family(cidr) === fam)
+        .map(checked)
+        .map(bare);
       if (src.length === 0 || dst.length === 0) continue;
       const af = fam === "ip" ? "inet" : "inet6";
       for (const proto of ["tcp", "udp"] as const) {
@@ -421,7 +432,9 @@ export function windowsFirewallScript(iface: string, rules: FilterRule[] | null)
   // own addresses, which the interface scope already says.
   const bySource = new Map<string, FilterPorts[]>();
   for (const rule of rules) {
-    for (const src of rule.src) bySource.set(src, [...(bySource.get(src) ?? []), ...rule.ports]);
+    // Checked before anything is quoted: these end up between single quotes
+    // in a script PowerShell runs as SYSTEM.
+    for (const src of rule.src.map(checked)) bySource.set(src, [...(bySource.get(src) ?? []), ...rule.ports]);
   }
 
   for (const v6 of [false, true]) {
