@@ -14,9 +14,11 @@ on:
   push:
     tags: ["v*"]
 
+# Read-only for everything, and each job that publishes asks for what it
+# publishes. The checks and the end-to-end run execute whatever the tagged
+# commit contains; a token that could push images has no business there.
 permissions:
   contents: read
-  packages: write
 
 jobs:
   version:
@@ -28,6 +30,23 @@ jobs:
       tags: ${{ steps.tag.outputs.tags }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The whole history: the next step asks where the tag sits in it.
+          fetch-depth: 0
+
+      # A tag can be put on any commit by anyone who may push one -- a branch
+      # that was never reviewed, or a commit that is on no branch at all. What
+      # comes out of this workflow is signed and offered to every device as an
+      # update, so it is built from main and from nowhere else. Every other
+      # job waits for this one.
+      - name: The tag is on main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} points at ${GITHUB_SHA}, which is not on main. Releases are tagged on main."
+            exit 1
+          fi
 
       - name: Read the tag
         id: tag
@@ -207,6 +226,10 @@ jobs:
     name: ${{ matrix.service }} image
     needs: [version, verify, e2e]
     runs-on: ubuntu-latest
+    permissions:
+      # The one job that pushes to the registry.
+      contents: read
+      packages: write
     strategy:
       matrix:
         # Every image somebody has to run to host a wave. web and connector are
