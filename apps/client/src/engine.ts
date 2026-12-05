@@ -1665,7 +1665,7 @@ export async function enrol(
     );
   }
   const netmapPublicKey = state.netmapPublicKey ?? authorized.netmapPublicKey;
-  const netmap = verifyNetmap(authorized.netmap, netmapPublicKey);
+  const netmap = verifyNetmap(authorized.netmap, netmapPublicKey, state.nodeKey.publicKey);
   // The wave's own name, kept for when it is not running: with several waves
   // at one server, the server's address names all of them.
   const label = netmap.dns.suffix || state.label;
@@ -1817,6 +1817,7 @@ async function start(
   let tunnel: Tunnel | undefined;
   const control = new ControlSocket({
     state,
+    issuedAt: netmap.issuedAt,
     log,
     hello: options.hello,
     onUpdate: options.onUpdate,

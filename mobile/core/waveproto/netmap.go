@@ -180,6 +180,28 @@ func (s SignedNetmap) Verify(pinnedPublicKey string) (Netmap, error) {
 	return netmap, nil
 }
 
+// ErrOtherRecipient is a netmap that verifies but was written for another
+// device.
+var ErrOtherRecipient = errors.New("netmap was issued to another device")
+
+// VerifyFor is Verify plus the check that the netmap is this device's own.
+//
+// The server signs every node's netmap with the same key, so one made for
+// another node -- of this wave or of any other on the server -- verifies just
+// as well, and brings that node's addresses, peers and packet filter with it.
+// The node key is what tells them apart: it is this device's alone, and it is
+// inside what was signed.
+func (s SignedNetmap) VerifyFor(pinnedPublicKey, nodeKey string) (Netmap, error) {
+	netmap, err := s.Verify(pinnedPublicKey)
+	if err != nil {
+		return netmap, err
+	}
+	if netmap.Self.NodeKey != nodeKey {
+		return Netmap{}, ErrOtherRecipient
+	}
+	return netmap, nil
+}
+
 func isIPv6(ip string) bool {
 	for i := 0; i < len(ip); i++ {
 		if ip[i] == ':' {

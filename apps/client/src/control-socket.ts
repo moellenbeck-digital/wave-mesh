@@ -7,7 +7,7 @@ import {
   ServerMessage,
   type UpdateChannel,
 } from "@wave/proto";
-import { verifyNetmap } from "./api.ts";
+import { isStaleNetmap, verifyNetmap } from "./api.ts";
 import type { NodeState } from "./state.ts";
 
 /** What a device says about itself first on every connection (D13). */
@@ -36,6 +36,12 @@ export interface ControlSocketOptions {
   onConnected?: () => void;
   onNetmap: (netmap: Netmap) => void | Promise<void>;
   onDiscoHint: (nodeId: string, candidates: Candidate[]) => void;
+  /**
+   * When the netmap already in use was issued -- the one from enrolment. The
+   * socket refuses anything older, and without this the first message on it
+   * would be taken whatever its age.
+   */
+  issuedAt?: string;
   log?: (message: string) => void;
   /** Reconnect backoff bounds, exposed for tests. */
   minBackoffMs?: number;
@@ -58,9 +64,12 @@ export class ControlSocket {
   private closed = false;
   private backoff: number;
   private timer?: ReturnType<typeof setTimeout>;
+  /** `issuedAt` of the newest netmap handed on; kept across reconnects. */
+  private newest?: string;
 
   constructor(private readonly options: ControlSocketOptions) {
     this.backoff = options.minBackoffMs ?? 500;
+    this.newest = options.issuedAt;
   }
 
   private get log() {
@@ -164,12 +173,17 @@ export class ControlSocket {
 
       let netmap: Netmap;
       try {
-        netmap = verifyNetmap(message.netmap, pinned);
+        netmap = verifyNetmap(message.netmap, pinned, this.options.state.nodeKey.publicKey);
       } catch (error) {
         // A netmap that does not verify is the one case worth shouting about.
         this.log(`rejected netmap: ${error instanceof Error ? error.message : String(error)}`);
         return;
       }
+      if (isStaleNetmap(netmap, this.newest)) {
+        this.log(`ignored a netmap issued ${netmap.issuedAt}, older than the one in use (${this.newest})`);
+        return;
+      }
+      this.newest = netmap.issuedAt;
       try {
         await this.options.onNetmap(netmap);
       } catch (error) {

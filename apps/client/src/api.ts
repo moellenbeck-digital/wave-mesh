@@ -178,15 +178,39 @@ export class ControlClient {
  * A netmap is only trustworthy if it carries a valid signature from the key
  * pinned at enrolment -- otherwise anything that can answer HTTP could hand us
  * fabricated peer keys.
+ *
+ * And only if it was written for this device. The server signs every node's
+ * netmap with the same key, so a netmap made for another node -- of this wave
+ * or of any other on the server -- verifies just as well, and brings that
+ * node's addresses, peers and packet filter with it. The node key is what
+ * tells them apart: it is this device's alone, and it is inside what was
+ * signed.
  */
-export function verifyNetmap(signed: SignedNetmap, pinnedPublicKey: string): Netmap {
+export function verifyNetmap(signed: SignedNetmap, pinnedPublicKey: string, nodeKey: string): Netmap {
   if (signed.keyId !== pinnedPublicKey) {
     throw new Error(`netmap signed by an unexpected key (${signed.keyId})`);
   }
   if (!verify(pinnedPublicKey, canonicalJson(signed.netmap), signed.signature)) {
     throw new Error("netmap signature does not verify");
   }
+  if (signed.netmap.self.nodeKey !== nodeKey) {
+    throw new Error("netmap was issued to another device");
+  }
   return signed.netmap;
+}
+
+/**
+ * Whether a netmap is older than the one in use.
+ *
+ * Signed is not the same as current: an older netmap verifies just as well,
+ * and applied over a newer one it brings back a peer that was removed or a
+ * policy that was tightened since. Compared by when the server issued it, not
+ * by version -- a wave made anew starts its versions again, and every netmap
+ * after that would be refused.
+ */
+export function isStaleNetmap(netmap: Netmap, newest: string | undefined): boolean {
+  if (!newest) return false;
+  return Date.parse(netmap.issuedAt) < Date.parse(newest);
 }
 
 export const currentOs = (): "linux" | "darwin" | "windows" | "other" =>

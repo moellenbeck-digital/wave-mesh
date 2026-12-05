@@ -2,6 +2,7 @@ package waveproto_test
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/moellenbeck-digital/wave-mesh/mobile/core/internal/fixture"
@@ -62,5 +63,21 @@ func TestEndpointFormatting(t *testing.T) {
 	}
 	if got := (waveproto.Endpoint{IP: "fd7a:1::2", Port: 41641}).String(); got != "[fd7a:1::2]:41641" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// Every node's netmap carries the same signature key, so the signature alone
+// does not say whose it is.
+func TestVerifyForRefusesAnotherDevicesNetmap(t *testing.T) {
+	signed, pinned := signedFromFixture(t)
+	netmap, err := signed.Verify(pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signed.VerifyFor(pinned, netmap.Self.NodeKey); err != nil {
+		t.Fatalf("refused the device's own netmap: %v", err)
+	}
+	if _, err := signed.VerifyFor(pinned, "someone-else"); !errors.Is(err, waveproto.ErrOtherRecipient) {
+		t.Fatalf("took a netmap issued to another device: %v", err)
 	}
 }

@@ -41,6 +41,7 @@ function lateServer(handler: Handler) {
         fetch: (request) => {
           const path = new URL(request.url).pathname;
           requests.push(path);
+          nodeKey = nodeKeys.get(`http://127.0.0.1:${port}`) ?? "";
           return handler(path);
         },
       });
@@ -48,10 +49,15 @@ function lateServer(handler: Handler) {
   };
 }
 
+// A netmap has to name the device it goes to. Which one that is follows from
+// the server asked -- several run side by side in one test -- and is set just
+// before its handler runs.
+const nodeKeys = new Map<string, string>();
+let nodeKey = "";
 const authorized = () => ({
   status: "authorized",
   nodeId: "n_1",
-  netmap: signedNetmap(netmapKey),
+  netmap: signedNetmap(netmapKey, { nodeKey }),
   netmapPublicKey: netmapKey.publicKey,
 });
 const pending = () => ({
@@ -66,6 +72,8 @@ async function profileFor(
 ): Promise<{ profile: Profile; statePath: string }> {
   const statePath = join(await mkdtemp(join(tmpdir(), "wave-enrol-")), "state.json");
   let profile = await ensureProfile(statePath, controlUrl);
+  nodeKey = profile.nodeKey.publicKey;
+  nodeKeys.set(controlUrl, nodeKey);
   if (known) {
     profile = { ...profile, netmapPublicKey: netmapKey.publicKey };
     await updateProfile(statePath, controlUrl, { netmapPublicKey: netmapKey.publicKey });

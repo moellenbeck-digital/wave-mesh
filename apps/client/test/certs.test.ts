@@ -144,9 +144,10 @@ describe("asking for one", () => {
 
   test("without a name it takes this device's own, from the netmap", async () => {
     const netmapKey = generateKeyPair("ed25519");
-    running = fakeControl({ netmapKey, dnsName: "renamed-2.wave.example.com" });
+    const nodeKey = generateKeyPair("x25519");
+    running = fakeControl({ netmapKey, dnsName: "renamed-2.wave.example.com", nodeKey: nodeKey.publicKey });
     const path = await statePath();
-    const profile = { ...profileFor(running.url), netmapPublicKey: netmapKey.publicKey };
+    const profile = { ...profileFor(running.url), nodeKey, netmapPublicKey: netmapKey.publicKey };
     await saveProfiles(path, [profile]);
 
     const result = await issueCertificate({ statePath: path, profile });
@@ -170,9 +171,10 @@ describe("asking for one", () => {
 describe("the wave's wildcard", () => {
   test("asks for *.<suffix> and the zone's own name, from the netmap", async () => {
     const netmapKey = generateKeyPair("ed25519");
-    running = fakeControl({ netmapKey });
+    const nodeKey = generateKeyPair("x25519");
+    running = fakeControl({ netmapKey, nodeKey: nodeKey.publicKey });
     const path = await statePath();
-    const profile = { ...profileFor(running.url), netmapPublicKey: netmapKey.publicKey };
+    const profile = { ...profileFor(running.url), nodeKey, netmapPublicKey: netmapKey.publicKey };
     await saveProfiles(path, [profile]);
 
     const result = await issueCertificate({ statePath: path, profile, wildcard: true });

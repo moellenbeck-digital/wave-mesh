@@ -268,7 +268,7 @@ func (s *Socket) onMessage(raw []byte) {
 		if pinned == "" {
 			return
 		}
-		netmap, err := message.Netmap.Verify(pinned)
+		netmap, err := message.Netmap.VerifyFor(pinned, s.options.Identity.NodeKey.PublicKey)
 		if err != nil {
 			// A netmap that does not verify is the one case worth shouting
 			// about.

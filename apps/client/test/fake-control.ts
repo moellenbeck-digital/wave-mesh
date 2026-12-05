@@ -43,7 +43,12 @@ export interface FakeControl {
 
 /** It signs only the netmap: what is being tested here is always the node. */
 export function fakeControl(
-  options: { netmapKey?: ReturnType<typeof generateKeyPair>; dnsName?: string } = {},
+  options: {
+    netmapKey?: ReturnType<typeof generateKeyPair>;
+    dnsName?: string;
+    /** The node key of the device under test: a netmap is only taken by the node it names. */
+    nodeKey?: string;
+  } = {},
 ) {
   const ordered: string[][] = [];
   const orders = new Map<string, string[]>();
@@ -125,7 +130,7 @@ export function fakeControl(
         }
       }
       if (url.pathname === "/v1/netmap" && options.netmapKey) {
-        return Response.json(signedNetmap(options.netmapKey, options.dnsName));
+        return Response.json(signedNetmap(options.netmapKey, options));
       }
       return new Response("not found", { status: 404 });
     },
@@ -140,16 +145,20 @@ export function fakeControl(
  * A netmap for one device, signed the way the control server signs it. Shared
  * with the enrolment tests, which need an answer that verifies.
  */
-export function signedNetmap(netmapKey: ReturnType<typeof generateKeyPair>, dnsName?: string) {
+export function signedNetmap(
+  netmapKey: ReturnType<typeof generateKeyPair>,
+  options: { dnsName?: string; nodeKey?: string; issuedAt?: string } = {},
+) {
   const netmap = {
     version: 1,
     waveId: "w_1",
     self: {
       id: "n_1",
-      nodeKey: generateKeyPair("x25519").publicKey,
+      // Another device's, unless the test says whose: the client refuses that.
+      nodeKey: options.nodeKey ?? generateKeyPair("x25519").publicKey,
       discoKey: generateKeyPair("x25519").publicKey,
       hostname: "laptop",
-      dnsName: dnsName ?? "laptop.wave.example.com",
+      dnsName: options.dnsName ?? "laptop.wave.example.com",
       ipv4: "10.77.0.2",
       ipv6: "fd7a:1:2::2",
       allowedIps: ["10.77.0.2/32"],
@@ -161,7 +170,7 @@ export function signedNetmap(netmapKey: ReturnType<typeof generateKeyPair>, dnsN
     peers: [],
     dns: { suffix: "wave.example.com", resolverAddress: "10.77.0.2", routes: [], upstream: [] },
     relays: [],
-    issuedAt: new Date().toISOString(),
+    issuedAt: options.issuedAt ?? new Date().toISOString(),
   };
   return {
     netmap,

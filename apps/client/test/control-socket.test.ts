@@ -1,8 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPair } from "@wave/crypto";
 import { PLATFORM, VERSION } from "@wave/ipc";
 import { ControlSocket, type UpdateOffer } from "../src/control-socket.ts";
 import type { NodeState } from "../src/state.ts";
+import { signedNetmap } from "./fake-control.ts";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -10,14 +11,16 @@ afterEach(() => {
 });
 
 /** A control server that writes down what it hears and says what it is told to. */
-function fakeServer(reply: unknown) {
+function fakeServer(...replies: unknown[]) {
   const heard: unknown[] = [];
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     fetch: (request, srv) => (srv.upgrade(request) ? undefined : new Response("no", { status: 400 })),
     websocket: {
-      open: (ws) => void ws.send(JSON.stringify(reply)),
+      open: (ws) => {
+        for (const reply of replies) ws.send(JSON.stringify(reply));
+      },
       message: (_ws, message) => void heard.push(JSON.parse(String(message))),
     },
   });
@@ -88,4 +91,63 @@ test("asks for the hello on every connect, so a changed wish goes out", async ()
   socket.hello();
   await waitFor(() => server.heard.length > 1);
   expect(server.heard[1]).toMatchObject({ type: "hello", channel: "insiders" });
+});
+
+describe("a netmap on the socket", () => {
+  const netmapKey = generateKeyPair("ed25519");
+  const nodeKey = generateKeyPair("x25519");
+  const message = (issuedAt: string, to = nodeKey.publicKey) => ({
+    type: "netmap",
+    netmap: signedNetmap(netmapKey, { nodeKey: to, issuedAt }),
+  });
+
+  /** What the socket hands on of these messages, and what it says about the rest. */
+  const taken = async (messages: unknown[], issuedAt?: string) => {
+    // The update comes last: once it is here, every netmap before it was read.
+    const server = fakeServer(...messages, update);
+    const netmaps: string[] = [];
+    const lines: string[] = [];
+    let done = false;
+    const socket = new ControlSocket({
+      state: { ...state(server.url), nodeKey, netmapPublicKey: netmapKey.publicKey },
+      issuedAt,
+      onNetmap: (netmap) => void netmaps.push(netmap.issuedAt),
+      onDiscoHint: () => {},
+      onUpdate: () => {
+        done = true;
+      },
+      log: (line) => lines.push(line),
+    });
+    cleanup.push(() => socket.close());
+    socket.connect();
+    await waitFor(() => done);
+    return { netmaps, lines };
+  };
+
+  test("is refused when it was issued to another device, however well it is signed", async () => {
+    // Every node's netmap carries the same signing key, so the signature
+    // alone would let another node's addresses, peers and policy in.
+    const other = generateKeyPair("x25519").publicKey;
+    const { netmaps, lines } = await taken([message("2026-12-01T10:00:00.000Z", other)]);
+
+    expect(netmaps).toEqual([]);
+    expect(lines.some((line) => line.includes("issued to another device"))).toBe(true);
+  });
+
+  test("is ignored when it is older than the one in use", async () => {
+    // Applied over a newer one it would bring back a peer that was removed.
+    const { netmaps } = await taken([
+      message("2026-12-01T10:00:00.000Z"),
+      message("2026-12-01T09:00:00.000Z"),
+      message("2026-12-01T11:00:00.000Z"),
+    ]);
+
+    expect(netmaps).toEqual(["2026-12-01T10:00:00.000Z", "2026-12-01T11:00:00.000Z"]);
+  });
+
+  test("is ignored when it is older than the one enrolment brought", async () => {
+    const { netmaps } = await taken([message("2026-12-01T09:00:00.000Z")], "2026-12-01T10:00:00.000Z");
+
+    expect(netmaps).toEqual([]);
+  });
 });

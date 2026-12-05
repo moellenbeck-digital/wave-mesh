@@ -37,12 +37,14 @@ describe("up()", () => {
     const control = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
-      fetch: () => {
+      fetch: async (request) => {
         events.push("control server");
+        // The netmap names the device that asked: another one's is refused.
+        const { nodeKey } = (await request.json()) as { nodeKey: string };
         return Response.json({
           status: "authorized",
           nodeId: "n_1",
-          netmap: signedNetmap(netmapKey),
+          netmap: signedNetmap(netmapKey, { nodeKey }),
           netmapPublicKey: netmapKey.publicKey,
         });
       },

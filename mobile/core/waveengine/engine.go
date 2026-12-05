@@ -462,7 +462,7 @@ func (e *Engine) enrol(ctx context.Context, profile *Profile, authKey string) er
 	if profile.NetmapPublicKey != "" && profile.NetmapPublicKey != netmapKey {
 		return errors.New("the control server presented a different netmap signing key than the one pinned at enrolment")
 	}
-	if _, err := signed.Verify(netmapKey); err != nil {
+	if _, err := signed.VerifyFor(netmapKey, profile.NodeKey.PublicKey); err != nil {
 		return err
 	}
 
@@ -581,7 +581,7 @@ func (e *Engine) bringUp(profile Profile) error {
 	// one: the tunnel can be up before the socket is.
 	signed, err := entry.client.Netmap(context.Background())
 	if err == nil {
-		if netmap, err := signed.Verify(profile.NetmapPublicKey); err == nil {
+		if netmap, err := signed.VerifyFor(profile.NetmapPublicKey, profile.NodeKey.PublicKey); err == nil {
 			if err := e.applyNetmap(entry, netmap); err != nil {
 				e.log("[%s] %v", labelOf(profile), err)
 			}

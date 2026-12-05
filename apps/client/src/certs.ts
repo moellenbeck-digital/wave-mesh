@@ -171,7 +171,7 @@ async function resolveNames(options: IssueOptions): Promise<string[]> {
   const profile = options.profile;
   if (!profile.netmapPublicKey) throw new Error("this wave has no pinned key yet — run `wave up` first");
   const signed = await new ControlClient(profile).netmap();
-  const netmap = verifyNetmap(signed, profile.netmapPublicKey);
+  const netmap = verifyNetmap(signed, profile.netmapPublicKey, profile.nodeKey.publicKey);
 
   if (!options.wildcard) return [netmap.self.dnsName];
   // The zone's own name comes with it: a machine that fronts the wildcard
