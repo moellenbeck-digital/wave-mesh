@@ -17,7 +17,7 @@ import { type DnsProvider, PROVIDER_KINDS } from "../dns/provider.ts";
 import { sharedPierMode, underSharedDomain } from "../dns/shared-pier.ts";
 import type { Config } from "../env.ts";
 import { newId } from "../ids.ts";
-import { pierZone } from "../waves/piers.ts";
+import { pierZone, usesSharedZone } from "../waves/piers.ts";
 import { DEFAULT_DNS_BASE } from "../waves/provision.ts";
 
 /**
@@ -128,6 +128,23 @@ export class CertificateService {
     // server's token, everything else with the wave's, and an order is
     // answered by one of them.
     const sharedNames = input.names.filter((name) => underSharedDomain(name, this.config.sharedPier));
+    // The server's token answers for the server's zone, and in that zone a
+    // device has exactly the names it holds in `wave_piers`, of a wave that
+    // was given its random zone there. Decided by the name alone, a wave whose
+    // own suffix lies under the shared domain would get the server to prove
+    // names to the CA that belong to another wave.
+    const held = new Set(
+      usesSharedZone(found.wave, this.config.sharedPier?.domain)
+        ? pierNames.map((name) => name.toLowerCase())
+        : [],
+    );
+    const foreign = sharedNames.filter((name) => !held.has(name.toLowerCase()));
+    if (foreign.length > 0) {
+      return {
+        error: `${foreign.join(", ")} is not a name this device holds in the shared pier's zone`,
+        status: 403,
+      };
+    }
     if (sharedNames.length > 0 && sharedNames.length < input.names.length) {
       return {
         error: `${sharedNames.join(", ")} cannot share a certificate with the wave's own names; ask for them separately`,

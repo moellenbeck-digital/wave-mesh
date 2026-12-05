@@ -69,6 +69,25 @@ function modeFor(ctx: PierDnsContext, waveId: string, zone: string): Promise<Dns
   return loadDnsMode(ctx.db, waveId, ctx.dnsSecret, ctx.http);
 }
 
+/**
+ * Whether a zone under the server's domain is the one the server gave this
+ * wave: its random name, and nothing a wave put together itself.
+ *
+ * Asked before a record is written. Not before one is taken away: that also
+ * happens after the wave's row is gone, and removing a wildcard a wave leaves
+ * behind is the one thing that must still work then.
+ */
+async function ownSharedZone(ctx: PierDnsContext, waveId: string, zone: string): Promise<boolean> {
+  if (!ctx.sharedPier || !underSharedDomain(zone, ctx.sharedPier)) return true;
+  const rows = await ctx.db
+    .select({ sharedPierName: waves.sharedPierName })
+    .from(waves)
+    .where(eq(waves.id, waveId))
+    .limit(1);
+  const own = rows[0]?.sharedPierName;
+  return !!own && zone.toLowerCase() === `${own}.${ctx.sharedPier.domain}`;
+}
+
 /** Points the whole pier zone at the pier. */
 export async function publishPierZone(
   ctx: PierDnsContext,
@@ -77,6 +96,7 @@ export async function publishPierZone(
   const name = wildcardOf(input.zone);
   const records = recordsFor(name, input.host);
   try {
+    if (!(await ownSharedZone(ctx, input.waveId, input.zone))) return { state: "unconfigured", records };
     const mode = await modeFor(ctx, input.waveId, input.zone);
     if (!mode) return { state: "unconfigured", records };
     if (mode.kind === "manual") return { state: "manual", records };

@@ -1002,7 +1002,9 @@ async function main(): Promise<never> {
     let dnsSuffix: string;
     try {
       name = normaliseWaveName(rawName);
-      dnsSuffix = normaliseDnsSuffix(rawDomain ?? `${name}.${DEFAULT_DNS_BASE}`);
+      dnsSuffix = normaliseDnsSuffix(rawDomain ?? `${name}.${DEFAULT_DNS_BASE}`, {
+        sharedPierDomain: config.sharedPier?.domain,
+      });
     } catch (err) {
       return done(1, err instanceof Error ? err.message : String(err));
     }
@@ -1022,7 +1024,9 @@ async function main(): Promise<never> {
     const [selector, domain] = rest;
     if (!domain) return done(1, usage);
     const target = await wave(selector);
-    const updated = await setWaveDomain(db, target.id, domain);
+    const updated = await setWaveDomain(db, target.id, domain, {
+      sharedPierDomain: config.sharedPier?.domain,
+    });
     if (!updated) return done(1, m.noWaveMatches(selector ?? ""));
     if ("conflict" in updated) {
       return done(

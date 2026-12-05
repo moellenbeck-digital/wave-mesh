@@ -1,6 +1,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { nodes, users, waveBilling, waveMembers, wavePiers, waves } from "../db/schema.ts";
+import { overlapsSharedDomain } from "../dns/shared-pier.ts";
 import { newId } from "../ids.ts";
 import { allocatePrefix, ContainerFullError, freeBlocks } from "../net/addressing.ts";
 import { invitesFor } from "./invites.ts";
@@ -75,10 +76,16 @@ const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+
  */
 export class InvalidInputError extends Error {
   constructor(
-    readonly kind: "domain" | "wave-name",
+    readonly kind: "domain" | "wave-name" | "reserved-domain",
     readonly input: string,
   ) {
-    super(kind === "domain" ? `not a domain name: ${input}` : `not a wave name: ${input}`);
+    super(
+      kind === "domain"
+        ? `not a domain name: ${input}`
+        : kind === "reserved-domain"
+          ? `${input} belongs to this server's shared pier; a wave needs a domain of its own`
+          : `not a wave name: ${input}`,
+    );
     this.name = "InvalidInputError";
   }
 }
@@ -88,7 +95,7 @@ export class InvalidInputError extends Error {
  * goes -- DNS does not distinguish it and two spellings of one zone would be
  * two waves as far as the unique index is concerned.
  */
-export function normaliseDnsSuffix(input: string): string {
+export function normaliseDnsSuffix(input: string, options: SuffixOptions = {}): string {
   const normalized = input
     .trim()
     .toLowerCase()
@@ -97,7 +104,19 @@ export function normaliseDnsSuffix(input: string): string {
   if (normalized.length > 200 || !DOMAIN.test(normalized)) {
     throw new InvalidInputError("domain", input);
   }
+  if (overlapsSharedDomain(normalized, options.sharedPierDomain)) {
+    throw new InvalidInputError("reserved-domain", normalized);
+  }
   return normalized;
+}
+
+/**
+ * What a suffix is checked against besides its spelling: the domain of the
+ * shared pier (`WAVE_SHARED_PIER_DOMAIN`), which is the server's zone and no
+ * wave's. Every caller that takes a suffix from a person passes it.
+ */
+export interface SuffixOptions {
+  sharedPierDomain?: string;
 }
 
 function slugify(input: string | null): string {
@@ -379,6 +398,7 @@ export async function setWaveDomain(
   db: Database,
   selector: string,
   domain: string,
+  options: SuffixOptions = {},
 ): Promise<
   | { id: string; name: string }
   | { ambiguous: FoundWave[] }
@@ -387,7 +407,7 @@ export async function setWaveDomain(
   | { conflict: "pier"; hostname: string; zone: string }
   | null
 > {
-  const normalized = normaliseDnsSuffix(domain);
+  const normalized = normaliseDnsSuffix(domain, options);
 
   const found = await resolveWave(db, selector);
   if (found === null || isAmbiguous(found)) return found;

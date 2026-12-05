@@ -207,8 +207,12 @@ const en = {
   waveDeniedTitle: (code: string) => denialEn(code)[0],
   waveDeniedBody: (code: string, limit: number, wait: number, used?: number) =>
     denialEn(code, { limit, wait, used })[1],
-  invalidInput: (kind: "domain" | "wave-name", input: string) =>
-    kind === "domain" ? `not a domain name: ${input}` : `not a wave name: ${input}`,
+  invalidInput: (kind: "domain" | "wave-name" | "reserved-domain", input: string) =>
+    kind === "domain"
+      ? `not a domain name: ${input}`
+      : kind === "reserved-domain"
+        ? `${input} belongs to this server's shared pier; a wave needs a domain of its own`
+        : `not a wave name: ${input}`,
   invalid: "Invalid.",
 
   // --- error pages ----------------------------------------------------------
@@ -488,7 +492,11 @@ const de: typeof en = {
   waveDeniedTitle: (code) => denialDe(code)[0],
   waveDeniedBody: (code, limit, wait, used) => denialDe(code, { limit, wait, used })[1],
   invalidInput: (kind, input) =>
-    kind === "domain" ? `kein gültiger Domainname: ${input}` : `kein gültiger Wave-Name: ${input}`,
+    kind === "domain"
+      ? `kein gültiger Domainname: ${input}`
+      : kind === "reserved-domain"
+        ? `${input} gehört zum gemeinsamen Pier dieses Servers; ein Wave braucht eine eigene Domain`
+        : `kein gültiger Wave-Name: ${input}`,
   invalid: "Ungültig.",
 
   notAWaveName: "Das ist kein Wave-Name",

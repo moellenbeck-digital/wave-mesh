@@ -1,14 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { buildAuthorizationHeader, generateKeyPair } from "@wave/crypto";
+import { buildAuthorizationHeader, createCsr, generateCertificateKey, generateKeyPair } from "@wave/crypto";
 import type { Netmap } from "@wave/proto";
 import { eq } from "drizzle-orm";
 import { setPolicy } from "../src/acl/store.ts";
 import { createApp } from "../src/app.ts";
 import { createProviders } from "../src/auth/providers.ts";
-import { checkNames } from "../src/certs/issue.ts";
+import { CertificateService, checkNames } from "../src/certs/issue.ts";
 import type { Database } from "../src/db/client.ts";
 import { nodes, users, waveMembers, waves } from "../src/db/schema.ts";
 import { storeDnsCredential } from "../src/dns/credentials.ts";
+import { overlapsSharedDomain } from "../src/dns/shared-pier.ts";
 import { buildNetmap, netmapVersionOf } from "../src/netmap/build.ts";
 import { createAuthKey } from "../src/waves/auth-keys.ts";
 import { addMember } from "../src/waves/members.ts";
@@ -277,6 +278,103 @@ describe("the shared zone", () => {
     };
     expect(checkNames({ ...input, names: [pierName] })).toBeNull();
     expect(checkNames({ ...input, names: [pierName, "laptop.a.wave.internal"] })?.status).toBe(400);
+  });
+});
+
+describe("the server's zone is no wave's", () => {
+  const noNetwork = (async () => {
+    throw new Error("nothing here may reach a CA or a DNS provider");
+  }) as unknown as typeof fetch;
+
+  const order = (nodeId: string, names: string[]) => {
+    const key = generateCertificateKey();
+    const csrDer = createCsr({ privateKeyPem: key.privateKeyPem, names });
+    return new CertificateService({ db, config, fetch: noNetwork, log: () => {} }).request({
+      nodeId,
+      csrDer: Buffer.from(csrDer),
+      names,
+    });
+  };
+
+  test("a wave cannot take a suffix at or under the shared domain", async () => {
+    for (const suffix of [DOMAIN, `brave-teal-otter.${DOMAIN}`, `a.b.${DOMAIN}`]) {
+      expect(overlapsSharedDomain(suffix, DOMAIN)).toBe(true);
+    }
+    expect(overlapsSharedDomain(`not${DOMAIN}`, DOMAIN)).toBe(false);
+    // Above it is the operator's own domain, and theirs to use.
+    expect(overlapsSharedDomain(DOMAIN.split(".").slice(1).join("."), DOMAIN)).toBe(false);
+    expect(overlapsSharedDomain(OWN_SUFFIX, DOMAIN)).toBe(false);
+    expect(overlapsSharedDomain(`x.${DOMAIN}`, undefined)).toBe(false);
+
+    const jar = await signIn("mallory@example.com");
+    const form = new FormData();
+    form.set("name", "mallory");
+    form.set("suffix", `brave-teal-otter.${DOMAIN}`);
+    const made = await app.request("/waves", {
+      method: "POST",
+      body: form,
+      headers: { cookie: jar.header() },
+    });
+    expect(made.ok).toBe(false);
+    expect(
+      await db
+        .select()
+        .from(waves)
+        .where(eq(waves.dnsSuffix, `brave-teal-otter.${DOMAIN}`)),
+    ).toEqual([]);
+
+    const own = await wave("mallory@example.com", "mallory.example.org", []);
+    const moved = new FormData();
+    moved.set("domain", `brave-teal-otter.${DOMAIN}`);
+    const res = await app.request(`/waves/${own.id}/domain`, {
+      method: "POST",
+      body: moved,
+      headers: { cookie: own.jar.header() },
+    });
+    expect(res.status).toBe(400);
+    const [row] = await db.select().from(waves).where(eq(waves.id, own.id));
+    expect(row?.dnsSuffix).toBe("mallory.example.org");
+  });
+
+  test("a wave that already has such a suffix gets no certificate out of the server's token", async () => {
+    await hosting();
+    // The victim: a name out under its random zone.
+    const victim = await wave("a@example.com", "a.wave.internal", ["laptop"]);
+    await setPierAllowed(db, victim.id, victim.node("laptop").id, true);
+    const res = await signed(victim.machines.laptop as Machine, "POST", "/v1/piers", {
+      name: "app",
+      port: 8443,
+    });
+    const { dnsName } = (await res.json()) as { dnsName: string };
+    const victimZone = dnsName.split(".").slice(1).join(".");
+
+    // Mallory's wave, as a server from before the check may still hold it:
+    // its own suffix is the victim's zone, and a device of hers is called app.
+    const mallory = await wave("mallory@example.com", "mallory.example.org", ["app"]);
+    await db.update(waves).set({ dnsSuffix: victimZone }).where(eq(waves.id, mallory.id));
+
+    const refused = await order(mallory.node("app").id, [dnsName]);
+    expect("error" in refused && refused.status).toBe(403);
+    // Also with her own lock open and the zone turned to "own": names she
+    // puts together under the server's domain are still not hers there.
+    await db
+      .update(nodes)
+      .set({ pierAllowed: true })
+      .where(eq(nodes.id, mallory.node("app").id));
+    const again = await order(mallory.node("app").id, [dnsName]);
+    expect("error" in again && again.status).toBe(403);
+  });
+
+  test("the name a device does hold there is still not refused for that reason", async () => {
+    await hosting();
+    const a = await wave("a@example.com", "a.wave.internal", ["laptop"]);
+    await setPierAllowed(db, a.id, a.node("laptop").id, true);
+    const res = await signed(a.machines.laptop as Machine, "POST", "/v1/piers", { name: "app", port: 8443 });
+    const { dnsName } = (await res.json()) as { dnsName: string };
+
+    const accepted = await order(a.node("laptop").id, [dnsName]);
+    expect("orderId" in accepted).toBe(true);
+    if ("done" in accepted) await accepted.done.catch(() => {});
   });
 });
 

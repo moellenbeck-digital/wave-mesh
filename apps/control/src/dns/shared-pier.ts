@@ -14,6 +14,26 @@ export const underSharedDomain = (name: string, config: SharedPierConfig | undef
   return lower === config.domain || lower.endsWith(`.${config.domain}`);
 };
 
+/**
+ * Whether a wave's own suffix would sit in the shared pier's zone: the domain
+ * itself or anything below it.
+ *
+ * A wave must not have such a suffix. Its devices' own names would then be
+ * names under the server's zone, and a zone only the server writes would be
+ * one a wave gets certificates in -- for the random zone of another wave, if
+ * that is the suffix it picked.
+ *
+ * A suffix *above* the domain is left alone: an operator whose shared pier is
+ * `pier.example.com` may well run a wave on `example.com`. The one name of
+ * such a wave that falls into the zone -- a device called `pier` -- is caught
+ * where certificates are asked for (certs/issue.ts).
+ */
+export const overlapsSharedDomain = (suffix: string, domain: string | undefined): boolean => {
+  if (!domain) return false;
+  const lower = suffix.toLowerCase();
+  return lower === domain || lower.endsWith(`.${domain}`);
+};
+
 export const sharedPierMode = (config: SharedPierConfig, http?: typeof fetch): DnsMode => ({
   kind: "automatic",
   provider: buildProvider(config.provider, config.token, http),

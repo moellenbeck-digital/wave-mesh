@@ -336,10 +336,10 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
         err instanceof InvalidInputError ? `${m.nameError(err.input)} ${m.nameFormat}` : invalidText(m, err);
     }
     try {
-      dnsSuffix = normaliseDnsSuffix(typed.suffix);
+      dnsSuffix = normaliseDnsSuffix(typed.suffix, { sharedPierDomain: config.sharedPier?.domain });
     } catch (err) {
       errors.suffix =
-        err instanceof InvalidInputError
+        err instanceof InvalidInputError && err.kind === "domain"
           ? `${m.domainError(err.input)} ${m.domainFormat}`
           : invalidText(m, err);
     }
@@ -457,7 +457,7 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
     const domain = String(form.get("domain") ?? "");
     let result: Awaited<ReturnType<typeof setWaveDomain>>;
     try {
-      result = await setWaveDomain(db, waveId, domain);
+      result = await setWaveDomain(db, waveId, domain, { sharedPierDomain: config.sharedPier?.domain });
     } catch (err) {
       return page(c, (m) => [m.notADomain, invalidText(m, err)], 400);
     }
