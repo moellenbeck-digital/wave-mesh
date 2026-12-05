@@ -14,7 +14,7 @@ import {
 import type { Database } from "../db/client.ts";
 import type { Config } from "../env.ts";
 import { type Locale, localeOf } from "../i18n.ts";
-import { peerAddress } from "../net/peer.ts";
+import { clientAddress } from "../net/peer.ts";
 import { pageMessages } from "./messages.ts";
 import { safeNext } from "./next.ts";
 
@@ -118,7 +118,7 @@ export function passwordRoutes({ db, config, throttle, codeThrottle, passwordRes
     const email = String(form.get("email") ?? "");
     const password = String(form.get("password") ?? "");
     const next = safeNext(String(form.get("next") ?? "")) ?? "/";
-    const source = peerAddress(c) ?? "unknown";
+    const source = clientAddress(c) ?? "unknown";
 
     if (limiter.blocked(email, source)) {
       if (config.webUrl) return toLoginPage(c, next, "throttled");
@@ -175,7 +175,7 @@ export function passwordRoutes({ db, config, throttle, codeThrottle, passwordRes
     const m = pageMessages(localeOf(c));
     const form = await c.req.formData();
     const code = String(form.get("code") ?? "");
-    const source = peerAddress(c) ?? "unknown";
+    const source = clientAddress(c) ?? "unknown";
     const token = getCookie(c, CHALLENGE_COOKIE);
     const challenge = token ? await readChallenge(db, token) : null;
 

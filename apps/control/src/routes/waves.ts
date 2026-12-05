@@ -31,7 +31,7 @@ import { configureDnsProvider, findDnsCredential, removeDnsCredential } from "..
 import { isAutomaticKind, isProviderKind, PROVIDER_KINDS } from "../dns/provider.ts";
 import type { Config } from "../env.ts";
 import { type Locale, localeOf } from "../i18n.ts";
-import { peerAddress } from "../net/peer.ts";
+import { clientAddress } from "../net/peer.ts";
 import {
   acceptInvite,
   createInvite,
@@ -348,7 +348,7 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
     // On a hosted server every attempt is counted, per user and per address, and
     // a blocked one is told how long to wait (ticket #117). The attempt counts
     // before the decision: a refusal is as much an attempt as a success.
-    const source = peerAddress(c) ?? "unknown";
+    const source = clientAddress(c) ?? "unknown";
     if (policy.hosted) {
       const wait = Math.max(
         throttles.user.retryAfterSeconds(user.id, "wave-create"),
@@ -1346,7 +1346,7 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
     const { userId } = await setPassword(db, invite.email, password, { verified: false });
     const { token: sessionToken, expiresAt } = await createSession(db, userId, {
       userAgent: c.req.header("user-agent") ?? null,
-      ip: c.req.header("x-forwarded-for") ?? null,
+      ip: clientAddress(c) ?? null,
     });
     setSessionCookie(c, config, sessionToken, expiresAt);
 

@@ -29,7 +29,7 @@ import type { Database } from "../db/client.ts";
 import { identities } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { type Locale, localeOf } from "../i18n.ts";
-import { peerAddress } from "../net/peer.ts";
+import { clientAddress } from "../net/peer.ts";
 import type { NetmapHub } from "./control-ws.ts";
 import { type PageMessages, pageMessages } from "./messages.ts";
 
@@ -265,7 +265,7 @@ export function accountLinkRoutes({ db, config, providers, hub, throttle, codeTh
     if (!link || stageOf(link) === "address") return back(c, "expired");
     const form = await c.req.formData().catch(() => null);
     const password = String(form?.get("password") ?? "");
-    const source = peerAddress(c) ?? "unknown";
+    const source = clientAddress(c) ?? "unknown";
     const who = link.email ?? link.id;
 
     if (throttle.blocked(who, source)) return back(c, "throttled");
@@ -366,7 +366,7 @@ export function accountLinkRoutes({ db, config, providers, hub, throttle, codeTh
     // made now -- not carried over from anything B had.
     const session = await createSession(db, result.userId, {
       userAgent: c.req.header("user-agent") ?? null,
-      ip: peerAddress(c) ?? null,
+      ip: clientAddress(c) ?? null,
     });
     setSessionCookie(c, config, session.token, session.expiresAt);
     deleteCookie(c, LINK_COOKIE, { path: "/" });

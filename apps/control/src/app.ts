@@ -35,7 +35,7 @@ import type { Config } from "./env.ts";
 import { localeOf } from "./i18n.ts";
 import { createSmtpMailer, type Mailer } from "./mail.ts";
 import { isWithin } from "./net/addressing.ts";
-import { peerAddress } from "./net/peer.ts";
+import { clientAddress, forwardedClient, peerAddress } from "./net/peer.ts";
 import { sameOrigin } from "./net/same-origin.ts";
 import type { SigningKey } from "./netmap/build.ts";
 import { accountRoutes } from "./routes/account.ts";
@@ -136,10 +136,20 @@ export function createApp({
    * The peer address comes from the socket, never from a header: a forwarded-
    * for header is attacker-controlled unless a trusted proxy sets it.
    */
+  // First of all: who this is from. Everything below that counts per source
+  // or records an address reads it from here (net/peer.ts).
+  app.use("*", async (c, next) => {
+    c.set(
+      "clientAddress" as never,
+      forwardedClient(peerAddress(c), c.req.header("x-forwarded-for"), config.trustedProxies) as never,
+    );
+    await next();
+  });
+
   app.use("/auth/dev/*", async (c, next) => {
     if (config.devAuthFrom.length === 0) return next();
     // No socket address means no way to check, so the restriction holds.
-    if (!isWithin(peerAddress(c) ?? "", config.devAuthFrom)) {
+    if (!isWithin(clientAddress(c) ?? "", config.devAuthFrom)) {
       // Same answer as an unknown provider: no hint that it exists.
       return c.json({ error: "unknown provider" }, 404);
     }
@@ -447,7 +457,7 @@ export function createApp({
 
     const { token, expiresAt } = await createSession(db, userId, {
       userAgent: c.req.header("user-agent") ?? null,
-      ip: c.req.header("x-forwarded-for") ?? null,
+      ip: clientAddress(c) ?? null,
     });
     setSessionCookie(c, config, token, expiresAt);
 

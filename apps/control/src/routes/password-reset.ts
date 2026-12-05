@@ -9,7 +9,7 @@ import { normaliseEmail } from "../email.ts";
 import type { Config } from "../env.ts";
 import { localeOf } from "../i18n.ts";
 import type { Mail, Mailer } from "../mail.ts";
-import { peerAddress } from "../net/peer.ts";
+import { clientAddress } from "../net/peer.ts";
 import { sameOrigin } from "../net/same-origin.ts";
 import { pageMessages } from "./messages.ts";
 import type { SignupThrottles } from "./signup.ts";
@@ -196,7 +196,7 @@ export function passwordResetRoutes({
     const form = await c.req.formData().catch(() => null);
     if (!form) return forgotFail(c, "invalid-email");
     const email = normaliseEmail(String(form.get("email") ?? ""));
-    const source = peerAddress(c) ?? "unknown";
+    const source = clientAddress(c) ?? "unknown";
 
     // Before anything is looked at: a refusal depends on the requests made,
     // not on what the address is.

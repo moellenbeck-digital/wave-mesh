@@ -13,6 +13,7 @@ import type { Database } from "../db/client.ts";
 import { customerAccounts } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { localeOf } from "../i18n.ts";
+import { clientAddress } from "../net/peer.ts";
 import { sameOrigin } from "../net/same-origin.ts";
 import type { NetmapHub } from "./control-ws.ts";
 import { type PageMessages, pageMessages } from "./messages.ts";
@@ -257,7 +258,7 @@ export function billingRoutes({ db, config, hub }: BillingRouteDeps) {
     // prove nothing more.
     const { token, expiresAt } = await createSession(db, redeemed.userId, {
       userAgent: c.req.header("user-agent") ?? null,
-      ip: c.req.header("x-forwarded-for") ?? null,
+      ip: clientAddress(c) ?? null,
     });
     setSessionCookie(c, config, token, expiresAt);
     return c.redirect("/", 303);

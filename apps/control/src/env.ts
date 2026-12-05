@@ -55,6 +55,7 @@ const EnvSchema = z.object({
    * it the login is open to anyone who can reach the port.
    */
   WAVE_DEV_AUTH_FROM: z.string().optional(),
+  WAVE_TRUSTED_PROXIES: z.string().optional(),
   /**
    * The ACME directory certificates are ordered from (D7). Staging by default,
    * on purpose: the production one has rate limits that a mistake burns for a
@@ -287,6 +288,12 @@ export type Config = {
   dnsSecret?: Buffer;
   devAuth: boolean;
   devAuthFrom: string[];
+  /**
+   * IPv4 ranges of the reverse proxies in front of this server. Only from
+   * these is `X-Forwarded-For` believed (net/peer.ts); empty means the socket
+   * address is the client, which is right when nothing stands in front.
+   */
+  trustedProxies: string[];
   secureCookies: boolean;
   /** The zone of the shared pier and who writes it; absent without WAVE_SHARED_PIER_DOMAIN. */
   sharedPier?: SharedPierConfig;
@@ -409,6 +416,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     oidc: parseOidc(raw),
     devAuth,
     devAuthFrom: (raw.WAVE_DEV_AUTH_FROM ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+    trustedProxies: (raw.WAVE_TRUSTED_PROXIES ?? "")
       .split(",")
       .map((entry) => entry.trim())
       .filter(Boolean),

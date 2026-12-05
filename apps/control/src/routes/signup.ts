@@ -20,7 +20,7 @@ import { normaliseEmail } from "../email.ts";
 import type { Config } from "../env.ts";
 import { localeOf } from "../i18n.ts";
 import type { Mailer } from "../mail.ts";
-import { peerAddress } from "../net/peer.ts";
+import { clientAddress } from "../net/peer.ts";
 import { pageMessages } from "./messages.ts";
 
 /**
@@ -200,7 +200,7 @@ export function signupRoutes({ db, config, providers, mailer, throttles }: Signu
     if (!form) return fail(c, "invalid-email");
     const email = normaliseEmail(String(form.get("email") ?? ""));
     const password = String(form.get("password") ?? "");
-    const source = peerAddress(c) ?? "unknown";
+    const source = clientAddress(c) ?? "unknown";
 
     // Before anything is looked at: a refusal depends on the requests made,
     // not on what the address is.

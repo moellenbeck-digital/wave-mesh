@@ -15,6 +15,15 @@ const { db } = createDb(config.databaseUrl);
 const providers = createProviders(config);
 const signingKey = resolveSigningKey(config);
 
+// Said once, at start: behind a proxy and without this, every client is the
+// proxy as far as the throttles are concerned (net/peer.ts).
+if (config.env === "production" && config.trustedProxies.length === 0) {
+  console.warn(
+    "WAVE_TRUSTED_PROXIES is not set: if a reverse proxy stands in front of this server, all clients count as " +
+      "one source for the sign-in and sign-up limits",
+  );
+}
+
 if (providers.size === 0) {
   console.warn("no login providers configured — set GOOGLE_CLIENT_ID/SECRET or WAVE_DEV_AUTH=1");
 }
