@@ -8,6 +8,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.22.1 (05.12.2026)
+
+### Fehlerbehebungen (gegenüber v0.22.0)
+
+- **Logo in der Weboberfläche wieder sichtbar:** Die Wortmarke in der Kopfzeile des Control-Servers wurde als defektes Bild angezeigt, weil das Web-Image die statischen Dateien aus `public/` nicht mitbrachte.
+
+---
+
 ## ✅ Stable v0.22.0 (05.12.2026)
 
 *Stabile Version – enthält alles aus v0.22.0-develop.1 bis develop.5 und dazu die Fehlerbehebungen aus der Sicherheitsprüfung.*
