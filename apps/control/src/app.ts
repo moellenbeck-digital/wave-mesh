@@ -36,6 +36,7 @@ import { localeOf } from "./i18n.ts";
 import { createSmtpMailer, type Mailer } from "./mail.ts";
 import { isWithin } from "./net/addressing.ts";
 import { peerAddress } from "./net/peer.ts";
+import { sameOrigin } from "./net/same-origin.ts";
 import type { SigningKey } from "./netmap/build.ts";
 import { accountRoutes } from "./routes/account.ts";
 import { accountLinkRoutes, accountView } from "./routes/account-link.ts";
@@ -149,6 +150,29 @@ export function createApp({
     const token = readSessionCookie(c);
     c.set("user", token ? await lookupSession(db, token) : null);
     await next();
+  });
+
+  /**
+   * Nothing that changes state is taken from another site's page.
+   *
+   * The forms here are plain POSTs, and what kept a foreign form out was
+   * `SameSite=Lax` on the session cookie alone. That does not hold against a
+   * page on the same registrable domain -- a device of the wave with a name
+   * under it, say -- which could post "make me an admin" with an owner's
+   * cookies, and it never covered the sign-in: a foreign page could sign a
+   * browser into an account of its own choosing. The live device list is in
+   * here too, a websocket that authenticates with the cookie.
+   *
+   * Machines, the management API and the billing API send neither header and
+   * are not judged by this; they prove themselves with a signature or a token.
+   */
+  app.use("*", async (c, next) => {
+    const method = c.req.method;
+    const upgrade = c.req.header("upgrade")?.toLowerCase() === "websocket";
+    const safe = method === "GET" || method === "HEAD" || method === "OPTIONS";
+    if (safe && !upgrade) return next();
+    if (sameOrigin(c, config.baseUrl, { strictOrigin: config.env === "production" })) return next();
+    return c.json({ error: "this request did not come from this server's own pages" }, 403);
   });
 
   app.get("/healthz", (c) => c.json({ ok: true }));
