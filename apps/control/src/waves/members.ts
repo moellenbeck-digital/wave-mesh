@@ -139,6 +139,13 @@ export type RemovalRefusal = "not-a-member" | "owner" | "forbidden";
 export interface Removal {
   /** Devices that went with the membership. */
   removedNodes: number;
+  /**
+   * Which ones, so the caller can cut their control connections. A push to
+   * the wave is not enough: a deleted device gets no netmap, and nothing else
+   * tells its open socket that it is no longer anyone's -- it would keep
+   * receiving the hints peers send each other until it chose to ask.
+   */
+  nodeIds: string[];
 }
 
 /**
@@ -175,7 +182,7 @@ export async function removeMember(
     .set({ netmapVersion: sql`${waves.netmapVersion} + 1` })
     .where(eq(waves.id, waveId));
 
-  return { removedNodes: removed.length };
+  return { removedNodes: removed.length, nodeIds: removed.map((node) => node.id) };
 }
 
 export type RoleChangeRefusal = "not-a-member" | "owner" | "self";

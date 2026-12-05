@@ -110,7 +110,7 @@ describe("adding and removing by hand", () => {
     expect(await removeMember(db, waveId, "owner", await user("grace@example.com"))).toBe("not-a-member");
     // An admin decides about members, the owner about admins.
     expect(await removeMember(db, waveId, "admin", ada)).toBe("forbidden");
-    expect(await removeMember(db, waveId, "owner", ada)).toEqual({ removedNodes: 0 });
+    expect(await removeMember(db, waveId, "owner", ada)).toEqual({ removedNodes: 0, nodeIds: [] });
     expect(await roleOf(db, waveId, ada)).toBeNull();
   });
 

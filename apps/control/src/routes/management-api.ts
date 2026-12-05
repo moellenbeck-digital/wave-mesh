@@ -326,6 +326,8 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
           removedDevices: number | null;
           revokedInvite: boolean;
           pier: Awaited<ReturnType<typeof pierLeaving>>;
+          /** The devices that went, so their control connections can be cut. */
+          nodeIds: string[];
         };
 
     const outcome = await db.transaction(async (tx): Promise<Outcome> => {
@@ -333,6 +335,7 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
       await t.select({ id: waves.id }).from(waves).where(eq(waves.id, waveId)).for("update");
 
       let removedDevices: number | null = null;
+      const nodeIds: string[] = [];
       let pier: Awaited<ReturnType<typeof pierLeaving>> = null;
       const accounts = await accountsAt(t, waveId, email);
       const manager = accounts.find((account) => isManager(account.role));
@@ -345,10 +348,13 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
         // The actor is only ever the target's superior here: the target is a
         // plain member, which any role may remove.
         const removal = await removeMember(t, waveId, "admin", account.id);
-        if (typeof removal === "object") removedDevices = (removedDevices ?? 0) + removal.removedNodes;
+        if (typeof removal === "object") {
+          removedDevices = (removedDevices ?? 0) + removal.removedNodes;
+          nodeIds.push(...removal.nodeIds);
+        }
       }
       const revokedInvite = await revokeInvite(t, waveId, { email });
-      return { kind: "done", removedDevices, revokedInvite, pier };
+      return { kind: "done", removedDevices, revokedInvite, pier, nodeIds };
     });
 
     if (outcome.kind === "protected") {
@@ -372,8 +378,9 @@ export function managementApiRoutes({ db, config, hub, dnsFetch, rateLimit }: Ma
         target: email,
         detail: { removedDevices: outcome.removedDevices },
       });
-      // Their devices are gone from the database; the ones still up learn it
-      // with this push, which is what drops them from everyone's netmap.
+      // Their devices are gone from the database. The ones still connected are
+      // cut off here; the push is what drops them from everyone else's netmap.
+      for (const nodeId of outcome.nodeIds) hub?.disconnect(waveId, nodeId, "node-removed");
       await hub?.broadcast(waveId);
     }
     if (outcome.revokedInvite) {

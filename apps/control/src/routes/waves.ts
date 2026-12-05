@@ -612,8 +612,9 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
     );
 
     await audit(db, waveId, userActor(auth.user), { action: "member.remove", target: c.req.param("userId") });
-    // Their devices are gone from the database; the ones still up learn it
-    // with this push, which is what drops them from everyone's netmap.
+    // Their devices are gone from the database. The ones still connected are
+    // cut off here; the push is what drops them from everyone else's netmap.
+    for (const nodeId of result.nodeIds) hub?.disconnect(waveId, nodeId, "node-removed");
     await hub?.broadcast(waveId);
     return c.redirect("/", 303);
   });
@@ -705,6 +706,7 @@ export function waveRoutes({ db, config, hub, providers, dnsFetch, creationThrot
       pier,
     );
     await audit(db, waveId, userActor(auth.user), { action: "member.leave", target: auth.user.id });
+    for (const nodeId of result.nodeIds) hub?.disconnect(waveId, nodeId, "node-removed");
     await hub?.broadcast(waveId);
     return c.redirect("/", 303);
   });

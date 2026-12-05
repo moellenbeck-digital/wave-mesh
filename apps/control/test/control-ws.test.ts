@@ -6,7 +6,8 @@ import { setPolicy, setTags } from "../src/acl/store.ts";
 import { createApp } from "../src/app.ts";
 import { createProviders } from "../src/auth/providers.ts";
 import type { Database } from "../src/db/client.ts";
-import { nodes } from "../src/db/schema.ts";
+import { nodes, users } from "../src/db/schema.ts";
+import { addMember } from "../src/waves/members.ts";
 import { removeNode } from "../src/waves/nodes.ts";
 import { CookieJar, createTestDb, createWaveAs, type TestDb, testConfig, testSigningKey } from "./helpers.ts";
 
@@ -190,6 +191,57 @@ describe("a device removed while it is connected", () => {
     const logout = await waitFor(() => messages.find((m) => m.type === "logout"));
     expect(logout.type === "logout" && logout.reason).toBe("node-removed");
     expect(await closed.promise).toBe(4404);
+  });
+
+  test("is cut off with its owner: a member who is removed, or who leaves", async () => {
+    const { db, base } = await startServer();
+    const owner = await login(base);
+    const { waveId } = await ids(db, base, owner, "none");
+
+    for (const how of ["removed", "left"] as const) {
+      // A second person in the wave, signed in and with a device of their own.
+      const email = `${how}@example.com`;
+      const jar = new CookieJar();
+      const start = await fetch(`${base}/auth/dev/start`, { redirect: "manual" });
+      jar.absorb(start);
+      const state = new URL(start.headers.get("location") ?? "").searchParams.get("state");
+      jar.absorb(
+        await fetch(`${base}/auth/dev/callback?code=${encodeURIComponent(email)}&state=${state}`, {
+          headers: { cookie: jar.header() },
+          redirect: "manual",
+        }),
+      );
+      const [member] = await db.select().from(users).where(eq(users.email, email));
+      if (!member) throw new Error("no member");
+      await addMember(db, waveId, member.id, "member");
+      const machine = makeMachine(how);
+      await enrol(base, machine, jar);
+
+      const { socket, messages } = connect(base, machine);
+      await waitFor(() => messages.find((m) => m.type === "netmap"));
+      const closed = Promise.withResolvers<number>();
+      socket.addEventListener("close", (event) => closed.resolve(event.code));
+
+      const gone =
+        how === "removed"
+          ? await fetch(`${base}/waves/${waveId}/members/${member.id}/remove`, {
+              method: "POST",
+              headers: { cookie: owner.header() },
+              redirect: "manual",
+            })
+          : await fetch(`${base}/waves/${waveId}/leave`, {
+              method: "POST",
+              headers: { cookie: jar.header() },
+              redirect: "manual",
+            });
+      expect(gone.status).toBe(303);
+
+      // Not at its next heartbeat, which a device that wants to keep
+      // listening simply never sends: now.
+      const logout = await waitFor(() => messages.find((m) => m.type === "logout"));
+      expect(logout.type === "logout" && logout.reason).toBe("node-removed");
+      expect(await closed.promise).toBe(4404);
+    }
   });
 
   test("finds out at its next heartbeat when the shell removed it", async () => {
