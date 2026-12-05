@@ -10,6 +10,7 @@ import {
 import { MagicSock, RelayClient } from "@wave/magicsock";
 import { type Candidate, formatEndpoint, type Netmap } from "@wave/proto";
 import { ControlClient, verifyNetmap } from "./api.ts";
+import { confineNetmap } from "./confine.ts";
 import { ControlSocket, type ControlSocketOptions } from "./control-socket.ts";
 import { dnsFingerprint, planDns } from "./dns-plan.ts";
 import { findTool } from "./install.ts";
@@ -698,7 +699,12 @@ export class Tunnel {
    * Brings WireGuard, addresses and routes in line with the netmap. Every peer
    * gets a loopback endpoint, so a change of path never touches WireGuard.
    */
-  async apply(netmap: Netmap): Promise<ApplyResult> {
+  async apply(signed: Netmap): Promise<ApplyResult> {
+    // Before anything reads it: peers, routes and the filter all come from here.
+    const { netmap, refused } = confineNetmap(signed);
+    if (refused.length > 0) {
+      this.log(`netmap v${netmap.version}: refused ${refused.join(", ")} — not a wave address`);
+    }
     const result: ApplyResult = {
       version: netmap.version,
       peers: 0,

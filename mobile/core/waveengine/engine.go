@@ -841,6 +841,12 @@ func (e *Engine) applyNetmap(entry *wave, netmap waveproto.Netmap) error {
 			issued.Format(time.RFC3339), previous.Format(time.RFC3339))
 	}
 
+	// Before anything reads it: peers and routes both come from here.
+	netmap, refused := netmap.Confine()
+	if len(refused) > 0 {
+		e.log("[%s] refused %s: not a wave address", labelOf(entry.profile), strings.Join(refused, ", "))
+	}
+
 	if conflict := e.conflictWith(entry, netmap); conflict != nil {
 		// Refused rather than repaired: renumbering a wave is the server's
 		// business, and rotating a key is the other node's. The waves already
