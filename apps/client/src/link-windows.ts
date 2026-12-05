@@ -40,9 +40,18 @@ import {
 } from "./link.ts";
 import { windowsFirewallScript } from "./packet-filter.ts";
 
-/** Where we keep the per-interface pid files; ProgramData is the system-wide spot. */
-export const runDir = (env: NodeJS.ProcessEnv = process.env): string =>
-  join(env.PROGRAMDATA ?? "C:\\ProgramData", "wave", "run");
+/** Where `wave install` puts the binary, and what else only administrators may write. */
+export const windowsInstallDir = (env: NodeJS.ProcessEnv = process.env): string =>
+  join(env.PROGRAMFILES ?? "C:\\Program Files", "wave");
+
+/**
+ * Where we keep the per-interface pid files: under the install directory.
+ *
+ * The daemon, as LocalSystem, ends whatever process such a file names. Under
+ * ProgramData, where they used to be, any account could have made the folder
+ * first and kept the right to rewrite them -- and so to choose the process.
+ */
+export const runDir = (env: NodeJS.ProcessEnv = process.env): string => join(windowsInstallDir(env), "run");
 
 export const pidFilePath = (iface: string, env: NodeJS.ProcessEnv = process.env): string =>
   join(runDir(env), `${iface}.pid`);

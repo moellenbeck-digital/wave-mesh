@@ -46,9 +46,10 @@ export function searchPaths(
     // There is no package manager to have put this anywhere standard, so the
     // list is short: next to the binary `wave install` places, and wherever a
     // `go install` would have dropped it.
+    // ProgramData is not on it: every account may write there, and what is
+    // found here is run by the daemon as LocalSystem.
     const roots = [
       join(env.PROGRAMFILES ?? "C:\\Program Files", "wave"),
-      join(env.PROGRAMDATA ?? "C:\\ProgramData", "wave"),
       ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "wave")] : []),
       ...(env.USERPROFILE ? [join(env.USERPROFILE, "go", "bin")] : []),
       ...(env.GOPATH ? [join(env.GOPATH, "bin")] : []),
@@ -107,7 +108,6 @@ export function wintunSearchPaths(
   const roots = [
     selfDir,
     join(env.PROGRAMFILES ?? "C:\\Program Files", "wave"),
-    join(env.PROGRAMDATA ?? "C:\\ProgramData", "wave"),
     ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "wave")] : []),
     ...(env.USERPROFILE ? [join(env.USERPROFILE, "go", "bin")] : []),
     ...(env.GOPATH ? [join(env.GOPATH, "bin")] : []),

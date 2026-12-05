@@ -416,7 +416,12 @@ Sechs Dinge sind dort anders, und jedes hat einen Grund:
   DNS-Konfiguration verweigert, nicht improvisiert.
 - **Der wintun-Adapter gehört dem Prozess, wie ein utun unter macOS.** Es gibt
   kein Kommando, das ihn löscht; `remove()` signalisiert eine PID aus
-  `%PROGRAMDATA%\wave\run\<iface>.pid`. Deshalb läuft wireguard-go dort im
+  `%PROGRAMFILES%\wave\run\<iface>.pid` — **nicht unter ProgramData**: dort
+  darf jedes Konto Ordner anlegen und behält Vollzugriff auf das Angelegte, und
+  der Daemon beendet als LocalSystem, was in der Datei steht. Aus demselben
+  Grund liegen die Task-Definitionen (`wave-daemon.xml`, `wave-tray.xml`) neben
+  dem Binary und nicht mehr in ProgramData, und ProgramData steht nicht mehr in
+  den Suchpfaden für `wireguard.exe`/`wintun.dll`. Deshalb läuft wireguard-go dort im
   Vordergrund — aber **ohne `-f`**: unter Windows forkt es ohnehin nicht, und
   das Flag gibt es dort nicht.
 - **Die UAPI ist eine Named Pipe, kein Socket.** `uapiExchange()` spricht

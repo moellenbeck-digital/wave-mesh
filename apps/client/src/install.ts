@@ -11,6 +11,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { DaemonClient, DEFAULT_SOCKET_PATH, VERSION } from "@wave/ipc";
 import type { UpdateChannel } from "@wave/proto";
+import { windowsInstallDir } from "./link-windows.ts";
 import { t } from "./messages.ts";
 import { defaultStatePath, updateUpdateSettings } from "./state.ts";
 import {
@@ -318,12 +319,22 @@ export const DARWIN_TRAY_PLIST = "/Library/LaunchAgents/net.wave.tray.plist";
  * pipe demands.
  */
 export const WINDOWS_DAEMON_TASK = "wave daemon";
+/**
+ * Where the task definitions are written: beside the binary, under Program
+ * Files, where only administrators and the system may write.
+ *
+ * Not under ProgramData, where they used to be. There every account may create
+ * folders and keeps full control of what it created -- so a standard user who
+ * made `ProgramData\wave` first could swap the definition between this
+ * installer writing it and `schtasks /create` reading it, and the task that
+ * came of it ran their command as LocalSystem.
+ */
 export const windowsTaskDefinition = (env: NodeJS.ProcessEnv = process.env): string =>
-  join(env.PROGRAMDATA ?? "C:\\ProgramData", "wave", "wave-daemon.xml");
+  join(windowsInstallDir(env), "wave-daemon.xml");
 /** The scheduled task that starts the tray in the user's session. */
 export const WINDOWS_TRAY_TASK = "wave tray";
 export const windowsTrayTaskDefinition = (env: NodeJS.ProcessEnv = process.env): string =>
-  join(env.PROGRAMDATA ?? "C:\\ProgramData", "wave", "wave-tray.xml");
+  join(windowsInstallDir(env), "wave-tray.xml");
 
 /**
  * The task definition. Written as a file rather than assembled from schtasks

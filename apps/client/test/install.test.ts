@@ -324,11 +324,11 @@ describe("running it", () => {
     const dir = await mkdtemp(join(tmpdir(), "wave-install-"));
     const self = join(dir, "new-wave.exe");
     await Bun.write(self, "x");
-    // The task definition goes under %PROGRAMDATA%, which on this machine is
-    // not set -- without this the plan writes a literal "C:\ProgramData" into
+    // The task definition goes under %PROGRAMFILES%, which on this machine is
+    // not set -- without this the plan writes a literal "C:\Program Files" into
     // the working directory.
-    const programData = process.env.PROGRAMDATA;
-    process.env.PROGRAMDATA = dir;
+    const programData = process.env.PROGRAMFILES;
+    process.env.PROGRAMFILES = dir;
 
     const messages: string[] = [];
     const code = await install(
@@ -341,8 +341,8 @@ describe("running it", () => {
       },
       (message) => messages.push(message),
     );
-    if (programData === undefined) delete process.env.PROGRAMDATA;
-    else process.env.PROGRAMDATA = programData;
+    if (programData === undefined) delete process.env.PROGRAMFILES;
+    else process.env.PROGRAMFILES = programData;
 
     const said = messages.join("\n");
     expect(code).toBe(1);
@@ -367,8 +367,8 @@ describe("running it", () => {
     await Bun.write(join(source, "wireguard.exe"), "wg");
     await Bun.write(join(source, "wintun.dll"), "dll");
 
-    const programData = process.env.PROGRAMDATA;
-    process.env.PROGRAMDATA = dir;
+    const programData = process.env.PROGRAMFILES;
+    process.env.PROGRAMFILES = dir;
     const messages: string[] = [];
     const code = await install(
       {
@@ -379,8 +379,8 @@ describe("running it", () => {
       async () => ({ code: 0, output: "" }),
       (message) => messages.push(message),
     );
-    if (programData === undefined) delete process.env.PROGRAMDATA;
-    else process.env.PROGRAMDATA = programData;
+    if (programData === undefined) delete process.env.PROGRAMFILES;
+    else process.env.PROGRAMFILES = programData;
 
     expect(code).toBe(0);
     // The daemon runs as LocalSystem and sees neither PATH nor GOPATH, so
@@ -399,9 +399,9 @@ describe("running it", () => {
     await Bun.write(join(source, "new-wave.exe"), "wave");
     await Bun.write(join(source, "wireguard.exe"), "wg");
 
-    const programData = process.env.PROGRAMDATA;
+    const programData = process.env.PROGRAMFILES;
     const wintun = process.env.WAVE_WINTUN_DLL;
-    process.env.PROGRAMDATA = dir;
+    process.env.PROGRAMFILES = dir;
     delete process.env.WAVE_WINTUN_DLL;
     const messages: string[] = [];
     const code = await install(
@@ -413,8 +413,8 @@ describe("running it", () => {
       async () => ({ code: 0, output: "" }),
       (message) => messages.push(message),
     );
-    if (programData === undefined) delete process.env.PROGRAMDATA;
-    else process.env.PROGRAMDATA = programData;
+    if (programData === undefined) delete process.env.PROGRAMFILES;
+    else process.env.PROGRAMFILES = programData;
     if (wintun !== undefined) process.env.WAVE_WINTUN_DLL = wintun;
 
     // Without it wireguard-go starts and then cannot make an adapter, which
@@ -891,14 +891,14 @@ async function windowsFixture() {
   // wireguard-go and wintun.dll are looked up beside the running binary.
   await Bun.write(join(dir, "wireguard.exe"), "x");
   await Bun.write(join(dir, "wintun.dll"), "x");
-  const programData = process.env.PROGRAMDATA;
-  process.env.PROGRAMDATA = dir;
+  const programData = process.env.PROGRAMFILES;
+  process.env.PROGRAMFILES = dir;
   return {
     dir,
     self,
     restore: () => {
-      if (programData === undefined) delete process.env.PROGRAMDATA;
-      else process.env.PROGRAMDATA = programData;
+      if (programData === undefined) delete process.env.PROGRAMFILES;
+      else process.env.PROGRAMFILES = programData;
       void rm(dir, { recursive: true, force: true });
     },
   };
