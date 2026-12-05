@@ -138,6 +138,23 @@ describe("throttle", () => {
     expect(throttle.blocked("other@b.c", "1.2.3.4")).toBe(false);
   });
 
+  test("a try is taken before the guess is checked, so a burst shares the limit", () => {
+    const throttle = new LoginThrottle(3, 1000, () => 0);
+    // Five guesses that all arrive before the first one has been checked.
+    const let_in = [1, 2, 3, 4, 5].map(() => throttle.attempt("a@b.c", "1.2.3.4"));
+    expect(let_in).toEqual([true, true, true, false, false]);
+  });
+
+  test("guesses sent together at the form get the same ten as guesses sent in turn", async () => {
+    await setPassword(db, "robin@example.com", PASSWORD);
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, (_, i) => submit({ email: "robin@example.com", password: `guess ${i}` })),
+    );
+    const statuses = answers.map((res) => res.status);
+    expect(statuses.filter((status) => status === 401)).toHaveLength(10);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(20);
+  });
+
   test("a successful login clears the count", () => {
     const throttle = new LoginThrottle(1, 1000, () => 0);
     throttle.fail("a@b.c", "1.2.3.4");

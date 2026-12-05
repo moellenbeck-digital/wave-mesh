@@ -5,7 +5,7 @@ import { setPassword } from "../src/auth/password.ts";
 import { base32Decode, base32Encode, TOTP_STEP_MS, totp, verifyTotp } from "../src/auth/totp.ts";
 import { disableTwoFactor, hasTwoFactor } from "../src/auth/two-factor.ts";
 import type { Database } from "../src/db/client.ts";
-import { users } from "../src/db/schema.ts";
+import { loginChallenges, users } from "../src/db/schema.ts";
 import { CookieJar, createTestDb, testConfig, testSigningKey } from "./helpers.ts";
 
 /**
@@ -152,6 +152,27 @@ describe("signing in with a second factor", () => {
     const late = await sendCode(jar, freshCode(secret));
     expect(late.status).toBe(401);
     expect(jar.header()).not.toContain("wave_session=");
+  });
+
+  test("wrong codes sent together share the challenge's five tries", async () => {
+    await enable();
+    const { jar } = await login();
+    const answers = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        app.request("/auth/password/2fa", {
+          method: "POST",
+          body: new URLSearchParams({ code: String(100000 + i) }),
+          headers: { "content-type": "application/x-www-form-urlencoded", cookie: jar.header() },
+        }),
+      ),
+    );
+    // Five were looked at; the rest met a challenge that was used up or the
+    // account's own limit, whichever of them arrived first.
+    expect(answers.some((res) => res.headers.getSetCookie().some((c) => c.startsWith("wave_session=")))).toBe(
+      false,
+    );
+    const [challenge] = await db.select().from(loginChallenges);
+    expect(challenge?.attempts).toBe(5);
   });
 
   test("no challenge, no code: the form alone signs nobody in", async () => {

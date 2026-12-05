@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt, inArray, isNull, lt, ne } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type MergeRefusal, moveAccounts } from "../billing/accounts.ts";
 import { DEFAULT_FREE_LIMITS, type FreeLimits } from "../billing/plan.ts";
 import type { Database } from "../db/client.ts";
@@ -359,14 +359,24 @@ export async function proveControlWithCode(
     return { kind: "password-needed" };
   }
 
+  // The try is taken before the code is looked at, and by the database: the
+  // count goes up only while it is below the limit, so guesses sent together
+  // share the five tries instead of each reading the same count first.
+  const taken = await db
+    .update(accountLinks)
+    .set({ codeAttempts: sql`${accountLinks.codeAttempts} + 1` })
+    .where(and(eq(accountLinks.id, link.id), lt(accountLinks.codeAttempts, LINK_CODE_ATTEMPTS)))
+    .returning({ codeAttempts: accountLinks.codeAttempts });
+  const used = taken[0]?.codeAttempts;
+  if (used === undefined) {
+    await db.update(accountLinks).set({ passwordAt: null }).where(eq(accountLinks.id, link.id));
+    return { kind: "password-needed" };
+  }
+
   if (!(await verifySecondFactor(db, link.targetUserId as string, code, now.getTime()))) {
-    await db
-      .update(accountLinks)
-      .set({
-        codeAttempts: link.codeAttempts + 1,
-        passwordAt: link.codeAttempts + 1 >= LINK_CODE_ATTEMPTS ? null : link.passwordAt,
-      })
-      .where(eq(accountLinks.id, link.id));
+    if (used >= LINK_CODE_ATTEMPTS) {
+      await db.update(accountLinks).set({ passwordAt: null }).where(eq(accountLinks.id, link.id));
+    }
     return { kind: "wrong" };
   }
   await db

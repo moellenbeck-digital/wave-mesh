@@ -56,17 +56,15 @@ export function accountRoutes({
     if (!isJson(c)) return c.json({ error: "expected application/json" }, 415);
     if (!user.passwordHash) return c.json({ error: "no-password" }, 409);
     if (!wantsCode) return { user, code: "" };
-    if (limiter.blocked(user.id, "account")) return c.json({ error: "throttled" }, 429);
+    // Taken before the code is checked, not counted after (see `attempt`).
+    if (!limiter.attempt(user.id, "account")) return c.json({ error: "throttled" }, 429);
     const body = (await c.req.json().catch(() => null)) as { code?: unknown } | null;
     const code = typeof body?.code === "string" ? body.code : "";
     return { user, code };
   }
 
-  /** Counts a wrong code against the account, so the throttle above means something. */
-  const wrong = (c: Context, userId: string) => {
-    limiter.fail(userId, "account");
-    return c.json({ error: "invalid-code" }, 400);
-  };
+  /** A wrong code. Its try was taken when it was handed in; a right one gets it back. */
+  const wrong = (c: Context, _userId: string) => c.json({ error: "invalid-code" }, 400);
 
   app.get("/api/me/2fa", async (c) => {
     const user = c.get("user");
@@ -174,6 +172,7 @@ export function accountRoutes({
     if (twoFactor) {
       const code = typeof body?.code === "string" ? body.code : "";
       if (!code) return c.json({ error: "code-required" }, 400);
+      if (!limiter.attempt(user.id, "account")) return c.json({ error: "throttled" }, 429);
       if (!(await verifySecondFactor(db, user.id, code))) return wrong(c, user.id);
     }
 

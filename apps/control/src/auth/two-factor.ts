@@ -1,4 +1,4 @@
-import { and, count, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, count, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { loginChallenges, totpRecoveryCodes, users } from "../db/schema.ts";
 import { newId } from "../ids.ts";
@@ -237,12 +237,29 @@ export async function readChallenge(
   return { userId: row.userId, next: row.next, attempts: row.attempts };
 }
 
-/** Counts a wrong code; past the limit the challenge is gone and the password has to be typed again. */
-export async function failChallenge(db: Database, token: string): Promise<void> {
-  await db
+/**
+ * Takes one of the challenge's tries, in one statement, and says whether
+ * there was one: the count goes up only while it is below the limit, so
+ * requests that arrive together cannot all read the same number first. Past
+ * the limit the challenge is gone and the password has to be typed again.
+ */
+export async function spendChallengeAttempt(
+  db: Database,
+  token: string,
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  const spent = await db
     .update(loginChallenges)
     .set({ attempts: sql`${loginChallenges.attempts} + 1` })
-    .where(eq(loginChallenges.id, sha256(token)));
+    .where(
+      and(
+        eq(loginChallenges.id, sha256(token)),
+        lt(loginChallenges.attempts, CHALLENGE_ATTEMPTS),
+        gt(loginChallenges.expiresAt, new Date(nowMs)),
+      ),
+    )
+    .returning({ id: loginChallenges.id });
+  return spent.length > 0;
 }
 
 export async function endChallenge(db: Database, token: string): Promise<void> {

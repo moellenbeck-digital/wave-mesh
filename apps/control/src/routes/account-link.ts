@@ -268,12 +268,9 @@ export function accountLinkRoutes({ db, config, providers, hub, throttle, codeTh
     const source = clientAddress(c) ?? "unknown";
     const who = link.email ?? link.id;
 
-    if (throttle.blocked(who, source)) return back(c, "throttled");
+    if (!throttle.attempt(who, source)) return back(c, "throttled");
     const proof = await proveControlWithPassword(db, link.id, password);
-    if (proof.kind === "wrong") {
-      throttle.fail(who, source);
-      return back(c, "wrong-password");
-    }
+    if (proof.kind === "wrong") return back(c, "wrong-password");
     if (proof.kind === "ok" || proof.kind === "code") throttle.succeed(who, source);
     return controlOutcome(c, proof);
   });
@@ -287,12 +284,9 @@ export function accountLinkRoutes({ db, config, providers, hub, throttle, codeTh
 
     // Per account, with the sign-in's own count: the code of A is guessed
     // against the same ten tries wherever the guess is made.
-    if (codeThrottle.blocked(link.targetUserId, "2fa")) return back(c, "throttled");
+    if (!codeThrottle.attempt(link.targetUserId, "2fa")) return back(c, "throttled");
     const proof = await proveControlWithCode(db, link.id, code);
-    if (proof.kind === "wrong") {
-      codeThrottle.fail(link.targetUserId, "2fa");
-      return back(c, "wrong-code");
-    }
+    if (proof.kind === "wrong") return back(c, "wrong-code");
     if (proof.kind === "ok") codeThrottle.succeed(link.targetUserId, "2fa");
     return controlOutcome(c, proof);
   });

@@ -136,6 +136,21 @@ export class LoginThrottle {
     return entry.count >= this.limit;
   }
 
+  /**
+   * Takes one of the tries, or says there is none left.
+   *
+   * Counted *before* the guess is checked, in one synchronous step. Asking
+   * `blocked()` first and counting the failure after the check left the whole
+   * time of the check -- an Argon2 run, a database round trip -- in which any
+   * number of requests sent together all found the counter where the first
+   * one did. A right guess gives its try back (`succeed`).
+   */
+  attempt(email: string, source: string): boolean {
+    if (this.blocked(email, source)) return false;
+    this.fail(email, source);
+    return true;
+  }
+
   fail(email: string, source: string): void {
     const key = this.key(email, source);
     const entry = this.attempts.get(key);

@@ -6,9 +6,9 @@ import { createSession, setSessionCookie } from "../auth/session.ts";
 import {
   createChallenge,
   endChallenge,
-  failChallenge,
   hasTwoFactor,
   readChallenge,
+  spendChallengeAttempt,
   verifySecondFactor,
 } from "../auth/two-factor.ts";
 import type { Database } from "../db/client.ts";
@@ -120,7 +120,7 @@ export function passwordRoutes({ db, config, throttle, codeThrottle, passwordRes
     const next = safeNext(String(form.get("next") ?? "")) ?? "/";
     const source = clientAddress(c) ?? "unknown";
 
-    if (limiter.blocked(email, source)) {
+    if (!limiter.attempt(email, source)) {
       if (config.webUrl) return toLoginPage(c, next, "throttled");
       return c.html(
         loginForm(localeOf(c), next, pageMessages(localeOf(c)).tooManyAttempts, { passwordReset }),
@@ -130,7 +130,6 @@ export function passwordRoutes({ db, config, throttle, codeThrottle, passwordRes
 
     const result = await verifyLogin(db, email, password);
     if (!result) {
-      limiter.fail(email, source);
       // One message for both causes: which addresses exist is not public.
       if (config.webUrl) return toLoginPage(c, next, "invalid");
       return c.html(
@@ -188,14 +187,19 @@ export function passwordRoutes({ db, config, throttle, codeThrottle, passwordRes
     }
     const next = safeNext(challenge.next ?? "") ?? "/";
 
-    if (codeLimiter.blocked(challenge.userId, "2fa")) {
+    if (!codeLimiter.attempt(challenge.userId, "2fa")) {
       if (config.webUrl) return c.redirect("/login/2fa?error=throttled");
       return c.html(codeForm(localeOf(c), m.tooManyAttempts), 429);
     }
+    // The challenge's own five tries, taken before the code is looked at: a
+    // burst of guesses sent together gets five between them, not five each.
+    if (!(await spendChallengeAttempt(db, token))) {
+      deleteCookie(c, CHALLENGE_COOKIE, { path: "/auth/password" });
+      if (config.webUrl) return toLoginPage(c, undefined, "expired");
+      return c.html(loginForm(localeOf(c), undefined, m.challengeExpired, { passwordReset }), 401);
+    }
 
     if (!(await verifySecondFactor(db, challenge.userId, code))) {
-      codeLimiter.fail(challenge.userId, "2fa");
-      await failChallenge(db, token);
       if (config.webUrl) return c.redirect("/login/2fa?error=invalid");
       return c.html(codeForm(localeOf(c), m.wrongCode), 401);
     }
