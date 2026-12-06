@@ -271,17 +271,8 @@ async function registerVerified(browser: Browser, label: string): Promise<Accoun
   await page.goto(confirmPath(text));
   const token = new URL(page.url()).searchParams.get("token") ?? "";
   expect(token, "Token im Bestätigungslink").not.toBe("");
-  await expect(page.locator('[data-action="signup-confirm"]')).toBeVisible();
-  // Setup, nicht Prüfgegenstand: Die Seite `/signup/confirm` setzt `Referrer-Policy: no-referrer`, Chromium sendet
-  // beim Klick dann `Origin: null` und die Same-Origin-Sperre antwortet 403 (Befund zu #150). Das Formular wird daher
-  // mit ausdrücklichem Origin abgeschickt, wie es mit `same-origin` als Policy der Browser täte.
-  const res = await page.request.post("/auth/signup/confirm", {
-    form: { token },
-    headers: { origin: new URL(page.url()).origin },
-    maxRedirects: 0,
-  });
-  expect(res.status()).toBe(303);
-  await page.goto(res.headers().location ?? "");
+  // Setup, nicht Prüfgegenstand: echter Klick wie ein Mensch (seit #213 ohne Umweg über einen POST mit `origin`).
+  await page.locator('[data-action="signup-confirm"]').click();
   await expect(page.locator('a[data-signup="login"]')).toBeVisible();
   return account;
 }
