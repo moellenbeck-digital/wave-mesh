@@ -8,6 +8,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.23.0-develop.4 (06.12.2026)
+
+### Fehlerbehebungen
+
+- **Registrierung lässt sich im Browser bestätigen:** Der Link aus der Bestätigungsmail öffnet die Seite wieder mit einem Klick auf „Bestätigen“. Bisher schlug die Bestätigung im Browser mit einem Fehler fehl.
+
+---
+
 ## 🔬 Development v0.23.0-develop.3 (06.12.2026)
 
 Keine Änderung für Anwender: Zwei Tests im Client und im E2E-Lauf sind stabiler geworden.
