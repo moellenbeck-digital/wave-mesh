@@ -30,6 +30,9 @@
  *   Der Fall belegt den Schlüssel an seiner Wirkung: Zwei Geräte melden sich mit demselben Schlüssel an (wiederverwendbar)
  *   und tragen `tag:connector` (`/api/waves/<id>/acl`); der Verlauf (`/api/waves/<id>/audit`) nennt die Ausstellung.
  *   Die Liste mit „reusable“ belegt „a reusable key with tag:connector by default …“.
+ * - Widerrufenes oder abgelaufenes Server-Token: Die Oberfläche kennt keine Server-Tokens, widerrufen geht nur per
+ *   `wave-admin server-token revoke`. Beleg: `server-api.test.ts`, „authentication > no token, an unknown one, a
+ *   revoked one and an expired one are each 401 with a code“.
  * - Netzsperre (Standard zu), Bereiche, Rate-Limit, Konflikte, volle Adressreserve, Audit-Akteur im Detail und der
  *   endgültige Löschlauf nach der Aufbewahrungsfrist: Zustände, die sich am geteilten Testsystem nicht herstellen
  *   lassen. Belege: `server-api.test.ts` (Gruppen „the network gate“, „authentication“, „creating a wave“,
@@ -347,6 +350,38 @@ test.describe("Betreiber-API mit Server-Token", () => {
     expect(there.status()).toBe(401);
   });
 
+  test("Ohne Token und mit Service-Token wird kein Wave angelegt", { tag: "@t201" }, async ({ request }) => {
+    const refusedId = `t201-refused-${run}`;
+    const refusedName = `${waveName}-refused`;
+    const body = {
+      external_id: refusedId,
+      name: refusedName,
+      dns_suffix: `${refusedName}.wave.internal`,
+      owner_email: env("APP_USER"),
+    };
+    const call = (authorization?: string) =>
+      request.fetch(`${env("APP_URL")}/api/v1/server/waves`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(authorization ? { authorization } : {}),
+        },
+        data: JSON.stringify(body),
+        failOnStatusCode: false,
+      });
+
+    for (const authorization of [undefined, `Bearer ${serviceToken}`]) {
+      const res = await call(authorization);
+      expect([401, 403]).toContain(res.status());
+    }
+
+    // Es ist nichts entstanden: nicht in der Oberfläche, nicht in der API.
+    await owner.page.goto("/");
+    await expect(await waveCard(owner.page, refusedName)).toHaveCount(0);
+    const read = await api(request, "GET", `/waves/by-external-id/${encodeURIComponent(refusedId)}`);
+    expect(read.status()).toBe(404);
+  });
+
   test("Pausieren: Geräte bleiben, neue Anmeldungen gehen nicht; Fortsetzen öffnet wieder", {
     tag: "@t201",
   }, async ({ request }) => {
@@ -355,6 +390,8 @@ test.describe("Betreiber-API mit Server-Token", () => {
     expect(paused.status()).toBe(200);
     expect(await paused.json()).toMatchObject({ result: "changed", state: "suspended" });
     expect((await devicesOf(owner.page)).length).toBe(before);
+    const readPaused = await api(request, "GET", `/waves/by-external-id/${encodeURIComponent(externalId)}`);
+    expect(await readPaused.json()).toMatchObject({ waveId: id, state: "suspended" });
 
     const refused = await registerWithKey(request, newDevice("paused"), connectorKey);
     expect(refused.status()).toBe(403);
@@ -364,6 +401,8 @@ test.describe("Betreiber-API mit Server-Token", () => {
 
     const resumed = await api(request, "PUT", `/waves/${id}/state`, { state: "active" });
     expect(await resumed.json()).toMatchObject({ result: "changed", state: "active" });
+    const readResumed = await api(request, "GET", `/waves/by-external-id/${encodeURIComponent(externalId)}`);
+    expect(await readResumed.json()).toMatchObject({ waveId: id, state: "active" });
     const accepted = await registerWithKey(request, newDevice("resumed"), connectorKey);
     expect(accepted.status()).toBe(200);
   });
