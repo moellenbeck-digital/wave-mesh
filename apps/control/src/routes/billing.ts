@@ -15,6 +15,7 @@ import type { Config } from "../env.ts";
 import { localeOf } from "../i18n.ts";
 import { clientAddress } from "../net/peer.ts";
 import { sameOrigin } from "../net/same-origin.ts";
+import { autoAcceptOnLogin } from "../waves/invites.ts";
 import type { NetmapHub } from "./control-ws.ts";
 import { type PageMessages, pageMessages } from "./messages.ts";
 
@@ -256,6 +257,7 @@ export function billingRoutes({ db, config, hub }: BillingRouteDeps) {
     // Signed in straight away, like claiming an invitation: the person just
     // proved the mailbox and chose the password, asking for both again would
     // prove nothing more.
+    await autoAcceptOnLogin(db, redeemed.userId);
     const { token, expiresAt } = await createSession(db, redeemed.userId, {
       userAgent: c.req.header("user-agent") ?? null,
       ip: clientAddress(c) ?? null,

@@ -1,7 +1,8 @@
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { audit, userActor } from "../audit.ts";
 import { ensureSeatFor, lockWaveAccount } from "../billing/seats.ts";
 import type { Database } from "../db/client.ts";
-import { identities, users, waveBilling, waveInvites, waves } from "../db/schema.ts";
+import { identities, users, waveBilling, waveInvites, waveMembers, waves } from "../db/schema.ts";
 import { normaliseEmail } from "../email.ts";
 import { newId } from "../ids.ts";
 import { addMember } from "./members.ts";
@@ -227,17 +228,29 @@ export async function acceptInvite(
   if (!invite) return "gone";
   if (!user.email || normaliseEmail(user.email) !== invite.email) return "wrong-address";
   if (!user.emailVerified && !(await madeByInvitation(db, user.id))) return "unverified-address";
+  return redeemInvite(db, invite, user.id);
+}
 
-  // One step, under the same lock an invitation takes for its seat count
-  // (billing/seats.ts): spent and joined at once. Two statements on their
-  // own left a moment in which the invitation no longer counted as an open
-  // invitation than was booked. A wave without billing has no row to lock.
-  //
-  // The account is locked too (ticket #115), in the order of `ensureSeatFor`:
-  // billing row, wave, account. Counting the account's people reads members
-  // and invitations in two statements; without this lock a count that falls
-  // between the two commits of this swap sees the person in neither list and
-  // hands the same seat out again.
+/**
+ * The write behind `acceptInvite`, for a caller that has already decided the
+ * person may take this invitation (right address, proof of it).
+ *
+ * One step, under the same lock an invitation takes for its seat count
+ * (billing/seats.ts): spent and joined at once. Two statements on their
+ * own left a moment in which the invitation no longer counted as an open
+ * invitation than was booked. A wave without billing has no row to lock.
+ *
+ * The account is locked too (ticket #115), in the order of `ensureSeatFor`:
+ * billing row, wave, account. Counting the account's people reads members
+ * and invitations in two statements; without this lock a count that falls
+ * between the two commits of this swap sees the person in neither list and
+ * hands the same seat out again.
+ */
+async function redeemInvite(
+  db: Database,
+  invite: PendingInvite,
+  userId: string,
+): Promise<{ waveId: string; waveName: string; role: "admin" | "member" } | "gone"> {
   const joined = await db.transaction(async (tx) => {
     const t = tx as unknown as Database;
     await t
@@ -248,17 +261,98 @@ export async function acceptInvite(
     await lockWaveAccount(t, invite.waveId);
     const claimed = await t
       .update(waveInvites)
-      .set({ acceptedAt: new Date(), acceptedByUserId: user.id })
+      .set({ acceptedAt: new Date(), acceptedByUserId: userId })
       .where(
         and(eq(waveInvites.id, invite.id), isNull(waveInvites.acceptedAt), isNull(waveInvites.revokedAt)),
       )
       .returning({ id: waveInvites.id });
     if (!claimed[0]) return false;
-    await addMember(t, invite.waveId, user.id, invite.role, { reserved: true });
+    await addMember(t, invite.waveId, userId, invite.role, { reserved: true });
     return true;
   });
   if (!joined) return "gone";
   return { waveId: invite.waveId, waveName: invite.waveName, role: invite.role };
+}
+
+/** Where the server took an invitation without anyone opening its link. */
+export type AutoAcceptWhere = "device-approval" | "login";
+
+/** Fixed wording of the audit entry (`detail.note`): what an admin reads in the log. */
+export const AUTO_ACCEPT_NOTE: Record<AutoAcceptWhere, string> = {
+  "device-approval": "automatisch bei Gerätefreigabe",
+  login: "automatisch beim Login",
+};
+
+/**
+ * Takes an open invitation for an account that did not open its link (#202).
+ *
+ * What the link click proves is the same here: the invitation was written for
+ * this address, and the account's address is one its provider called verified.
+ * So this goes through the very same write as the click (`redeemInvite`) --
+ * locks, a spent or revoked invitation, the role and the seat all behave alike.
+ * Two things differ on purpose. `madeByInvitation` does not count: that
+ * exception rests on holding the token, and nobody holds one here. And the
+ * choice is not the person's, so it is only made where it is not a choice:
+ *
+ * - `wave` named (the launcher's hint): only the invitation for that wave, even if
+ *   it is the only one open -- one for another wave is left alone;
+ * - no hint: the one open invitation, and none if there are several.
+ *
+ * Returns what was joined, or null when nothing was taken. Each taken
+ * invitation leaves `invite.accept` and `member.join` in the wave's audit log.
+ */
+export async function autoAcceptInvite(
+  db: Database,
+  userId: string,
+  where: AutoAcceptWhere,
+  options: { wave?: string } = {},
+): Promise<{ waveId: string; waveName: string; role: "admin" | "member" } | null> {
+  const rows = await db
+    .select({ id: users.id, email: users.email, emailVerified: users.emailVerified })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const user = rows[0];
+  if (!user?.email || user.emailVerified !== true) return null;
+
+  const open = await invitesFor(db, user.email);
+  // A wave the launcher named is the only one that may be taken: an invitation for
+  // another would put the device somewhere nobody asked for.
+  const chosen = options.wave
+    ? open.find((i) => i.waveId === options.wave)
+    : open.length === 1
+      ? open[0]
+      : undefined;
+  if (!chosen) return null;
+
+  const joined = await redeemInvite(db, chosen, user.id);
+  // Somebody else's click or a revocation got there first: nothing was taken.
+  if (joined === "gone") return null;
+
+  const actor = userActor(user);
+  await audit(db, joined.waveId, actor, {
+    action: "invite.accept",
+    target: chosen.email,
+    detail: { role: joined.role, note: AUTO_ACCEPT_NOTE[where] },
+  });
+  await audit(db, joined.waveId, actor, { action: "member.join", detail: { role: joined.role } });
+  return joined;
+}
+
+/**
+ * The first sign-in of an account that has no wave yet: if an invitation is
+ * waiting for its verified address, it is taken, so the person lands in the
+ * wave and not on the create form. An account that is already somewhere keeps
+ * its invitations open -- joining a further wave stays a choice.
+ */
+export async function autoAcceptOnLogin(db: Database, userId: string): Promise<void> {
+  const member = await db
+    .select({ waveId: waveMembers.waveId })
+    .from(waveMembers)
+    .where(eq(waveMembers.userId, userId))
+    .limit(1);
+  if (member[0]) return;
+  await autoAcceptInvite(db, userId, "login");
 }
 
 /** Withdraws an invitation that has not been used. Idempotent. */

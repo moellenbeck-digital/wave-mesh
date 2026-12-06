@@ -15,6 +15,7 @@ import type { Database } from "../db/client.ts";
 import type { Config } from "../env.ts";
 import { type Locale, localeOf } from "../i18n.ts";
 import { clientAddress } from "../net/peer.ts";
+import { autoAcceptOnLogin } from "../waves/invites.ts";
 import { pageMessages } from "./messages.ts";
 import { safeNext } from "./next.ts";
 
@@ -158,6 +159,8 @@ export function passwordRoutes({ db, config, throttle, codeThrottle, passwordRes
   });
 
   const startSession = async (c: Context, userId: string, source: string, next: string) => {
+    // A first sign-in takes the invitation waiting for the address (#202).
+    await autoAcceptOnLogin(db, userId);
     const { token, expiresAt } = await createSession(db, userId, {
       userAgent: c.req.header("user-agent") ?? null,
       ip: source,
