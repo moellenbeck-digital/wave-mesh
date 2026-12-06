@@ -1,0 +1,125 @@
+# The Android app in an emulator, on a runner (ticket #22).
+#
+# ubuntu-latest has KVM, so the emulator runs at full speed and -- unlike the
+# iOS simulator -- can run a VpnService: the cases may take the real tunnel.
+# mobile/android/e2e.sh is the one definition of a run; this workflow only
+# provides the emulator and keeps what the run leaves behind (reports, logcat,
+# screenshots).
+#
+# The access to the test system (control.test.wave-mesh.net) comes from
+# repository secrets named WAVE_TEST_*; e2e.sh hands them to the tests as
+# instrumentation arguments. Without them the cases that need the test system
+# are skipped and say so; the rest still runs.
+name: Android E2E
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "mobile/android/**"
+      - "mobile/core/**"
+      - ".github/workflows/android-e2e.yml"
+
+concurrency:
+  group: android-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    name: Instrumented tests in the emulator (API 34)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mobile/core/go.mod
+          cache-dependency-path: mobile/core/go.sum
+
+      - name: Accept the Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      # Always from source, as in play.yml.
+      - name: Build the Go core
+        run: ./mobile/build.sh android
+
+      # Compiled before the emulator starts, so its boot is not spent waiting
+      # for Gradle.
+      - name: Build the app and the tests
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Run the cases in the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          WAVE_E2E_SKIP_CORE: "1"
+          WAVE_E2E_OUT: ${{ github.workspace }}/e2e-out
+          WAVE_TEST_CONTROL_URL: ${{ secrets.WAVE_TEST_CONTROL_URL }}
+          WAVE_TEST_LOGIN_EMAIL: ${{ secrets.WAVE_TEST_LOGIN_EMAIL }}
+          WAVE_TEST_LOGIN_PASSWORD: ${{ secrets.WAVE_TEST_LOGIN_PASSWORD }}
+          WAVE_TEST_WAVE: ${{ secrets.WAVE_TEST_WAVE }}
+          WAVE_TEST_TARGET: ${{ secrets.WAVE_TEST_TARGET }}
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          avd-name: wave-e2e
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
+          disable-animations: true
+          # One line per command: the action runs each line on its own.
+          # The store screenshots come along once their script exists; they do
+          # not decide whether the run is green.
+          script: |
+            ./mobile/android/e2e.sh --alle
+            if [ -x ./mobile/android/store/screenshots.sh ]; then ./mobile/android/store/screenshots.sh || echo "::warning::store screenshots failed"; else echo "no store/screenshots.sh yet"; fi
+
+      - name: Keep reports, logcat and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-e2e
+          path: |
+            e2e-out/
+            mobile/android/app/build/outputs/androidTest-results/
+          if-no-files-found: warn
+
+      - name: Keep the store screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-store-screenshots
+          path: |
+            mobile/android/store/screenshots/
+            mobile/android/store/out/
+            mobile/android/build/store-screenshots/
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Android E2E (API 34, x86_64)"
+            echo
+            echo '```'
+            grep -E '^(OK|FAILURES|Tests run)' e2e-out/instrumentation.txt 2>/dev/null || echo "no instrumentation result"
+            echo '```'
+            if [ -s e2e-out/cases.txt ]; then echo; echo '```'; cat e2e-out/cases.txt; echo '```'; fi
+            if [ -s e2e-out/skipped.txt ]; then echo; echo '**Skipped:**'; echo '```'; cat e2e-out/skipped.txt; echo '```'; fi
+          } >>"$GITHUB_STEP_SUMMARY"
