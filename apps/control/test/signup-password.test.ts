@@ -262,7 +262,8 @@ describe("registration, mail, link, login", () => {
       headers: { "accept-language": "en" },
     });
     expect(page.status).toBe(200);
-    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+    // Not `no-referrer`: Chromium then posts the form with `Origin: null`, which is refused.
+    expect(page.headers.get("referrer-policy")).toBe("same-origin");
     const html = await page.text();
     expect(html).toContain('data-action="signup-confirm"');
     expect(html).toContain('action="/auth/signup/confirm"');
@@ -299,6 +300,36 @@ describe("registration, mail, link, login", () => {
     expect(me.waves).toHaveLength(0);
     expect(me.canCreateWave).toBe(true);
     expect((await createWaveAs((p, i) => app.request(p, i), jar, EMAIL)).status).toBe(303);
+  });
+
+  test("a browser posting the confirm form from the page it was given gets through", async () => {
+    const { app, sink } = await setup();
+    await signUp(app, EMAIL);
+    const token = MailSink.tokenOf(sink?.sent[0]);
+
+    // What Chromium does on a form post to the page's own site: it sends the page's
+    // origin, except under `Referrer-Policy: no-referrer`, where it sends `null`.
+    const page = await app.request(`/signup/confirm?token=${token}`);
+    const policy = page.headers.get("referrer-policy");
+    const origin = policy === "no-referrer" ? "null" : "http://localhost:8080";
+    const done = await app.request(
+      "/auth/signup/confirm",
+      form({ token }, { origin, "sec-fetch-site": "same-origin" }),
+    );
+    expect(done.status).toBe(303);
+    expect(done.headers.get("location")).toBe("/signup/confirm?state=done");
+    expect((await logIn(app, EMAIL, PASSWORD)).status).toBe(302);
+  });
+
+  test("the confirm form is still refused from another origin, and nothing changes", async () => {
+    const { app, sink } = await setup();
+    await signUp(app, EMAIL);
+    const token = MailSink.tokenOf(sink?.sent[0]);
+
+    for (const origin of ["null", "https://evil.example"]) {
+      expect((await app.request("/auth/signup/confirm", form({ token }, { origin }))).status).toBe(403);
+    }
+    expect(await allUsers()).toHaveLength(0);
   });
 
   test("the mail is German on request", async () => {
