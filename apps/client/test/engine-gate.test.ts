@@ -570,8 +570,10 @@ describe("@t172 a netmap still under way when the tunnel is stopped", () => {
       undefined,
       {
         stopWaitMs: 40,
+        // Let go at a fixed point -- inside the first shut, before it returns --
+        // not after a time: a timer would race the deadline of the stop.
         hold: () => {
-          setTimeout(release, 5);
+          release();
           return null;
         },
       },
@@ -1217,11 +1219,12 @@ describe("@t172 a stop while the gate cannot be shut", () => {
 
   test("gives up at the deadline, with the peers gone, and says so", async () => {
     const { tunnel, peers, logged, tries } = await lockedStop(Number.POSITIVE_INFINITY, {
-      stopDeadlineMs: 80,
+      stopDeadlineMs: 200,
     });
     const before = Date.now();
     await tunnel.stop();
-    expect(Date.now() - before).toBeGreaterThanOrEqual(75);
+    // Only a lower bound is asserted; the deadline is far from the few tries counted below.
+    expect(Date.now() - before).toBeGreaterThanOrEqual(195);
     expect(tries()).toBeGreaterThan(2);
     expect(peers.size).toBe(0);
     expect(logged).toContain("forwarding from wave0 was not shut in the time a stop has (xtables lock)");
