@@ -165,3 +165,161 @@ nur im Geheimnisspeicher des Dienstes, kurze Laufzeit, einen Namen je Dienst, be
 (Weboberfläche oder `revoke-service-token`). Es wirkt sofort. Die Tokens sind auch kein Web-Login:
 `/api/waves/{id}/…` (Sitzung) lehnt sie ab, und die Verwaltung der Tokens selbst geht nur mit einer Sitzung als
 Owner/Admin.
+
+# Betreiber-API (Server-Token)
+
+Ein externer **Provisioner** legt pro Abo ein eigenes Wave an – ohne Handarbeit auf dem Control-Server
+(`admin.ts create-wave`, `auth-key --reusable`, `service-token`). Dafür gibt es einen eigenen Block unter
+`/api/v1/server/…` mit einem **Server-Token**, das an kein Wave gebunden ist. Er ist getrennt von der
+Wave-API oben (W1): Ein **Service-Token gilt hier nicht** (401 `token_invalid`), ein **Server-Token gilt in W1
+nicht**. Beschreibung der Aufrufe: [`management-api.openapi.yaml`](management-api.openapi.yaml) (Pfade `/server/…`).
+
+Die Betreiber-API erreicht nur Waves, die sie **selbst angelegt hat**. Ein von Hand angelegtes Wave ist für sie
+„nicht gefunden“ (404 `wave_not_found`), auch mit gültiger Wave-ID.
+
+## Netzsperre: standardmäßig zu
+
+`SERVER_API_ALLOWED_CIDRS` (kommagetrennte IPv4-CIDRs, z. B. `203.0.113.0/24,198.51.100.7/32`) sagt, **von wo**
+die API aufrufbar ist. **Leer oder nicht gesetzt lehnt sie jede Anfrage ab** (403 `network_not_allowed`),
+auch mit gültigem Token; das Token wird gar nicht erst geprüft. Maßgeblich ist die Adresse des Sockets, hinter
+einem Reverse Proxy die des Clients nach `WAVE_TRUSTED_PROXIES` – nie ein Header, den der Aufrufer selbst
+schreibt. Ein ungültiger Eintrag hält den Server beim Start an. IPv6-Bereiche gibt es nicht.
+
+Weitere Einstellung: `SERVER_API_RETENTION_DAYS` (Standard 30, mindestens 1) – so lange bleibt ein per API
+gelöschtes Wave erhalten.
+
+## Server-Token anlegen
+
+Nur auf der Shell (`wave-admin`); die Weboberfläche kennt sie nicht, weil sie zu keinem Wave gehören.
+
+```bash
+wave-admin server-token  provisioner --scopes waves:read,waves:write,connector-keys:write,service-tokens:write [--days 90]
+wave-admin server-tokens
+wave-admin revoke-server-token <id|name>
+```
+
+| Eigenschaft | Bedeutung |
+|---|---|
+| Name | Kleinbuchstaben, Ziffern, `.`, `-`, `_`. Im Audit-Log heißt der Akteur `server-token:<name>`. Unter den gültigen Server-Tokens eindeutig; ein widerrufener Name wird wieder frei. |
+| Bereiche | `waves:read` (Wave abfragen), `waves:write` (anlegen, pausieren/fortsetzen, löschen), `connector-keys:write`, `service-tokens:write`. **Auch Lesen ist ein Bereich.** |
+| Laufzeit | 90 Tage, höchstens 365. Danach 401 `token_expired`. |
+| Speicherung | Nur der SHA-256; der Klartext erscheint genau einmal. Das Token beginnt mit `waveserver-`. |
+| Rate-Limit | `WAVE_API_RATE_LIMIT` Aufrufe pro Minute **je Server-Token** (Standard 120), danach 429 `rate_limited` mit `Retry-After`. |
+
+Reihenfolge der Prüfungen: Netz → Token → Rate-Limit → Bereich.
+
+## Aufrufe
+
+Im Folgenden `$API=https://control.example.net/api/v1/server` und `$TOKEN=waveserver-…`.
+
+```bash
+# Wave anlegen (idempotent über external_id)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" $API/waves \
+  -d '{"external_id":"sub_123","name":"acme","dns_suffix":"acme.example.com","owner_email":"owner@example.com"}'
+# → 201 {"waveId":"w_…","externalId":"sub_123","name":"acme","domain":"acme.example.com","state":"active",
+#        "deleteAfter":null,"owner":{"email":"owner@example.com","status":"member"},"createdAt":"…"}
+# Zweiter gleicher Aufruf → 200 mit derselben waveId.
+
+# Zustand abfragen
+curl -H "Authorization: Bearer $TOKEN" $API/waves/by-external-id/sub_123          # (auch: GET $API/waves/<wave-id>)
+
+# Wiederverwendbarer Connector-Schlüssel (Standard-Tag tag:connector)
+curl -X POST -H "Authorization: Bearer $TOKEN" $API/waves/<wave-id>/connector-keys
+# → 201 {"id":"ak_…","authKey":"wavekey-…","tag":"tag:connector","reusable":true,"expiresAt":"…","waveId":"w_…"}
+
+# Service-Token für W1 (Bereiche wie dort, optional Tags)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  $API/waves/<wave-id>/service-tokens -d '{"name":"activation","scopes":["members:write"],"days":90}'
+# → 201 {"id":"st_…","name":"activation","token":"wavetoken-…","scopes":["members:write"],"tags":[],"expiresAt":"…","waveId":"w_…"}
+
+# Pausieren und fortsetzen
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  $API/waves/<wave-id>/state -d '{"state":"suspended"}'     # oder "active"
+# → 200 {"result":"changed"|"unchanged", …Wave…}
+
+# Löschen (nach der Aufbewahrungsfrist endgültig)
+curl -X DELETE -H "Authorization: Bearer $TOKEN" $API/waves/<wave-id>
+# → 200 {"result":"deleting"|"unchanged","state":"deleting","deleteAfter":"2026-…", …}
+```
+
+### Wave anlegen: Felder und Verhalten
+
+| Feld | Bedeutung |
+|---|---|
+| `external_id` | Id des Provisioners (z. B. Abo-Id), 1–128 Zeichen aus Buchstaben, Ziffern und `. _ : @ -`. Schlüssel der Idempotenz. |
+| `name` | Wave-Name. Wird wie überall normalisiert (Kleinbuchstaben, `a-z0-9-`, höchstens 24 Zeichen, beginnt mit Buchstaben). |
+| `dns_suffix` | Domain des Waves; muss eindeutig sein und darf nicht in der Domain des geteilten Piers liegen. |
+| `owner_email` | Adresse des Owners. |
+
+- **Owner.** Wie bei einem bezahlten Kauf: Gibt es ein Konto mit bestätigter Adresse, ist es der Owner
+  (`owner.status` = `member`). Sonst besitzt ein Platzhalter-Konto zur Adresse das Wave, und es liegt eine **offene
+  Einladung** (Rolle Admin, 7 Tage gültig) für die Adresse bereit (`owner.status` = `invited`); wer sich mit der
+  Adresse anmeldet, findet das Wave. Es gibt kein Passwort und keinen Link in der Antwort.
+- **Idempotent.** Derselbe Aufruf noch einmal liefert **dasselbe Wave mit 200** (statt 201); es entsteht nichts
+  Neues und kein weiterer Audit-Eintrag. Gleichzeitige Aufrufe ergeben ein Wave. Verglichen werden `name`,
+  `dns_suffix` und `owner_email` in normalisierter Form.
+- **Konflikt.** Dieselbe `external_id` mit abweichenden Daten: 409 `external_id_conflict`, `fields` nennt die
+  Felder. Ein `dns_suffix`, den ein anderes Wave nutzt: 409 `dns_suffix_taken`.
+- **Kapazität.** Die Kapazitätsreserve (`WAVE_CAPACITY_RESERVE`) gilt wie bei einem bezahlten Kauf: Sie wird nicht
+  gegen den Aufrufer durchgesetzt, das Log warnt. Ist der Container voll: 409 `container_full` (bzw.
+  `capacity_reserve`, falls die Reserve verweigert) – nie 500. Ein zweiter Server oder ein größerer
+  `WAVE_IPV4_CONTAINER` hilft.
+- **Wiederverwendung.** Ist die Id von einem Wave belegt, das gerade gelöscht wird, antwortet die API 409
+  `wave_deleting`; nach der endgültigen Löschung ist die Id wieder frei.
+
+### Zustand: `active`, `suspended`, `deleting`
+
+- `PUT …/state` mit `active` oder `suspended`: Das Wave bleibt mit Geräten, Mitgliedern und Policy bestehen,
+  aber das Netz wird leer – derselbe Mechanismus wie bei der Pause eines Abos (`isSuspended`). Die Geräte bekommen
+  sofort eine Netzkarte ohne Gegenstellen. Der Aufruf nennt den Zustand, nicht die Änderung: derselbe Zustand noch
+  einmal ist `unchanged` ohne Schreiben. `deleting` kann man nicht setzen (422 `invalid_state`).
+- `DELETE …/waves/{wave}` stoppt das Wave **sofort** wie `suspended` und löscht es nach `SERVER_API_RETENTION_DAYS`
+  Tagen endgültig (stündlicher Lauf im Control-Server, zusammen mit den beendeten Abos; Geräte, Mitglieder,
+  Einladungen und das wave-eigene Audit-Log gehen dabei mit). `deleteAfter` in der Antwort ist der Termin; ein
+  zweiter Aufruf nennt denselben Termin (`unchanged`) – die Frist beginnt nicht neu. Während der Frist nehmen
+  Zustand, Schlüssel und Tokens keine Änderung mehr an (409 `wave_deleting`).
+
+### Connector-Schlüssel und Service-Token
+
+- `POST …/connector-keys` (Bereich `connector-keys:write`) stellt einen **wiederverwendbaren** Pre-Auth-Key aus,
+  der Geräte mit dem Tag aufnimmt. Body (optional): `tag` (Standard `tag:connector`, sonst 422 `invalid_tag`),
+  `days` (Standard 90, 1–365), `label`. Die Geräte gehören dem Owner des Waves, wie bei `wave-admin auth-key`.
+  Der Schlüssel erscheint in der Schlüsselliste des Waves. Der Klartext (`wavekey-…`) steht **nur in dieser
+  Antwort**; Header `Cache-Control: no-store`. Jeder Aufruf stellt einen neuen aus.
+- `POST …/service-tokens` (Bereich `service-tokens:write`) erzeugt ein Service-Token **für W1** dieses Waves.
+  Body: `name` (Pflicht), `scopes` (Pflicht, Liste aus `members:write`, `acl-groups:write`, `auth-keys:write`),
+  `tags` (nur mit `auth-keys:write`), `days` (Standard 90). Es erscheint auf `/waves/<id>/tokens` und gilt für
+  `/api/v1/waves/<id>/…`. Der Klartext (`wavetoken-…`) steht nur in dieser Antwort. Es hat kein Konto dahinter und
+  gilt wie ein auf der Shell erzeugtes für den Operator; seine Einladungen laufen unter dem Owner. Erstellt von:
+  `server-token:<name>`. Ein zweites Token gleichen Namens: 409 `name_taken` – ein erneuter Aufruf nach einem
+  Fehler ist also **nicht** idempotent (das Token lässt sich nicht erneut auslesen).
+
+### Audit-Log
+
+Jede schreibende Aktion steht im Audit-Log des Waves mit Akteur `server-token:<name>`:
+`server.wave.create`, `server.connector-key.create`, `server.service-token.create`, `server.wave.suspend`,
+`server.wave.resume`, `server.wave.delete`. Lesen und `unchanged` schreiben nichts; Klartexte stehen nie im Log.
+
+### Fehler der Betreiber-API
+
+JSON `{ "code": "…", "message": "…" }`.
+
+| Status | `code` | Wann |
+|---|---|---|
+| 403 | `network_not_allowed` | Adresse nicht in `SERVER_API_ALLOWED_CIDRS` oder die Liste ist leer |
+| 401 | `token_missing`, `token_invalid`, `token_revoked`, `token_expired` | Kein, unbekanntes (auch ein Service-Token), widerrufenes oder abgelaufenes Token |
+| 403 | `missing_scope` | Dem Token fehlt der Bereich (`scope` nennt ihn) |
+| 404 | `wave_not_found`, `not_found` | Kein von der API angelegtes Wave mit dieser Id; unbekannter Endpunkt |
+| 400 | `invalid_json`, `invalid_request`, `invalid_external_id`, `invalid_email`, `invalid_days`, `invalid_label`, `invalid_scopes`, `invalid_tags` | Ungültige Eingabe |
+| 422 | `invalid_name`, `invalid_dns_suffix`, `reserved_dns_suffix`, `invalid_tag`, `invalid_state`, `invalid_scopes`, `invalid_tags` | Wert nicht zulässig |
+| 409 | `external_id_conflict`, `dns_suffix_taken`, `container_full`, `capacity_reserve`, `wave_deleting`, `name_taken` | Zustand verhindert die Änderung |
+| 429 | `rate_limited` | Limit überschritten (`Retry-After`) |
+
+### Sicherheit
+
+Ein Server-Token mit `waves:write` legt Waves an und löscht sie, eines mit `service-tokens:write` öffnet über W1
+Mitglieder und ACLs eines Waves, eines mit `connector-keys:write` den Zugang ins Wave. Behandle es wie ein
+Root-Passwort des Providers: nur im Geheimnisspeicher des Provisioners, kurze Laufzeit, ein Name je Dienst, nur die
+nötigen Bereiche, `SERVER_API_ALLOWED_CIDRS` auf die Adresse des Provisioners begrenzen, bei Verdacht sofort
+`revoke-server-token`. Die Wirkung ist sofort. Das Rate-Limit liegt im Speicher des Control-Servers und zählt pro
+Prozess.

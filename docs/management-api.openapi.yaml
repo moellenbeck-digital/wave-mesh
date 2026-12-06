@@ -20,6 +20,8 @@ tags:
   - name: members
   - name: acl-groups
   - name: auth-keys
+  - name: server-waves
+    description: Operator API with a server token (ticket #201)
 paths:
   /waves/{wave}/members:
     get:
@@ -296,12 +298,267 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  # ---------------------------------------------------------------------------
+  # Operator API (ticket #201): a server token, bound to no wave. A service token
+  # does not work here, a server token does not work in the wave API above.
+  # ---------------------------------------------------------------------------
+  /server/waves:
+    post:
+      tags: [server-waves]
+      summary: Create a wave (idempotent by external_id)
+      description: |
+        Needs the scope `waves:write`. The owner is the account that has this (confirmed) address, otherwise a
+        placeholder account owns the wave and an invitation for the address is open. The same request again
+        answers 200 with the same wave; the same `external_id` with other data is 409 `external_id_conflict`.
+        A full container is 409 `container_full`.
+      operationId: createServerWave
+      security:
+        - serverToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [external_id, name, dns_suffix, owner_email]
+              properties:
+                external_id: { type: string, pattern: "^[A-Za-z0-9._:@-]{1,128}$" }
+                name: { type: string, description: "Normalised like every wave name: lowercase, a-z0-9-, at most 24 characters" }
+                dns_suffix: { type: string, example: acme.example.com }
+                owner_email: { type: string, format: email }
+      responses:
+        "200":
+          description: The wave of this external_id existed already, with the same data
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerWave" }
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerWave" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /server/waves/by-external-id/{external_id}:
+    get:
+      tags: [server-waves]
+      summary: State of a wave by the provisioner's id
+      description: Needs the scope `waves:read`.
+      operationId: getServerWaveByExternalId
+      security:
+        - serverToken: []
+      parameters:
+        - name: external_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The wave
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerWave" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /server/waves/{serverWave}:
+    parameters:
+      - $ref: "#/components/parameters/serverWave"
+    get:
+      tags: [server-waves]
+      summary: State of a wave by its id
+      description: Needs the scope `waves:read`.
+      operationId: getServerWave
+      security:
+        - serverToken: []
+      responses:
+        "200":
+          description: The wave
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerWave" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [server-waves]
+      summary: Delete a wave after the retention
+      description: |
+        Needs the scope `waves:write`. The wave stops at once, like a suspended one, and is removed for good after
+        `SERVER_API_RETENTION_DAYS` (default 30) days. Asked again, the answer names the same day (`unchanged`).
+      operationId: deleteServerWave
+      security:
+        - serverToken: []
+      responses:
+        "200":
+          description: Deletion scheduled (`deleting`) or already scheduled (`unchanged`)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ServerWave"
+                  - type: object
+                    properties:
+                      result: { type: string, enum: [deleting, unchanged] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /server/waves/{serverWave}/state:
+    put:
+      tags: [server-waves]
+      summary: Pause or resume a wave
+      description: |
+        Needs the scope `waves:write`. `suspended` keeps devices, members and policy but gives every device a
+        netmap without peers; `active` takes it back. Stating the state it has is `unchanged`. A wave that is being
+        deleted is 409 `wave_deleting`.
+      operationId: setServerWaveState
+      security:
+        - serverToken: []
+      parameters:
+        - $ref: "#/components/parameters/serverWave"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [state]
+              properties:
+                state: { type: string, enum: [active, suspended] }
+      responses:
+        "200":
+          description: The wave in its state
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ServerWave"
+                  - type: object
+                    properties:
+                      result: { type: string, enum: [changed, unchanged] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /server/waves/{serverWave}/connector-keys:
+    post:
+      tags: [server-waves]
+      summary: Issue a reusable connector key
+      description: |
+        Needs the scope `connector-keys:write`. The plaintext is in this answer only. Every call issues a new key.
+      operationId: createConnectorKey
+      security:
+        - serverToken: []
+      parameters:
+        - $ref: "#/components/parameters/serverWave"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tag: { type: string, default: "tag:connector", example: "tag:connector" }
+                days: { type: integer, minimum: 1, maximum: 365, default: 90 }
+                label: { type: string, maxLength: 100 }
+      responses:
+        "201":
+          description: The key
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, authKey, tag, reusable, expiresAt, waveId]
+                properties:
+                  id: { type: string }
+                  authKey: { type: string, description: "`wavekey-…`, shown once" }
+                  tag: { type: string }
+                  reusable: { type: boolean, enum: [true] }
+                  expiresAt: { type: string, format: date-time }
+                  waveId: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /server/waves/{serverWave}/service-tokens:
+    post:
+      tags: [server-waves]
+      summary: Issue a service token for the wave API
+      description: |
+        Needs the scope `service-tokens:write`. The token works in `/waves/{wave}/…` of this wave, with the scopes
+        given. The plaintext is in this answer only. A second live token of the same name is 409 `name_taken`.
+      operationId: createServerServiceToken
+      security:
+        - serverToken: []
+      parameters:
+        - $ref: "#/components/parameters/serverWave"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, scopes]
+              properties:
+                name: { type: string, pattern: "^[a-z0-9][a-z0-9._-]{0,62}$" }
+                scopes:
+                  type: array
+                  items: { type: string, enum: [members:write, acl-groups:write, auth-keys:write] }
+                tags: { type: array, items: { type: string }, description: "Only with auth-keys:write" }
+                days: { type: integer, minimum: 1, maximum: 365, default: 90 }
+      responses:
+        "201":
+          description: The token
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, token, scopes, tags, expiresAt, waveId]
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  token: { type: string, description: "`wavetoken-…`, shown once" }
+                  scopes: { type: array, items: { type: string } }
+                  tags: { type: array, items: { type: string } }
+                  expiresAt: { type: string, format: date-time }
+                  waveId: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 components:
   securitySchemes:
     serviceToken:
       type: http
       scheme: bearer
       description: A service token of this wave (`wavetoken-…`)
+    serverToken:
+      type: http
+      scheme: bearer
+      description: |
+        A server token (`waveserver-…`), bound to no wave, made with `wave-admin server-token`. The operator API
+        answers 403 `network_not_allowed` to every address outside `SERVER_API_ALLOWED_CIDRS`, and to everybody
+        while the list is empty.
   parameters:
     wave:
       name: wave
@@ -315,6 +572,12 @@ components:
       required: true
       description: Email address, URL-encoded; compared lowercase.
       schema: { type: string, format: email }
+    serverWave:
+      name: serverWave
+      in: path
+      required: true
+      description: The id of a wave the operator API made.
+      schema: { type: string }
     group:
       name: group
       in: path
@@ -356,6 +619,24 @@ components:
             - reusable_not_allowed
             - invalid_policy
             - rate_limited
+            - network_not_allowed
+            - wave_not_found
+            - invalid_request
+            - invalid_external_id
+            - invalid_days
+            - invalid_label
+            - invalid_scopes
+            - invalid_tags
+            - invalid_name
+            - invalid_dns_suffix
+            - reserved_dns_suffix
+            - invalid_state
+            - external_id_conflict
+            - dns_suffix_taken
+            - container_full
+            - capacity_reserve
+            - wave_deleting
+            - name_taken
         message: { type: string, description: English, for logs }
         scope: { type: string, description: With missing_scope }
         role: { type: string, description: With protected_member }
@@ -363,7 +644,34 @@ components:
         errors: { type: array, items: { type: string }, description: With invalid_policy }
         warnings: { type: array, items: { type: string }, description: With invalid_policy }
         retryAfter: { type: integer, description: With rate_limited, seconds }
+        fields: { type: array, items: { type: string }, description: "With external_id_conflict: the fields that differ" }
+        deleteAfter: { type: string, format: date-time, nullable: true, description: With wave_deleting }
+    ServerWave:
+      type: object
+      required: [waveId, externalId, name, domain, state, deleteAfter, owner, createdAt]
+      properties:
+        waveId: { type: string }
+        externalId: { type: string }
+        name: { type: string }
+        domain: { type: string, description: The wave's DNS suffix }
+        state: { type: string, enum: [active, suspended, deleting] }
+        deleteAfter: { type: string, format: date-time, nullable: true, description: When the wave goes for good; only while deleting }
+        owner:
+          type: object
+          required: [email, status]
+          properties:
+            email: { type: string }
+            status:
+              type: string
+              enum: [member, invited]
+              description: "`invited`: the address has no confirmed account yet; an invitation is open"
+        createdAt: { type: string, format: date-time }
   responses:
+    NotFound:
+      description: No such wave among those the operator API made (`wave_not_found`), or no such endpoint
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     BadRequest:
       description: Invalid input
       content:

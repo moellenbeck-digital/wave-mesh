@@ -2,7 +2,7 @@ import { and, asc, desc, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { type Actor, audit } from "../audit.ts";
 import { lockAddress } from "../auth/address-lock.ts";
 import type { Database } from "../db/client.ts";
-import { users, waveBilling, waveMembers, waves } from "../db/schema.ts";
+import { serverWaves, users, waveBilling, waveMembers, waves } from "../db/schema.ts";
 import { newId } from "../ids.ts";
 import { ContainerFullError } from "../net/addressing.ts";
 import { looksLikeEmail, normaliseEmail } from "../waves/invites.ts";
@@ -74,7 +74,15 @@ export class NoCapacityError extends Error {
  */
 export async function isSuspended(db: Database, waveId: string): Promise<boolean> {
   const state = await billingStateOf(db, waveId);
-  return state !== null && state !== "active";
+  if (state !== null && state !== "active") return true;
+  // A wave of the operator API (ticket #201) is paused or being deleted the
+  // same way: nobody in the netmap, every row kept.
+  const [made] = await db
+    .select({ state: serverWaves.state })
+    .from(serverWaves)
+    .where(eq(serverWaves.waveId, waveId))
+    .limit(1);
+  return made !== undefined && made.state !== "active";
 }
 
 /** The billing state of a wave, or null for one nobody pays for (every self-hosted wave). */
@@ -391,7 +399,7 @@ async function createBilledWave(
  * prove the mailbox: the setup link mailed to it, or a provider login that
  * says the address is verified (identity.ts absorbs the placeholder then).
  */
-async function ownerFor(db: Database, email: string): Promise<string> {
+export async function ownerFor(db: Database, email: string): Promise<string> {
   const candidates = await db
     .select({ id: users.id, emailVerified: users.emailVerified, passwordHash: users.passwordHash })
     .from(users)

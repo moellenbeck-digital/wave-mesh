@@ -1585,6 +1585,40 @@ Tokens in `waves/service-tokens.ts` (Tabelle `wave_service_tokens`, Migration 00
   Maschinenprotokoll. Das Rate-Limit (`WAVE_API_RATE_LIMIT`, je Token, fest im Speicher) greift nach der
   Authentifizierung, 429 mit `Retry-After`.
 
+## Betreiber-API mit Server-Token (`/api/v1/server`, #201)
+
+Ein externer Provisioner legt pro Abo ein Wave an: `routes/server-api.ts`, Tokens in `waves/server-tokens.ts`
+(Tabelle `server_tokens`), die angelegten Waves in `waves/server-waves.ts` (Tabelle `server_waves`, Migration 0032).
+Nutzer-Doku: `docs/MANAGEMENT-API.md` (Abschnitt „Betreiber-API“) und `docs/management-api.openapi.yaml`.
+
+- **Ein eigener Routenblock, eigene Tabelle.** Ein Service-Token ist hier unbekannt (401 `token_invalid`), ein
+  Server-Token in W1 ebenso: jeder Block schaut nur in seine Tabelle. Nichts davon teilt Code mit
+  `management-api.ts` außer `TokenRateLimit` und den Konventionen (`{ code, message }`).
+- **Reihenfolge der Prüfungen: Netz → Token → Rate-Limit → Bereich.** `SERVER_API_ALLOWED_CIDRS` (IPv4-CIDRs) leer oder
+  nicht gesetzt = jede Anfrage 403 `network_not_allowed`, auch mit gültigem Token. Die Adresse ist `clientAddress()`
+  (Socket bzw. vertrauenswürdiger Proxy), nie ein Header des Aufrufers; ein Eintrag, der kein CIDR ist, stoppt den
+  Start (`parseAllowedCidrs`). Auch Lesen ist ein Bereich (`waves:read`).
+- **Nur eigene Waves.** Jede Route mit `{wave}` löst über `server_waves` auf; ein von Hand angelegtes Wave ist 404
+  `wave_not_found`. So kann ein gestohlenes Server-Token fremde Waves nicht anfassen.
+- **`external_id` ist der Idempotenzschlüssel** (unique). `server_waves` hält die Anfrage, wie sie kam (Name, Suffix,
+  Owner-Adresse normalisiert): gleiche Daten → 200 mit demselben Wave, andere → 409 `external_id_conflict`. Zwei
+  gleichzeitige Anfragen: die Transaktion des Verlierers rollt zurück (auch bei `SuffixTaken`) und antwortet mit dem
+  Wave des Gewinners.
+- **Owner wie bei einem Kauf** (`ownerFor` aus `billing/subscriptions.ts`): bestätigtes Konto → Owner, sonst
+  Platzhalter-Konto, dazu eine offene Einladung (Admin) für die Adresse. Kapazitätsreserve ohne Durchsetzung
+  (`enforce: false`), ein volles `WAVE_IPV4_CONTAINER` ist 409 `container_full`, nie 500.
+- **Pause und Löschen laufen über `isSuspended`.** `server_waves.state` (`active|suspended|deleting`) wird dort
+  mitgelesen; `suspended` und `deleting` leeren die Netzkarte. `DELETE` setzt `deleting` und `delete_after`
+  (`SERVER_API_RETENTION_DAYS`, Standard 30); `sweepServerWaves` löscht nach der Frist über `deleteWave`, im selben
+  stündlichen Lauf wie `sweepEndedWaves` (`app.sweepBilling`). Der Zustand wird gesagt, nicht geändert: gleicher
+  Zustand = `unchanged` ohne Netzkarten-Schub und ohne Audit-Eintrag.
+- **Service-Token aus der API** haben `created_by = server-token:<name>` und kein Konto; `authenticateServiceToken`
+  lässt dieses Präfix wie `shell:` zu. Klartext von Token und Connector-Schlüssel steht nur in der `201`-Antwort
+  (`Cache-Control: no-store`), nie im Audit.
+- **Audit:** `server.wave.create|suspend|resume|delete`, `server.connector-key.create`, `server.service-token.create`
+  mit Akteur `server-token:<name>`. `wave-admin server-token|server-tokens|revoke-server-token` brauchen kein Wave und
+  schreiben deshalb keinen Audit-Eintrag.
+
 ## Abrechnung (Stripe)
 
 **Ein Wave auf unserem Server kann gekauft werden**, auf wave-mesh.org mit

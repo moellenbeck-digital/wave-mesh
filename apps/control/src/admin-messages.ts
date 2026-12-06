@@ -150,6 +150,16 @@ whether such a wave's names go under the shared pier domain (shared) or its own 
   tokenNameTaken: (name: string, wave: string) => `${wave} already has a live token called ${name}`,
   badTokenDays: (max: number) => `--days must be between 1 and ${max}`,
   badTokenTags: "--tags takes tag:<name>,…, and only together with the scope auth-keys:write",
+  serverTokenManages: (until: string) =>
+    `This token calls the operator API (/api/v1/server) until ${until}; it is bound to no wave.`,
+  serverTokenNeedsCidrs:
+    "Note: SERVER_API_ALLOWED_CIDRS is empty on this machine, so the operator API refuses every request until it is set.",
+  serverTokenExample: (url: string) => `Try it: curl -H "Authorization: Bearer <token>" ${url}`,
+  noServerTokens: "  no server tokens",
+  serverTokenRevoked: (name: string) => `${name} is revoked and cannot call the operator API any more.`,
+  noUsableServerToken: (id: string) => `no usable server token ${id}`,
+  badServerTokenScopes: (valid: string) => `give at least one scope with --scopes a,b; valid: ${valid}`,
+  serverTokenNameTaken: (name: string) => `a live server token called ${name} exists already`,
 
   // --- audit and policy -----------------------------------------------------
   newestFirst: (wave: string, suffix: string) => `${wave} (${suffix}), newest first`,
@@ -423,6 +433,16 @@ unter der eigenen (own).`,
   tokenNameTaken: (name, wave) => `${wave} hat schon ein gültiges Token namens ${name}`,
   badTokenDays: (max) => `--days muss zwischen 1 und ${max} liegen`,
   badTokenTags: "--tags nimmt tag:<name>,…, und nur zusammen mit dem Bereich auth-keys:write",
+  serverTokenManages: (until) =>
+    `Dieses Token ruft die Betreiber-API (/api/v1/server) bis ${until} auf; es gehört zu keinem Wave.`,
+  serverTokenNeedsCidrs:
+    "Hinweis: SERVER_API_ALLOWED_CIDRS ist auf dieser Maschine leer, die Betreiber-API weist deshalb jede Anfrage ab, bis es gesetzt ist.",
+  serverTokenExample: (url) => `Zum Ausprobieren: curl -H "Authorization: Bearer <Token>" ${url}`,
+  noServerTokens: "  keine Server-Tokens",
+  serverTokenRevoked: (name) => `${name} ist widerrufen und kann die Betreiber-API nicht mehr aufrufen.`,
+  noUsableServerToken: (id) => `kein gültiges Server-Token ${id}`,
+  badServerTokenScopes: (valid) => `Gib mindestens einen Bereich mit --scopes a,b an; gültig: ${valid}`,
+  serverTokenNameTaken: (name) => `ein gültiges Server-Token namens ${name} gibt es schon`,
 
   newestFirst: (wave, suffix) => `${wave} (${suffix}), neueste zuerst`,
   nothingRecorded: "  noch nichts aufgezeichnet",

@@ -67,6 +67,15 @@ import {
   setWaveDomain,
 } from "./waves/provision.ts";
 import {
+  createServerToken,
+  listServerTokens,
+  normaliseServerScopes,
+  revokeServerToken,
+  SERVER_TOKEN_SCOPES,
+  ServerTokenInputError,
+  serverTokenState,
+} from "./waves/server-tokens.ts";
+import {
   createServiceToken,
   listServiceTokens,
   MAX_TOKEN_TTL_DAYS,
@@ -188,6 +197,9 @@ const COMMANDS = [
   "service-token",
   "service-tokens",
   "revoke-service-token",
+  "server-token",
+  "server-tokens",
+  "revoke-server-token",
   "allow-wildcard",
   "deny-wildcard",
   "allow-pier",
@@ -283,6 +295,9 @@ const usage = `${m.usageTitle}
   ${invocation} service-token       <wave> <name> --scopes <${SERVICE_TOKEN_SCOPES.join(",")}> [--days N] [--tags tag:a,tag:b]
   ${invocation} service-tokens      <wave>
   ${invocation} revoke-service-token <wave> <id|name>
+  ${invocation} server-token        <name> --scopes <${SERVER_TOKEN_SCOPES.join(",")}> [--days N]
+  ${invocation} server-tokens
+  ${invocation} revoke-server-token <id|name>
   ${invocation} allow-wildcard      <wave> <hostname|node-id>
   ${invocation} deny-wildcard       <wave> <hostname|node-id>
   ${invocation} set-pier            <wave> <hostname|node-id> [--ipv4 <addr>] [--ipv6 <addr>] [--label pier]
@@ -586,6 +601,61 @@ async function main(): Promise<never> {
     const target = await wave(selector);
     const revoked = await revokeServiceToken(db, target.id, id);
     return done(revoked ? 0 : 1, revoked ? m.tokenRevoked(revoked.name) : m.noUsableToken(id, target.name));
+  }
+
+  // The operator API's tokens belong to no wave, so these three need none and
+  // leave no wave audit entry (`CHANGES` is for the commands that touch a wave).
+  // The calls made *with* such a token are audited, in the wave they touch.
+  if (command === "server-token") {
+    const { positional, flags } = parseArgs(rest);
+    const [name] = positional;
+    if (!name) return done(1, usage);
+    const scopes = normaliseServerScopes((flags.get("--scopes") ?? "").split(","));
+    if (!scopes) return done(1, m.badServerTokenScopes(SERVER_TOKEN_SCOPES.join(", ")));
+    const days = flags.has("--days") ? Number(flags.get("--days")) : undefined;
+
+    let created: Awaited<ReturnType<typeof createServerToken>>;
+    try {
+      created = await createServerToken(db, { name, scopes, days, createdBy: shellActor().label });
+    } catch (error) {
+      if (error instanceof ServerTokenInputError) {
+        if (error.reason === "name") return done(1, m.badTokenName);
+        if (error.reason === "name-taken") return done(1, m.serverTokenNameTaken(name));
+        if (error.reason === "days") return done(1, m.badTokenDays(MAX_TOKEN_TTL_DAYS));
+        return done(1, m.badServerTokenScopes(SERVER_TOKEN_SCOPES.join(", ")));
+      }
+      throw error;
+    }
+    console.log(m.serverTokenManages(created.expiresAt.toISOString()));
+    console.log(m.tokenScopes(created.scopes.join(", ")));
+    if (config.serverApi.allowedCidrs.length === 0) console.log(m.serverTokenNeedsCidrs);
+    console.log(m.keyShownOnce);
+    console.log("");
+    console.log(`  ${created.token}`);
+    console.log("");
+    console.log(m.serverTokenExample(`${config.baseUrl}/api/v1/server/waves/by-external-id/<external_id>`));
+    return done(0, "");
+  }
+
+  if (command === "server-tokens") {
+    const tokens = await listServerTokens(db);
+    for (const token of tokens) {
+      console.log(
+        `  ${token.id}  ${m.keyState(serverTokenState(token)).padEnd(10)} ${token.name.padEnd(24)} ${token.scopes.join(",")}  ${m.tokenLastUsed(token.lastUsedAt?.toISOString() ?? null)}`,
+      );
+    }
+    if (tokens.length === 0) console.log(m.noServerTokens);
+    return done(0);
+  }
+
+  if (command === "revoke-server-token") {
+    const [selector] = rest;
+    if (!selector) return done(1, usage);
+    const revoked = await revokeServerToken(db, selector);
+    return done(
+      revoked ? 0 : 1,
+      revoked ? m.serverTokenRevoked(revoked.name) : m.noUsableServerToken(selector),
+    );
   }
 
   if (command === "allow-wildcard" || command === "deny-wildcard") {

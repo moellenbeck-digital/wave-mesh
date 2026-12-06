@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+### Neue Funktionen
+
+- **Betreiber-API für externe Provisioner (Server-Token):** Ein externer Dienst kann pro Abo ein eigenes Wave anlegen, ohne Handarbeit auf dem Control-Server. Der Betreiber erzeugt mit `wave-admin server-token` ein Token, das an kein Wave gebunden ist (Bereiche `waves:read`, `waves:write`, `connector-keys:write`, `service-tokens:write`; weiter `server-tokens` und `revoke-server-token`). Unter `/api/v1/server/…` legt der Dienst ein Wave an (wiederholbar über `external_id`, der Owner wird wie bei einem bezahlten Kauf behandelt: Konto vorhanden → Owner, sonst offene Einladung), stellt einen wiederverwendbaren Connector-Schlüssel mit Tag und ein Service-Token für die Wave-API aus, pausiert und setzt fort, löscht (endgültig nach `SERVER_API_RETENTION_DAYS`, Standard 30 Tage) und fragt den Zustand ab. Die API ist **standardmäßig zu**: nur Adressen aus `SERVER_API_ALLOWED_CIDRS` erreichen sie. Ein Service-Token gilt dort nicht, ein Server-Token nicht in der Wave-API; jede Änderung steht mit `server-token:<name>` im Audit-Log. Beschreibung: `docs/MANAGEMENT-API.md` und `docs/management-api.openapi.yaml`.
+
 ---
 
 ## ✅ Stable v0.22.1 (05.12.2026)

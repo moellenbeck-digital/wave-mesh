@@ -244,8 +244,12 @@ export interface AuthenticatedToken {
 
 export type TokenRefusal = "unknown" | "revoked" | "expired" | "creator-gone";
 
-/** The audit label of a token made on the server's shell (`shellActor()`); such a token has no account behind it. */
-const SHELL_LABEL = "shell:";
+/**
+ * The audit labels of a token with no account behind it: one made on the
+ * server's shell (`shellActor()`) and one the operator API issued
+ * (`server-token:<name>`, ticket #201). Both answer to the operator.
+ */
+const OPERATOR_LABELS = ["shell:", "server-token:"];
 
 /** `last_used_at` is written at most this often per token: it is a hint, not a log. */
 const TOUCH_EVERY_MS = 60 * 1000;
@@ -283,7 +287,7 @@ export async function authenticateServiceToken(
       .where(and(eq(waveMembers.waveId, row.waveId), eq(waveMembers.userId, row.createdByUserId)))
       .limit(1);
     if (creator?.role !== "owner" && creator?.role !== "admin") return "creator-gone";
-  } else if (!row.createdBy.startsWith(SHELL_LABEL)) {
+  } else if (!OPERATOR_LABELS.some((label) => row.createdBy.startsWith(label))) {
     return "creator-gone";
   }
 
