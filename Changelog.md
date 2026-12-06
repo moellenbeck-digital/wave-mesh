@@ -8,7 +8,7 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ### Neue Funktionen
 
-- **Einladung wird bei Gerätefreigabe und erstem Login automatisch angenommen:** Ein eingeladener Käufer muss den Einladungslink nicht mehr öffnen. Öffnet er den Freigabelink eines Geräts oder meldet er sich zum ersten Mal an, nimmt der Server die offene Einladung für seine **verifizierte** Adresse selbst an (Rolle, Sperren und Plätze wie beim Klick auf den Link). Bei genau einer offenen Einladung wird diese angenommen, bei mehreren nur die des Waves aus dem Freigabelink (`wave`), sonst nichts. Das Audit-Log des Waves zeigt `invite.accept` mit dem Hinweis „automatisch bei Gerätefreigabe“ bzw. „automatisch beim Login“.
+- **Einladung wird bei Gerätefreigabe und erstem Login automatisch angenommen:** Ein eingeladener Käufer muss den Einladungslink nicht mehr öffnen. Öffnet er den Freigabelink eines Geräts oder meldet er sich zum ersten Mal an, nimmt der Server die offene Einladung für seine **verifizierte** Adresse selbst an (Rolle, Sperren und Plätze wie beim Klick auf den Link). Nennt der Freigabelink ein Wave (`wave`), wird nur die Einladung für dieses Wave angenommen; ohne Hinweis wird genau eine offene Einladung angenommen, bei mehreren nichts. Das Audit-Log des Waves zeigt `invite.accept` mit dem Hinweis „automatisch bei Gerätefreigabe“ bzw. „automatisch beim Login“.
 
 ---
 

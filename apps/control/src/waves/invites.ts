@@ -294,8 +294,9 @@ export const AUTO_ACCEPT_NOTE: Record<AutoAcceptWhere, string> = {
  * exception rests on holding the token, and nobody holds one here. And the
  * choice is not the person's, so it is only made where it is not a choice:
  *
- * - exactly one open invitation: that one;
- * - several: only the one for `wave` (the launcher's hint), and none without it.
+ * - `wave` named (the launcher's hint): only the invitation for that wave, even if
+ *   it is the only one open -- one for another wave is left alone;
+ * - no hint: the one open invitation, and none if there are several.
  *
  * Returns what was joined, or null when nothing was taken. Each taken
  * invitation leaves `invite.accept` and `member.join` in the wave's audit log.
@@ -315,8 +316,13 @@ export async function autoAcceptInvite(
   if (!user?.email || user.emailVerified !== true) return null;
 
   const open = await invitesFor(db, user.email);
-  const chosen =
-    open.length === 1 ? open[0] : options.wave ? open.find((i) => i.waveId === options.wave) : undefined;
+  // A wave the launcher named is the only one that may be taken: an invitation for
+  // another would put the device somewhere nobody asked for.
+  const chosen = options.wave
+    ? open.find((i) => i.waveId === options.wave)
+    : open.length === 1
+      ? open[0]
+      : undefined;
   if (!chosen) return null;
 
   const joined = await redeemInvite(db, chosen, user.id);

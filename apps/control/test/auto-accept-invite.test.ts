@@ -179,6 +179,29 @@ describe("device approval", () => {
     expect(left.map((i) => i.waveId)).toEqual([y.wave.id]);
   });
 
+  test("a hint for another wave leaves a single open invitation alone", async () => {
+    const x = await ownerWave("robin@example.com");
+    const { jar: ada } = await login("ada@example.com");
+    await invite(x.wave.id, "ada@example.com", x.userId);
+
+    const device = await register("laptop");
+    await openLink(`${device.path}&wave=wv_other`, ada);
+    expect(await memberships("ada@example.com")).toEqual([]);
+    expect(await invitesFor(db, "ada@example.com")).toHaveLength(1);
+
+    // Without a hint, or with the matching one, the single invitation is taken.
+    await openLink(`${(await register("two")).path}&wave=${x.wave.id}`, ada);
+    expect((await memberships("ada@example.com")).map((m) => m.waveId)).toEqual([x.wave.id]);
+  });
+
+  test("without a hint the single open invitation is taken", async () => {
+    const x = await ownerWave("robin@example.com");
+    const { jar: ada } = await login("ada@example.com");
+    await invite(x.wave.id, "ada@example.com", x.userId);
+    await openLink((await register("laptop")).path, ada);
+    expect((await memberships("ada@example.com")).map((m) => m.waveId)).toEqual([x.wave.id]);
+  });
+
   test("a hint for a wave without an invitation takes nothing when there are several", async () => {
     const x = await ownerWave("robin@example.com");
     const y = await ownerWave("grace@example.com");
