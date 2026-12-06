@@ -59,7 +59,7 @@ import { type CreationThrottles, waveRoutes } from "./routes/waves.ts";
 import { websocket } from "./routes/ws.ts";
 import { ReleaseFeed } from "./updates/releases.ts";
 import { listDevices } from "./waves/devices.ts";
-import { invitesFor } from "./waves/invites.ts";
+import { autoAcceptOnLogin, invitesFor } from "./waves/invites.ts";
 import { wavesOf } from "./waves/members.ts";
 import { suggestWave, waveSetup } from "./waves/provision.ts";
 import { sweepServerWaves } from "./waves/server-waves.ts";
@@ -472,6 +472,7 @@ export function createApp({
     if (isLinkFlow(flow)) return links.callback(c, flow, providerId, claims);
 
     const { userId } = await resolveUser(db, claims);
+    await autoAcceptOnLogin(db, userId);
     const setup = await waveSetup(db, userId, claims.email, (await denialOf(userId)) === null);
 
     const { token, expiresAt } = await createSession(db, userId, {

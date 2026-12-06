@@ -19,6 +19,7 @@ import { newId } from "../ids.ts";
 import { allocateIpv4, ipv6ForIpv4, uniqueHostname } from "../net/addressing.ts";
 import { buildNetmap, type SigningKey, signNetmap } from "../netmap/build.ts";
 import { authKeyWave, claimAuthKey, releaseAuthKey } from "../waves/auth-keys.ts";
+import { autoAcceptInvite } from "../waves/invites.ts";
 import { roleOf } from "../waves/members.ts";
 import { pierLeaving, unpublishLeavingPier } from "../waves/pier-dns.ts";
 import { plainLinkNotice } from "./account-link.ts";
@@ -362,6 +363,12 @@ export function machineRoutes({
       const m = pageMessages(localeOf(c));
       return c.html(html`<h1>${m.requestExpired}</h1><p>${raw(m.runUpAgainHtml)}</p>`, 410);
     }
+
+    // An open invitation for this account's verified address is taken here, so
+    // the invited person need not have opened its link first (#202). The wave
+    // hint decides between several; the wave itself is then judged like any
+    // other (paused, device limit) at the approval below.
+    await autoAcceptInvite(db, user.id, "device-approval", { wave: wanted });
 
     const candidates = await waveCandidates(db, user.id);
     // An account can reach this before it has a network: signing in does not

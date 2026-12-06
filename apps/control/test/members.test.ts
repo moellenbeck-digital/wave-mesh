@@ -163,6 +163,10 @@ describe("a second user in the same wave", () => {
     await enrol("laptop", owner);
     const wave = await waveOf(owner);
 
+    // Signed in before the invitation exists: with it open at the first login the server
+    // takes it by itself (auto-accept-invite.test.ts), and this test is about the link.
+    const ada = await login("ada@example.com");
+
     // The form the frontend posts; without a frontend the answer carries the link.
     const created = await app.request(`/waves/${wave.id}/invites`, {
       method: "POST",
@@ -173,7 +177,6 @@ describe("a second user in the same wave", () => {
     const token = /\/invite\/([\w-]+)/.exec(await created.text())?.[1];
     expect(token).toBeTruthy();
 
-    const ada = await login("ada@example.com");
     // Invited, so no wave of her own was made for her.
     expect((await me(ada)).waves).toHaveLength(0);
     expect((await me(ada)).invites).toHaveLength(1);
@@ -196,6 +199,7 @@ describe("a second user in the same wave", () => {
   test("the invitation is for one address and works once", async () => {
     const owner = await signUp("robin@example.com");
     const wave = await waveOf(owner);
+    const ada = await login("ada@example.com");
     const token = await invite(wave.id, "ada@example.com", await userIdOf(owner));
 
     const mallory = await login("mallory@example.com");
@@ -203,7 +207,6 @@ describe("a second user in the same wave", () => {
     expect(refused.status).toBe(403);
     expect((await me(mallory)).waves.map((w) => w.id)).not.toContain(wave.id);
 
-    const ada = await login("ada@example.com");
     expect((await app.request(`/invite/${token}`, { headers: { cookie: ada.header() } })).status).toBe(200);
     // Spent: a second click adds nothing and says so.
     expect((await app.request(`/invite/${token}`, { headers: { cookie: ada.header() } })).status).toBe(410);
@@ -314,9 +317,10 @@ describe("a second user in the same wave", () => {
       body: new URLSearchParams({ password: "short" }),
     });
     expect(claimed.status).toBe(400);
-    // Still open afterwards.
+    // Still open afterwards: the first sign-in of the verified address takes it.
     const ada = await login("ada@example.com");
-    expect((await app.request(`/invite/${token}`, { headers: { cookie: ada.header() } })).status).toBe(200);
+    expect((await me(ada)).waves.map((w) => w.id)).toEqual([wave.id]);
+    expect((await app.request(`/invite/${token}`, { headers: { cookie: ada.header() } })).status).toBe(410);
   });
 });
 
