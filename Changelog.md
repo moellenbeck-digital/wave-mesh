@@ -8,6 +8,12 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.23.0-develop.3 (06.12.2026)
+
+Keine Änderung für Anwender: Zwei Tests im Client und im E2E-Lauf sind stabiler geworden.
+
+---
+
 ## 🔬 Development v0.23.0-develop.2 (06.12.2026)
 
 ### Neue Funktionen
