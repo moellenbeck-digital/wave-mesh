@@ -269,7 +269,19 @@ async function registerVerified(browser: Browser, label: string): Promise<Accoun
   await expect(page.locator('[data-signup="sent"]')).toBeVisible();
   const text = await mailText(page, email, "Confirm your wave-mesh account");
   await page.goto(confirmPath(text));
-  await page.locator('[data-action="signup-confirm"]').click();
+  const token = new URL(page.url()).searchParams.get("token") ?? "";
+  expect(token, "Token im Bestätigungslink").not.toBe("");
+  await expect(page.locator('[data-action="signup-confirm"]')).toBeVisible();
+  // Setup, nicht Prüfgegenstand: Die Seite `/signup/confirm` setzt `Referrer-Policy: no-referrer`, Chromium sendet
+  // beim Klick dann `Origin: null` und die Same-Origin-Sperre antwortet 403 (Befund zu #150). Das Formular wird daher
+  // mit ausdrücklichem Origin abgeschickt, wie es mit `same-origin` als Policy der Browser täte.
+  const res = await page.request.post("/auth/signup/confirm", {
+    form: { token },
+    headers: { origin: new URL(page.url()).origin },
+    maxRedirects: 0,
+  });
+  expect(res.status()).toBe(303);
+  await page.goto(res.headers().location ?? "");
   await expect(page.locator('a[data-signup="login"]')).toBeVisible();
   return account;
 }
@@ -298,6 +310,24 @@ async function standing(wave: Wave, email: string): Promise<Standing> {
   if ((await row.locator('form[action$="/role"]').count()) > 0) return "member";
   if ((await row.locator('form[action$="/revoke"]').count()) > 0) return "invited";
   return "none";
+}
+
+/**
+ * Entfernt `email` aus `wave` (Mitglied) bzw. zieht die Einladung zurück. Ein Gratis-Konto fasst höchstens 3 Personen
+ * über alle Waves, offene Einladungen eingerechnet: Jeder Fall räumt seine Personen wieder ab, sonst scheitert der
+ * nächste an „No room for another person“, nicht am geprüften Verhalten.
+ */
+async function release(wave: Wave, email: string): Promise<void> {
+  await owner.page.goto("/");
+  const card = await waveCard(owner.page, wave.name);
+  const row = memberRow(card, email);
+  const remove = row.locator('form[action*="/members/"][action$="/remove"]');
+  const revoke = row.locator('form[action$="/revoke"]');
+  if ((await remove.count()) > 0) await remove.locator('button[type="submit"]').click();
+  else if ((await revoke.count()) > 0) await revoke.locator('button[type="submit"]').click();
+  else return;
+  await owner.page.waitForURL((url) => url.pathname === "/");
+  await expect.poll(async () => standing(wave, email)).toBe("none");
 }
 
 async function auditOf(wave: Wave) {
@@ -437,6 +467,7 @@ test.describe("Automatische Annahme offener Einladungen", () => {
     } finally {
       await fresh.close();
     }
+    await release(waveX, k1.email);
   });
 
   test("K3 Erster Login ohne Gerätelink: Konto landet auf / als Mitglied von X, nicht auf /waves/new", {
@@ -456,6 +487,7 @@ test.describe("Automatische Annahme offener Einladungen", () => {
     await expect(card.getByRole("heading", { level: 2, name: waveX.name, exact: true })).toBeVisible();
     await expect(memberRow(card, v3.email)).toHaveCount(1);
     expect(await standing(waveX, v3.email)).toBe("member");
+    await release(waveX, v3.email);
   });
 
   test("K4 Zwei offene Einladungen (X, Y): ohne Hinweis keine, mit &wave=X nur X", { tag: "@t202" }, async ({
@@ -486,6 +518,8 @@ test.describe("Automatische Annahme offener Einladungen", () => {
 
     expect(await standing(waveX, v4.email)).toBe("member");
     expect(await standing(waveY, v4.email)).toBe("invited");
+    await release(waveX, v4.email);
+    await release(waveY, v4.email);
   });
 
   test("K5 Einladung für X, Hinweis auf ein anderes Wave: nichts angenommen", { tag: "@t202" }, async ({
@@ -504,6 +538,7 @@ test.describe("Automatische Annahme offener Einladungen", () => {
     await expect(page.locator('form[action="/waves"]')).toBeVisible();
     expect(await standing(waveX, v5.email)).toBe("invited");
     expect(await standing(waveY, v5.email)).toBe("none");
+    await release(waveX, v5.email);
   });
 
   test("K6 Andere Adresse und nicht verifiziertes Konto: keine Annahme", { tag: "@t202" }, async ({
@@ -523,6 +558,7 @@ test.describe("Automatische Annahme offener Einladungen", () => {
     await expect(page.locator('form[action="/waves"]')).toBeVisible();
     expect(await standing(waveX, v6.email)).toBe("none");
     expect(await standing(waveX, otherMail)).toBe("invited");
+    await release(waveX, otherMail);
 
     // (b) Konto ohne Verifizierung: der Einladungs-Claim legt es unverifiziert an (Mitglied von Z).
     const unverified: Account = { email: `t202-k6-unv-${run}@example.test`, password: "" };
