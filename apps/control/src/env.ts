@@ -135,6 +135,22 @@ const EnvSchema = z.object({
     z.coerce.number().int().min(1).default(120),
   ),
   /**
+   * Which networks may call the operator API (`/api/v1/server/…`, ticket
+   * #201): comma-separated IPv4 CIDRs. Empty or unset is closed -- the API
+   * refuses every request -- because a bearer token that opens any wave is not
+   * something to leave reachable from everywhere by default.
+   */
+  SERVER_API_ALLOWED_CIDRS: z.string().optional(),
+  /**
+   * Days a wave deleted through the operator API is kept before it is removed
+   * for good. An empty value is the default, not zero (see
+   * WAVE_BILLING_RETENTION_DAYS); at least one day.
+   */
+  SERVER_API_RETENTION_DAYS: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.coerce.number().int().min(1).default(30),
+  ),
+  /**
    * How many waves a free hosted account may hold (billing/plan.ts). Empty is
    * the default, not zero, for the same reason as above.
    */
@@ -303,6 +319,8 @@ export type Config = {
   freeDeviceLimit: number;
   /** Management API calls per minute per service token. */
   apiRateLimit: number;
+  /** The operator API (ticket #201); closed while `allowedCidrs` is empty. */
+  serverApi: { allowedCidrs: string[]; retentionDays: number };
   /** Waves a free hosted account may hold; see billing/plan.ts. */
   freeMaxWaves: number;
   /** Whether `/signup` is served and offered on the login page; see WAVE_SIGNUP_ENABLED. */
@@ -434,6 +452,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     billing: billingConfig(raw.WAVE_BILLING_TOKEN, raw.WAVE_BILLING_RETENTION_DAYS),
     freeDeviceLimit: raw.WAVE_FREE_DEVICE_LIMIT,
     apiRateLimit: raw.WAVE_API_RATE_LIMIT,
+    serverApi: {
+      allowedCidrs: parseAllowedCidrs(raw.SERVER_API_ALLOWED_CIDRS),
+      retentionDays: raw.SERVER_API_RETENTION_DAYS,
+    },
     freeMaxWaves: raw.WAVE_FREE_MAX_WAVES,
     signupEnabled: raw.WAVE_SIGNUP_ENABLED,
     smtp: parseSmtp(raw),
@@ -446,6 +468,26 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       githubToken: raw.WAVE_GITHUB_TOKEN?.trim() || undefined,
     },
   };
+}
+
+/**
+ * The networks allowed to call the operator API. A typo is refused at start:
+ * a list that silently dropped an entry would lock the provisioner out, and one
+ * that kept a half-parsed entry could open more than meant.
+ */
+function parseAllowedCidrs(value: string | undefined): string[] {
+  const cidrs = (value ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  for (const cidr of cidrs) {
+    try {
+      parseIpv4Cidr(cidr);
+    } catch {
+      throw new Error(`SERVER_API_ALLOWED_CIDRS: ${cidr} is not an IPv4 CIDR (10.0.0.0/8, 192.0.2.7/32)`);
+    }
+  }
+  return cidrs;
 }
 
 /**

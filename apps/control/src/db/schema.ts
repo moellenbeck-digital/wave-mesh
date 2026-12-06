@@ -585,6 +585,67 @@ export const waveServiceTokens = pgTable(
 );
 
 /**
+ * A token of the operator API (ticket #201): `/api/v1/server/…`, for an
+ * external provisioner that makes one wave per subscription.
+ *
+ * Not bound to a wave -- that is the difference to `wave_service_tokens`, and
+ * why the two are separate tables and separate route blocks. Like every token
+ * only its SHA-256 is kept. The name is what the audit log calls the actor
+ * (`server-token:<name>`), so it is unique among the live tokens.
+ */
+export const serverTokens = pgTable(
+  "server_tokens",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    scopes: jsonb("scopes").$type<string[]>().notNull(),
+    /** Who made it, in words: `shell:<user>`. */
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("server_tokens_hash_idx").on(t.tokenHash),
+    uniqueIndex("server_tokens_name_idx").on(t.name).where(sql`${t.revokedAt} is null`),
+  ],
+);
+
+/**
+ * A wave the operator API made, under the id the provisioner knows it by.
+ *
+ * `external_id` is the idempotency key. The request is kept as it was sent
+ * (name, suffix, owner address as normalised) so a second call can be told
+ * from a repeat: the same data answers with the same wave, other data with a
+ * conflict. The wave itself may have been renamed since.
+ *
+ * `state` is read by `isSuspended()`: `suspended` and `deleting` both stop the
+ * mesh and keep every row. `deleting` carries `delete_after`; the sweep
+ * deletes the wave then, like an ended subscription's.
+ */
+export const serverWaves = pgTable(
+  "server_waves",
+  {
+    waveId: text("wave_id")
+      .primaryKey()
+      .references(() => waves.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    name: text("name").notNull(),
+    dnsSuffix: text("dns_suffix").notNull(),
+    ownerEmail: text("owner_email").notNull(),
+    state: text("state", { enum: ["active", "suspended", "deleting"] })
+      .notNull()
+      .default("active"),
+    deleteAfter: timestamp("delete_after", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("server_waves_external_id_idx").on(t.externalId)],
+);
+
+/**
  * A device waiting for a human to approve it. Created by an unauthenticated
  * registration and consumed either by the browser flow or a pre-auth key.
  */
@@ -941,6 +1002,8 @@ export const schema = {
   accountSubscriptions,
   waveAuthKeys,
   waveServiceTokens,
+  serverTokens,
+  serverWaves,
   waveServices,
   wavePiers,
   identities,

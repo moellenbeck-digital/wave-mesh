@@ -1,6 +1,6 @@
 import { createMemoryNonceStore } from "@wave/crypto";
 import { and, eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { html, raw } from "hono/html";
 import { proxy } from "hono/proxy";
@@ -51,6 +51,7 @@ import { safeNext } from "./routes/next.ts";
 import { passwordRoutes } from "./routes/password.ts";
 import { passwordResetOffered, passwordResetRoutes, type ResetThrottles } from "./routes/password-reset.ts";
 import { pierRoutes } from "./routes/piers.ts";
+import { serverApiRoutes } from "./routes/server-api.ts";
 import { serviceRoutes } from "./routes/services.ts";
 import { passwordSignupOffered, type SignupThrottles, signupRoutes } from "./routes/signup.ts";
 import { updateRoutes } from "./routes/update.ts";
@@ -61,6 +62,7 @@ import { listDevices } from "./waves/devices.ts";
 import { invitesFor } from "./waves/invites.ts";
 import { wavesOf } from "./waves/members.ts";
 import { suggestWave, waveSetup } from "./waves/provision.ts";
+import { sweepServerWaves } from "./waves/server-waves.ts";
 import type { TokenRateLimit } from "./waves/service-tokens.ts";
 
 export interface AppDeps {
@@ -87,6 +89,10 @@ export interface AppDeps {
   creationThrottles?: CreationThrottles;
   /** Rate limit of the management API per service token (ticket #191). Only the tests replace it. */
   apiRateLimit?: TokenRateLimit;
+  /** Rate limit of the operator API per server token (ticket #201). Only the tests replace it. */
+  serverApiRateLimit?: TokenRateLimit;
+  /** Where an operator API request came from; tests have no socket. Only the tests replace it. */
+  serverApiClientOf?: (c: Context) => string | undefined;
   /**
    * How mail goes out (ticket #150). Built from WAVE_SMTP_URL by default; the
    * tests pass a sink. Without either, the password registration does not exist.
@@ -119,6 +125,8 @@ export function createApp({
   dnsFetch,
   creationThrottles,
   apiRateLimit,
+  serverApiRateLimit,
+  serverApiClientOf,
   mailer: givenMailer,
   signupThrottles,
   resetThrottles,
@@ -237,6 +245,10 @@ export function createApp({
   app.route("/", updateRoutes({ db, releases: updates, nonces }));
   app.route("/", waveRoutes({ db, config, hub, providers, dnsFetch, creationThrottles }));
   app.route("/", managementApiRoutes({ db, config, hub, dnsFetch, rateLimit: apiRateLimit }));
+  app.route(
+    "/",
+    serverApiRoutes({ db, config, hub, rateLimit: serverApiRateLimit, clientOf: serverApiClientOf }),
+  );
   app.route("/", billingRoutes({ db, config, hub }));
 
   /**
@@ -251,10 +263,17 @@ export function createApp({
       sharedPier: config.sharedPier,
       http: dnsFetch,
     });
-    for (const wave of deleted) {
+    // The waves of the operator API (ticket #201) follow the same schedule.
+    const serverDeleted = await sweepServerWaves(db, now, {
+      db,
+      dnsSecret: config.dnsSecret,
+      sharedPier: config.sharedPier,
+      http: dnsFetch,
+    });
+    for (const wave of [...deleted, ...serverDeleted]) {
       for (const nodeId of wave.nodeIds) hub.disconnect(wave.waveId, nodeId, "node-removed");
     }
-    return deleted.length;
+    return deleted.length + serverDeleted.length;
   };
 
   // Without a frontend this server is its own, deliberately plain, UI. With
