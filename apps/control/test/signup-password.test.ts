@@ -326,8 +326,10 @@ describe("registration, mail, link, login", () => {
     await signUp(app, EMAIL);
     const token = MailSink.tokenOf(sink?.sent[0]);
 
-    for (const origin of ["null", "https://evil.example"]) {
-      expect((await app.request("/auth/signup/confirm", form({ token }, { origin }))).status).toBe(403);
+    // Not by `origin: https://…`: outside production the app judges by `Sec-Fetch-Site` alone.
+    const refused: Record<string, string>[] = [{ origin: "null" }, { "sec-fetch-site": "cross-site" }];
+    for (const headers of refused) {
+      expect((await app.request("/auth/signup/confirm", form({ token }, headers))).status).toBe(403);
     }
     expect(await allUsers()).toHaveLength(0);
   });
