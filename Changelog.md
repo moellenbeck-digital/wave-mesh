@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+---
+
+## 🔬 Development v0.23.0-develop.5 (07.12.2026)
+
 ### Fehlerbehebungen
 
 - **Windows: Verbindung kommt nach `wave login` zustande:** wave versucht nicht mehr, die von Windows selbst vergebene Adresse (169.254.x.x bzw. fe80::) der Schnittstelle zu entfernen. Bisher brach der Aufbau damit ab und `wave status` zeigte `powershell failed: Remove-NetIPAddress`. Ist eine zu entfernende Adresse schon verschwunden, läuft der Aufbau ebenfalls weiter.
