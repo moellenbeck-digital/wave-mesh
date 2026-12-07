@@ -14,6 +14,7 @@ import type { UpdateChannel } from "@wave/proto";
 import { windowsInstallDir } from "./link-windows.ts";
 import { t } from "./messages.ts";
 import { defaultStatePath, updateUpdateSettings } from "./state.ts";
+import { addToMachinePath, pathEntryFor, removeFromMachinePath } from "./windows-path.ts";
 import {
   findWintun,
   findWireguardGo,
@@ -1181,6 +1182,19 @@ async function execute(
   for (const command of plan.optional ?? []) await step(command, false);
   if (plan.trayRestart && trayWasThere) await step(plan.trayRestart.command, false);
 
+  // The CLI by name, from a shell opened afterwards. Said, not counted: the
+  // tunnel works without it, and an install that exits 1 over a PATH it could
+  // not edit would be retried by every script that reads the status.
+  if (platform === "win32") {
+    const dir = pathEntryFor(binary);
+    const result = await addToMachinePath(run, dir);
+    if (result.state === "failed") note(t().windowsPathFailed(result.detail));
+    else {
+      note(result.state === "changed" ? t().windowsPathAdded(dir) : t().windowsPathPresent(dir));
+      note(t().windowsPathRestart);
+    }
+  }
+
   // Exit 0 has to mean a daemon that answers: a restart that returned and a
   // process that is already gone look the same to the commands above.
   if (failed === 0 && options.verify && !(await options.verify(socket))) {
@@ -1244,6 +1258,12 @@ export async function uninstall(
     await run(["schtasks.exe", "/end", "/tn", WINDOWS_DAEMON_TASK]);
     await run(["schtasks.exe", "/delete", "/f", "/tn", WINDOWS_DAEMON_TASK]);
     await run(["schtasks.exe", "/delete", "/f", "/tn", WINDOWS_TRAY_TASK]);
+    // Our entry and no other; the binary stays, but a PATH entry for a
+    // directory nobody asked to keep is clutter that outlives the install.
+    const dir = pathEntryFor(options.binaryPath ?? defaultBinaryPath(platform));
+    const result = await removeFromMachinePath(run, dir);
+    if (result.state === "failed") log(t().windowsPathFailed(result.detail));
+    else log(result.state === "changed" ? t().windowsPathRemoved(dir) : t().windowsPathAbsent(dir));
   }
 
   for (const file of planInstall(options).files) {
