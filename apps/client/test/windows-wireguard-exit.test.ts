@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Daemon } from "../src/daemon.ts";
 import {
+  applyNetmap,
   describeEnd,
   ensureWireguard,
   isDebugLine,
@@ -13,8 +14,9 @@ import {
   type WireguardProcess,
   watchOutput,
 } from "../src/engine.ts";
+import { finishRun, tunnelLoss } from "../src/run-here.ts";
 import { ensureProfile } from "../src/state.ts";
-import { harness, latch, until } from "./gate-harness.ts";
+import { harness, latch, netmapWith, rules, until } from "./gate-harness.ts";
 
 /**
  * @t222 wireguard.exe ends with code 1 after the tunnel came up. The reason has
@@ -291,5 +293,115 @@ describe("@t222 the daemon after the process is gone", () => {
     expect(after?.state).toBe("failed");
     expect(after?.message).toContain("ERROR: no adapter");
     expect(stopped).toContain("stop");
+  });
+});
+
+describe("@t222 a stop the client orders says why, first", () => {
+  const tunnelNamed = (stop: () => Promise<void>) =>
+    ({
+      state: { controlUrl: "http://c.example" },
+      linkName: "wave0",
+      currentNetmap: () => undefined,
+      snapshot: async () => undefined,
+      isRunning: () => true,
+      stop,
+    }) as unknown as Tunnel;
+
+  const daemonLogging = async (lines: string[], bringUp: (options: never) => Promise<Tunnel>) => {
+    const statePath = join(mkdtempSync(join(tmpdir(), "wave-t222-k1-")), "state.json");
+    await ensureProfile(statePath, "http://c.example");
+    return new Daemon({
+      statePath,
+      log: (message) => void lines.push(message),
+      link: { remove: async () => {} } as never,
+      bringUp: bringUp as never,
+    });
+  };
+
+  test("@t222 `down` writes `stopping wave0: <reason>` before the tunnel is stopped", async () => {
+    const lines: string[] = [];
+    const tunnel = tunnelNamed(async () => void lines.push("tunnel.stop called"));
+    const daemon = await daemonLogging(lines, async () => tunnel);
+    await daemon.up();
+    await daemon.down();
+
+    const said = lines.findIndex((line) => line.startsWith("stopping wave0: "));
+    expect(said).toBeGreaterThanOrEqual(0);
+    expect(lines[said]).toBe("stopping wave0: `down`");
+    // Before the stop: after it, the exit code would be all the journal had.
+    expect(said).toBeLessThan(lines.indexOf("tunnel.stop called"));
+  });
+
+  test("@t222 a lost WireGuard process is named as the reason", async () => {
+    const lines: string[] = [];
+    let report: ((message: string, tunnel: Tunnel) => void) | undefined;
+    const tunnel = tunnelNamed(async () => {});
+    const daemon = await daemonLogging(lines, async (options: { onTunnelLost?: typeof report }) => {
+      report = options.onTunnelLost;
+      return tunnel;
+    });
+    await daemon.up();
+    report?.("wireguard.exe exited with code 1: ERROR: gone", tunnel);
+    await until(() => lines.includes("stopping wave0: its WireGuard process ended"));
+  });
+});
+
+describe("@t222 what a netmap leaves in the log", () => {
+  test("@t222 one that arrives while the tunnel is stopping is not applied, and no peer count is claimed", async () => {
+    const { tunnel } = harness(() => ({ enforced: true }));
+    await tunnel.stop();
+    const lines: string[] = [];
+    await applyNetmap(tunnel, netmapWith(rules(80), 17246, ["a", "b", "c"]), (line) => lines.push(line));
+    expect(lines).toEqual(["netmap v17246: not applied, the tunnel is stopping"]);
+    expect(lines.join("\n")).not.toContain("peer(s)");
+  });
+
+  test("@t222 one on a running tunnel logs the peers that really are there", async () => {
+    const { tunnel, peers } = harness(() => ({ enforced: true }));
+    const lines: string[] = [];
+    await applyNetmap(tunnel, netmapWith(rules(80), 17247, ["a", "b", "c"]), (line) => lines.push(line));
+    expect(peers.size).toBe(3);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^netmap v17247: 3 peer\(s\), 3 changed, 0 removed \(applied in \d+ms\)$/);
+    await tunnel.stop();
+  });
+
+  test("@t222 nothing is logged before there is a tunnel", async () => {
+    const lines: string[] = [];
+    await applyNetmap(undefined, netmapWith(rules(80)), (line) => lines.push(line));
+    expect(lines).toEqual([]);
+  });
+});
+
+describe("@t222 `wave up` without a daemon when wireguard.exe ends", () => {
+  test("@t222 prints the reason, stops the tunnel and ends with exit code 1", async () => {
+    const loss = tunnelLoss();
+    const printed: string[] = [];
+    let stops = 0;
+    const tunnel = { stop: async () => void stops++ };
+
+    // The engine reports it; that is what ends the wait in `runHere`.
+    let waited = false;
+    void loss.lost.then(() => {
+      waited = true;
+    });
+    loss.report("wireguard.exe exited with code 1 after the tunnel was up: ERROR: adapter removed");
+    await until(() => waited);
+
+    const code = await finishRun(tunnel, loss, (message) => printed.push(message));
+    expect(code).toBe(1);
+    expect(stops).toBe(1);
+    expect(printed).toEqual([
+      "wireguard.exe exited with code 1 after the tunnel was up: ERROR: adapter removed",
+    ]);
+  });
+
+  test("@t222 an end the person asked for (Ctrl-C) is exit code 0 and says nothing", async () => {
+    const printed: string[] = [];
+    let stops = 0;
+    const code = await finishRun({ stop: async () => void stops++ }, tunnelLoss(), (m) => printed.push(m));
+    expect(code).toBe(0);
+    expect(stops).toBe(1);
+    expect(printed).toEqual([]);
   });
 });
