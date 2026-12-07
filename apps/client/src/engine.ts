@@ -579,6 +579,13 @@ export interface TunnelSnapshot {
   /** The pier zone while the wave has a pier, and whether this node is it. */
   pier?: { zone: string; self: boolean };
   relay?: { url: string; connected: boolean };
+  /** The control connection: up or not, and since when (a new value is a reconnect). */
+  control?: { connected: boolean; since: number | null };
+  /**
+   * The forwarding gate of this interface, where the platform has one (Linux):
+   * open once the policy holds. Absent where there is no gate to speak of.
+   */
+  forwarding?: "open" | "shut";
   peers: Array<{
     hostname: string;
     dnsName: string;
@@ -1527,6 +1534,8 @@ export class Tunnel {
         ? { zone: netmap.pier.zone, self: netmap.pier.nodeId === netmap.self.id }
         : undefined,
       relay: this.relay ? { url: this.relay.url, connected: this.relay.client.connected } : undefined,
+      control: this.control?.connection,
+      forwarding: this.link.holdForwarding ? (this.gateOpen ? "open" : "shut") : undefined,
       peers: (netmap?.peers ?? []).map((peer) => {
         const path = paths.get(peer.nodeKey);
         const handshake = this.handshakes.get(peer.nodeKey) ?? 0;
@@ -1793,10 +1802,18 @@ export type EnrolOptions = Pick<
  * enrolled at this address before knows it to be good, which is what lets a
  * DNS failure be waited out instead of reported (see retry.ts).
  */
-function retryFor(state: Profile, log: (message: string) => void, options: EnrolOptions): RetryOptions {
+function retryFor(
+  state: Profile,
+  log: (message: string) => void,
+  options: EnrolOptions,
+  withKey = false,
+): RetryOptions {
   return {
     signal: options.signal,
-    knownAddress: Boolean(state.netmapPublicKey),
+    // A pre-auth key is not a typo a person just made: it was deployed, with
+    // its address, on a machine nobody watches -- a name that does not resolve
+    // there is a resolver that is not up yet, and is waited out like one.
+    knownAddress: Boolean(state.netmapPublicKey) || withKey,
     minBackoffMs: options.minBackoffMs,
     maxBackoffMs: options.maxBackoffMs,
     onWait: (wait) => {
@@ -1861,8 +1878,13 @@ export async function enrol(
   // as long as it takes -- or until `options.signal` says stop.
   const registration = await retrying(
     (signal) => client.register(authKey, signal),
-    retryFor(state, log, options),
+    retryFor(state, log, options, Boolean(authKey)),
   );
+  // With a key there is nobody at a browser: the server either takes the key
+  // or refuses it, and a link to click would wait for good.
+  if (registration.status !== "authorized" && authKey) {
+    throw new Error("the control server did not take the pre-auth key and asked for a browser instead");
+  }
   const authorized =
     registration.status === "authorized"
       ? registration

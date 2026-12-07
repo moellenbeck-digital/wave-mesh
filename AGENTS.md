@@ -2131,7 +2131,9 @@ Was daran festliegt:
     `postStart`-Hook des Connectors, bevor der Daemon lauschte, brachte einen
     eigenen Tunnel für `wave0` hoch, und dessen Stopp schloss die Sperre hinter
     dem Daemon — der hielt seinen Filter für installiert und öffnete nie wieder.
-    Die Hooks warten seitdem auf `/run/wave/waved.sock`. Geöffnet und gehalten
+    Einen solchen Hook gibt es seitdem nicht mehr (`wave daemon --join`, siehe
+    „Dienste im Wave“); `wave status` und die Readiness-Probe lesen den Stand der
+    Sperre als `forwarding` (`open`/`shut`). Geöffnet und gehalten
     wird je Änderung gesagt („forwarding from wave0 is open: no policy“).
   - **Die alte Policy-Kette bleibt**, bis eine neue sie ersetzt: sie schränkt
     nur ein, und sie zu entfernen öffnete die eigenen Ports.
@@ -2482,6 +2484,31 @@ Geprüft ist die Weiterleitung über echte Sockets — SNI aus einem echten
 ClientHello, auch auf zwei Records verteilt, Bytes unverändert, Verweigerung,
 eigene Dienste — und der Resolver an seiner Entscheidung, nicht in einem
 Cluster. Der CoreDNS-Block ist ungefahren.
+
+**Der Connector-Pod tritt ohne Hook bei** (`wave daemon --join <url>`, Schlüssel aus
+`--auth-key` bzw. `WAVE_AUTH_KEY`, `deployment/cluster/base/connector.yaml`, ebenso der
+Pier). Ein `wave login` im `postStart` hielt zweimal das Kubelet fest und brachte ohne
+lauschenden Daemon einen zweiten Tunnel für `wave0` hoch. Was daran festliegt:
+
+- **Nur ausdrücklich auf der Kommandozeile**, nie aus einer Env-Datei allein, und nur mit
+  Schlüssel (sonst Exit 2). `join()` legt die Anmeldung vor dem Sperren an; eine
+  vorhandene bleibt, wie sie ist.
+- **Jeder Start dieser Anmeldung trägt den Schlüssel** (`joinKey()`), auch das `up` beim
+  Start und nach einem Fehlschlag. Mit Schlüssel gibt es keine Browserfreigabe: ein
+  `pending` ist ein Fehler, und ein nicht auflösbarer Name wird abgewartet wie bei einer
+  bekannten Adresse (`retryFor(…, withKey)`). Am 07.12.2026 scheiterte `login --auth-key`
+  an ENOTFOUND, der Neustart brachte den Wave ohne Schlüssel hoch, und er stand für immer
+  auf „waiting-for-approval“.
+- **Ein Versuch ohne Schlüssel weicht einem mit** (`upOne()`): er wird abgebrochen, der
+  mit Schlüssel geht an seine Stelle. Umgekehrt wartet ein `login` ohne Schlüssel auf den
+  laufenden mit.
+- **Readiness** (`health.ts --ready`): Tunnel `up`, `control.connected` und `forwarding`
+  nicht `shut`. Ein älterer Daemon nennt beides nicht und gilt dann als bereit.
+- **Der Operator liest die Anmeldung jede Runde neu** und wartet auf sie, statt sich zu
+  beenden; er fragt den Daemon über `/run/wave/waved.sock` nach der Steuerverbindung
+  (`daemonControl()`), meldet nichts, solange sie fehlt, und die ganze Menge erneut bei
+  neuer Anmeldung (Maschinenschlüssel, Node-Id), nach jedem Reconnect (`control.since`)
+  und alle fünf Minuten (`RESYNC_MS`) — der Server ändert für dieselbe Menge nichts.
 
 **Pre-Auth-Keys** sind die Voraussetzung dafür: ein Connector wird deployt, nicht
 geklickt. `admin.ts auth-key <wave>` gibt einen Schlüssel aus — einmal sichtbar,

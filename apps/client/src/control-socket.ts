@@ -66,6 +66,12 @@ export class ControlSocket {
   private timer?: ReturnType<typeof setTimeout>;
   /** `issuedAt` of the newest netmap handed on; kept across reconnects. */
   private newest?: string;
+  /**
+   * When the current connection opened, null while there is none. A new value
+   * is a reconnect: the connector's operator reports its services again then,
+   * and the readiness probe waits for it.
+   */
+  private openedAt: number | null = null;
 
   constructor(private readonly options: ControlSocketOptions) {
     this.backoff = options.minBackoffMs ?? 500;
@@ -74,6 +80,11 @@ export class ControlSocket {
 
   private get log() {
     return this.options.log ?? (() => {});
+  }
+
+  /** Whether the control connection stands, and since when. */
+  get connection(): { connected: boolean; since: number | null } {
+    return { connected: this.openedAt !== null, since: this.openedAt };
   }
 
   connect(): void {
@@ -96,6 +107,7 @@ export class ControlSocket {
 
     socket.addEventListener("open", () => {
       this.backoff = this.options.minBackoffMs ?? 500;
+      this.openedAt = Date.now();
       this.log("control connected");
       // First, so the server knows what it is talking to before anything else.
       this.hello();
@@ -112,6 +124,7 @@ export class ControlSocket {
     socket.addEventListener("message", (event) => void this.onMessage(String(event.data)));
 
     socket.addEventListener("close", (event) => {
+      if (this.socket === socket) this.openedAt = null;
       this.stopHeartbeat();
       if (this.closed) return;
       this.log(`control disconnected (${event.code}) — retrying in ${this.backoff}ms`);
@@ -228,6 +241,7 @@ export class ControlSocket {
 
   close(): void {
     this.closed = true;
+    this.openedAt = null;
     this.stopHeartbeat();
     if (this.timer) clearTimeout(this.timer);
     this.socket?.close();

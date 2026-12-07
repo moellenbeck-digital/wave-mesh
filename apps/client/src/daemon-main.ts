@@ -19,6 +19,8 @@ export interface DaemonArgs {
   "no-dns"?: boolean;
   "wg-socket"?: string;
   group?: string;
+  join?: string;
+  "auth-key"?: string;
 }
 
 /** "host:port,host:port" -- hostnames must already be resolved to addresses. */
@@ -39,6 +41,8 @@ function parseStunServers(value: string): Array<{ ip: string; port: number }> {
  * the control socket, then the tunnels.
  */
 export async function startDaemon(daemon: Daemon): Promise<void> {
+  // The wave `--join` names, in the state before the gate is shut for it.
+  await daemon.join();
   await daemon.shutForwarding();
 
   const path = await daemon.listen();
@@ -51,6 +55,14 @@ export async function startDaemon(daemon: Daemon): Promise<void> {
 
 export async function runDaemon(values: DaemonArgs): Promise<void> {
   const statePath = values.state || defaultStatePath();
+  // Joining by itself is for a machine without a browser, so only with a key:
+  // without one the wave would wait for an approval nobody can give.
+  const authKey = values["auth-key"] || undefined;
+  if (values.join && !authKey) {
+    console.error("--join needs a pre-auth key (--auth-key or WAVE_AUTH_KEY)");
+    process.exit(2);
+  }
+  const join = values.join && authKey ? { controlUrl: values.join, authKey } : undefined;
   let daemon: Daemon | undefined;
   const updater = new Updater({
     statePath,
@@ -86,6 +98,7 @@ export async function runDaemon(values: DaemonArgs): Promise<void> {
     controlSocketPath: values.daemon ?? process.env.WAVE_SOCKET ?? DEFAULT_SOCKET_PATH,
     socketGroup: values.group ?? process.env.WAVE_SOCKET_GROUP ?? "wave",
     socketUser: process.env.WAVE_SOCKET_USER || undefined,
+    join,
   });
 
   // The daemon holds every wave of this machine; one handler that throws must

@@ -264,6 +264,17 @@ export const ProfileStatus = z.object({
    */
   piers: z.array(PierView).optional(),
   relay: z.object({ url: z.string(), connected: z.boolean() }).nullable().default(null),
+  /**
+   * The control connection, and since when it stands: a new `since` is a
+   * reconnect. Optional, so a daemon from before it and a status built by hand
+   * both stay valid.
+   */
+  control: z.object({ connected: z.boolean(), since: z.number().nullable() }).optional(),
+  /**
+   * The forwarding gate of the interface (Linux): "open" once the policy holds.
+   * Absent where the platform has no gate, or from an older daemon.
+   */
+  forwarding: z.enum(["open", "shut"]).optional(),
   peers: z
     .array(
       z.object({
@@ -525,6 +536,8 @@ export interface SnapshotLike {
   dnsSuffix?: string;
   piers?: Array<{ name: string; dnsName: string; ipv4: string; port: number }>;
   relay?: { url: string; connected: boolean };
+  control?: { connected: boolean; since: number | null };
+  forwarding?: "open" | "shut";
   peers: Array<{
     hostname: string;
     dnsName: string;
@@ -575,6 +588,8 @@ export function profileStatusFromSnapshot(
     dnsSuffix: snapshot.dnsSuffix ?? null,
     piers: snapshot.piers ?? [],
     relay: snapshot.relay ?? null,
+    ...(snapshot.control ? { control: snapshot.control } : {}),
+    ...(snapshot.forwarding ? { forwarding: snapshot.forwarding } : {}),
     peers: snapshot.peers.map((peer) => ({
       hostname: peer.hostname,
       dnsName: peer.dnsName,

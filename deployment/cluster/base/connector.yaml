@@ -52,7 +52,16 @@ spec:
       containers:
         - name: daemon
           image: ghcr.io/moellenbeck-digital/wave-mesh/connector
-          command: ["bun", "apps/client/src/cli.ts", "daemon"]
+          # Der Daemon tritt dem Wave selbst bei, mit dem Pre-Auth-Key aus
+          # wave-auth (WAVE_AUTH_KEY). Keine Anmeldung im postStart mehr: ein
+          # hängendes `wave login` dort hielt zweimal das Kubelet fest, und ein
+          # `login` ohne lauschenden Daemon brachte einen zweiten Tunnel für
+          # wave0 hoch, dessen Stopp die Weiterleitungssperre schloss. Jeder
+          # Start dieses Waves trägt den Schlüssel und fällt deshalb nie auf
+          # die Browserfreigabe zurück; ein Netz- oder DNS-Fehler wird
+          # abgewartet. Ein Gerät, das schon im Wave ist, verbraucht dabei
+          # keinen Zug des Schlüssels.
+          command: ["/bin/sh", "-c", 'exec bun apps/client/src/cli.ts daemon --join "$WAVE_CONTROL_URL"']
           envFrom:
             - configMapRef:
                 name: wave-connector-config
@@ -84,36 +93,15 @@ spec:
             periodSeconds: 60
             timeoutSeconds: 20
             failureThreshold: 5
-          # Ohne Anmeldung tut der Daemon nichts; das Beitreten ist ein eigener
-          # Aufruf, und mit dem Pre-Auth-Key braucht er keinen Browser. `up`
-          # tritt absichtlich nie selbst bei -- ein Gerät, das plötzlich in
-          # einem Wave ist, den niemand genannt hat, kam aus dieser Ecke.
-          #
-          # Läuft bei jedem Start, auch wenn die Anmeldung schon auf dem
-          # Volume liegt: ein Gerät, das bereits im Wave ist, verbraucht dabei
-          # keinen Zug des Schlüssels.
-          #
-          # Erst wenn der Daemon lauscht: ohne seinen Socket bringt `wave login`
-          # den Tunnel in diesem Prozess selbst hoch, neben dem des Daemons und
-          # für dasselbe wave0. Endet der wieder, schließt sein Stopp die
-          # Weiterleitungssperre, die der Daemon gerade geöffnet hat -- so am
-          # 07.12.2026 dreimal hintereinander, jede weitergeleitete Verbindung
-          # lief in eine Zeitüberschreitung.
-          lifecycle:
-            postStart:
-              exec:
-                command:
-                  - /bin/sh
-                  - -c
-                  - >-
-                    for i in $(seq 1 60); do
-                      [ -S /run/wave/waved.sock ] && break; sleep 1;
-                    done;
-                    [ -S /run/wave/waved.sock ] || exit 1;
-                    for i in $(seq 1 30); do
-                      bun /app/apps/client/src/cli.ts login "$WAVE_CONTROL_URL"
-                      --auth-key "$WAVE_AUTH_KEY" && exit 0; sleep 2;
-                    done
+          # Bereit erst, wenn der Tunnel steht, die Steuerverbindung hält und
+          # die Weiterleitungssperre offen ist -- vorher verwirft wave0 alles,
+          # was der Connector per DNAT weiterreicht.
+          readinessProbe:
+            exec:
+              command: ["bun", "apps/connector/src/health.ts", "--ready"]
+            periodSeconds: 10
+            timeoutSeconds: 15
+            failureThreshold: 3
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { memory: 512Mi }
@@ -149,6 +137,10 @@ spec:
             # Nur lesend: die Anmeldung gehört dem Daemon, der Operator benutzt
             # ihren Maschinenschlüssel, um sich beim Control-Server auszuweisen.
             - { name: state, mountPath: /var/lib/wave, readOnly: true }
+            # Der Steuersocket des Daemons: der Operator meldet die Dienste
+            # erst, wenn die Steuerverbindung steht, und nach jedem Reconnect
+            # erneut.
+            - { name: run, mountPath: /run/wave }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

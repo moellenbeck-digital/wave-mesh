@@ -44,29 +44,55 @@ export function assessHealth(profiles: ProfileStatus[], controlUrl?: string): He
   return { healthy: true };
 }
 
+/**
+ * Whether the connector may be counted on -- the readiness probe. Narrower than
+ * health: the tunnel is up, the control connection stands, and the forwarding
+ * gate is open, so what the connector forwards actually goes through. A daemon
+ * from before these fields says nothing about them, and is taken at its word.
+ */
+export function assessReadiness(profiles: ProfileStatus[], controlUrl?: string): Health {
+  const profile = controlUrl
+    ? profiles.find((entry) => entry.controlUrl === controlUrl)
+    : (profiles.find((entry) => entry.state === "up") ?? profiles[0]);
+  if (!profile) return { healthy: false, reason: "the daemon holds no wave" };
+  if (profile.state !== "up") return { healthy: false, reason: `the tunnel is ${profile.state}` };
+  if (profile.control && !profile.control.connected) {
+    return { healthy: false, reason: "the control connection is down" };
+  }
+  if (profile.forwarding === "shut") {
+    return { healthy: false, reason: `forwarding from ${profile.interfaceName ?? "the tunnel"} is shut` };
+  }
+  return { healthy: true };
+}
+
 if (import.meta.main) {
+  const ready = process.argv.includes("--ready");
+  const word = ready ? "not ready" : "unhealthy";
   const socketPath = process.env.WAVE_SOCKET ?? DEFAULT_SOCKET_PATH;
   // A daemon that does not answer at all is the plainest kind of dead.
   const timeout = setTimeout(() => {
-    console.error("unhealthy: the daemon did not answer within 10 s");
+    console.error(`${word}: the daemon did not answer within 10 s`);
     process.exit(1);
   }, 10_000);
   const attempt = await DaemonClient.open(socketPath);
   if (!attempt.ok) {
-    console.error(`unhealthy: no daemon at ${socketPath} (${attempt.reason})`);
+    console.error(`${word}: no daemon at ${socketPath} (${attempt.reason})`);
     process.exit(1);
   }
   const response = await attempt.client.request({ command: "status" });
   clearTimeout(timeout);
   attempt.client.close();
   if (response.type !== "status") {
-    console.error("unhealthy: the daemon did not answer with a status");
+    console.error(`${word}: the daemon did not answer with a status`);
     process.exit(1);
   }
-  const verdict = assessHealth(response.status.profiles, process.env.WAVE_CONTROL_URL);
+  const verdict = (ready ? assessReadiness : assessHealth)(
+    response.status.profiles,
+    process.env.WAVE_CONTROL_URL,
+  );
   if (!verdict.healthy) {
-    console.error(`unhealthy: ${verdict.reason}`);
+    console.error(`${word}: ${verdict.reason}`);
     process.exit(1);
   }
-  console.log("healthy");
+  console.log(ready ? "ready" : "healthy");
 }

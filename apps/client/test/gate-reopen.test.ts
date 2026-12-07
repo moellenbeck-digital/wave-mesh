@@ -19,6 +19,16 @@ describe("a forwarding gate shut behind the tunnel", () => {
     expect(logged).toContain("forwarding from wave0 is open: no policy");
   });
 
+  // What the connector's readiness probe reads (health.ts --ready).
+  test("the status says whether the gate is open", async () => {
+    const { tunnel } = harness(() => ({ enforced: true }));
+    expect((await tunnel.snapshot()).forwarding).toBe("shut");
+    await tunnel.apply(netmapWith(undefined));
+    expect((await tunnel.snapshot()).forwarding).toBe("open");
+    await tunnel.stop();
+    expect((await tunnel.snapshot()).forwarding).toBe("shut");
+  });
+
   test("is opened again by the next netmap, although the rules did not change", async () => {
     const { tunnel, gate, logged, events } = harness(() => ({ enforced: true }));
     await tunnel.apply(netmapWith(undefined));

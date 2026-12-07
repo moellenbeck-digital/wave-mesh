@@ -115,6 +115,18 @@ export interface DaemonOptions extends Omit<EngineOptions, "controlUrl"> {
   bringUp?: typeof bringUp;
   /** The pauses before each new start after a failure at the interface; the tests shorten them. */
   linkRetryDelaysMs?: readonly number[];
+  /**
+   * A wave this daemon joins by itself, with a pre-auth key (`wave daemon
+   * --join <url> --auth-key <key>`): a connector in a cluster, where nobody is
+   * there to run `wave login` and a postStart hook that does it can hang the
+   * kubelet. Named on the command line and nowhere else -- a device that is
+   * suddenly in a wave nobody named came from an address in an env file.
+   *
+   * Every start of that wave carries the key, so it never falls back to the
+   * browser: not after a restart with an enrolment left half done, not after
+   * a first attempt that failed on DNS.
+   */
+  join?: { controlUrl: string; authKey: string };
 }
 
 /** Three more starts after a failure at the interface, then the wave is "failed". */
@@ -251,6 +263,8 @@ interface Runtime {
    * enough for a second caller to arrive.
    */
   starting?: Promise<void>;
+  /** Whether the attempt above carries a pre-auth key; one without may wait for a browser. */
+  startingWithKey?: boolean;
   state: TunnelState;
   authUrl: string | null;
   /** The wave `login` asked the approval page to preselect; added to `authUrl`. */
@@ -495,28 +509,69 @@ export class Daemon {
     return join(dirname(this.options.socketPath), `${interfaceName}.sock`);
   }
 
-  private async upOne(profile: Profile, authKey?: string): Promise<void> {
+  private async upOne(profile: Profile, given?: string): Promise<void> {
     const runtime = this.runtimes.get(profileKey(profile));
     if (!runtime || runtime.tunnel) return;
+    const authKey = given ?? this.joinKey(profile);
     // Guarding on the finished tunnel alone is not enough: it is only assigned
     // once `bringUp` returns, and between "login" and someone clicking approve
     // that can be minutes. A second caller would start a second enrolment, and
     // whichever one lost would then overwrite the winner's state with its own
     // timeout -- a wave reported as failed while its tunnel carries traffic.
-    if (runtime.starting) return runtime.starting;
-
-    runtime.starting = this.startOne(runtime, profile, authKey);
-    try {
-      await runtime.starting;
-    } finally {
-      runtime.starting = undefined;
+    //
+    // Except where the attempt under way has no key and this one has: that one
+    // may be waiting for a browser nobody will open (a restart brought the wave
+    // up without its key), and the key is the approval it waits for. It is
+    // ended, and this one goes ahead in its place.
+    if (runtime.starting) {
+      if (!authKey || runtime.startingWithKey) return runtime.starting;
+      this.logFor(profile)("a pre-auth key is at hand: the enrolment without one is given up for it");
+      runtime.cancel?.abort();
+      await runtime.starting.catch(() => {});
+      if (runtime.tunnel) return;
+      if (runtime.starting) return runtime.starting;
     }
+
+    const starting = this.startOne(runtime, profile, authKey);
+    runtime.starting = starting;
+    runtime.startingWithKey = Boolean(authKey);
+    try {
+      await starting;
+    } finally {
+      if (runtime.starting === starting) {
+        runtime.starting = undefined;
+        runtime.startingWithKey = undefined;
+      }
+    }
+  }
+
+  /** The key of the wave this daemon joins by itself, for exactly that enrolment. */
+  private joinKey(profile: Profile): string | undefined {
+    const join = this.options.join;
+    if (!join) return undefined;
+    return profileKey(profile) === normaliseControlUrl(join.controlUrl) ? join.authKey : undefined;
+  }
+
+  /**
+   * The enrolment `--join` names, written to the state before anything comes
+   * up -- so the gate is shut for its interface at the start and `up` brings it
+   * up with the key. An enrolment already there is kept as it is.
+   */
+  async join(): Promise<void> {
+    const join = this.options.join;
+    if (!join) return;
+    const controlUrl = normaliseControlUrl(join.controlUrl);
+    if (!controlUrl) throw new Error(`--join: ${join.controlUrl} is not a control server address`);
+    await ensureProfile(this.options.statePath, controlUrl);
+    await this.sync();
   }
 
   private async startOne(runtime: Runtime, profile: Profile, authKey?: string): Promise<void> {
     runtime.state = "starting";
     runtime.message = null;
     runtime.notice = null;
+    // A link from an attempt without a key is not one to follow any more.
+    if (authKey) runtime.authUrl = null;
     const cancel = new AbortController();
     runtime.cancel = cancel;
     let failure: Notice | null = null;

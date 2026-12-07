@@ -309,4 +309,108 @@ describe("the loop", () => {
     expect(lines.length).toBe(2);
     expect(lines[0]).toContain("operator:");
   });
+
+  // On 07.12.2026 the operator declared its services at its start, before the
+  // daemon had enrolled; the server held none, and only a restart of the whole
+  // pod brought them back.
+  test("waits for the enrolment instead of giving up, then declares", async () => {
+    const control = recorder();
+    const state = { ingresses: [ingress("grafana.rl.wave.example.com")] };
+    const profile = await profileFor(control.url);
+    let rounds = 0;
+    const lines: string[] = [];
+
+    await runOperator({
+      kube: fakeCluster(state),
+      profile: async () => {
+        if (rounds < 2) throw new Error("no wave enrolment in /var/lib/wave/state.json");
+        if (rounds < 3) return { ...profile, nodeId: null };
+        return profile;
+      },
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        rounds++;
+      },
+      until: () => rounds >= 5,
+    });
+    control.stop();
+
+    expect(control.calls).toEqual([["grafana.rl.wave.example.com"]]);
+    // Said once per reason, not once per round.
+    expect(lines.filter((line) => line.startsWith("operator: waiting"))).toHaveLength(2);
+  });
+
+  test("declares again after the daemon's control connection came back", async () => {
+    const control = recorder();
+    const state = { ingresses: [ingress("grafana.rl.wave.example.com")] };
+    let rounds = 0;
+    const connections = [
+      { connected: false, since: null },
+      { connected: true, since: 100 },
+      { connected: true, since: 100 },
+      { connected: false, since: null },
+      { connected: true, since: 200 },
+      { connected: true, since: 200 },
+    ];
+
+    await runOperator({
+      kube: fakeCluster(state),
+      profile: await profileFor(control.url),
+      control: async () => connections[Math.min(rounds, connections.length - 1)] ?? null,
+      log: () => {},
+      sleep: async () => {
+        rounds++;
+      },
+      until: () => rounds >= 6,
+    });
+    control.stop();
+
+    // Not while it is down; once when it is up; once more after the reconnect.
+    expect(control.calls).toEqual([["grafana.rl.wave.example.com"], ["grafana.rl.wave.example.com"]]);
+  });
+
+  test("declares again under a new enrolment", async () => {
+    const control = recorder();
+    const state = { ingresses: [ingress("grafana.rl.wave.example.com")] };
+    const first = await profileFor(control.url);
+    const second = await profileFor(control.url);
+    let rounds = 0;
+
+    await runOperator({
+      kube: fakeCluster(state),
+      profile: async () => (rounds < 2 ? first : second),
+      log: () => {},
+      sleep: async () => {
+        rounds++;
+      },
+      until: () => rounds >= 4,
+    });
+    control.stop();
+
+    expect(control.calls).toHaveLength(2);
+  });
+
+  test("declares again after a while, even when nothing seems to have changed", async () => {
+    const control = recorder();
+    const state = { ingresses: [ingress("grafana.rl.wave.example.com")] };
+    let rounds = 0;
+    let clock = 0;
+
+    await runOperator({
+      kube: fakeCluster(state),
+      profile: await profileFor(control.url),
+      resyncMs: 1000,
+      now: () => clock,
+      log: () => {},
+      sleep: async () => {
+        rounds++;
+        clock += 400;
+      },
+      until: () => rounds >= 7,
+    });
+    control.stop();
+
+    // At 0, then at the first round 1000 later (1200), and again (2400).
+    expect(control.calls).toHaveLength(3);
+  });
 });

@@ -84,6 +84,7 @@ Options:
   --group <name>    group allowed to use the control socket (install)
   --socket-user <n> a user who may use it too, e.g. a NAS package's (install, Linux)
   --auth-key <key>  enrol without a browser, e.g. in a cluster (WAVE_AUTH_KEY)
+  --join <url>      the daemon joins this wave by itself, with --auth-key (daemon)
   --dsm, --no-dsm   also put the certificate into Synology DSM's certificate store
                     (the default on a DSM) or never do (cert)
   --binary <path>   where the installed binary lives (install; default
@@ -398,6 +399,7 @@ Optionen:
   --group <name>    Gruppe, die den Steuersocket benutzen darf (install)
   --socket-user <n> ein Benutzer, der ihn auch darf, z. B. der eines NAS-Pakets (install, Linux)
   --auth-key <key>  ohne Browser anmelden, z. B. in einem Cluster (WAVE_AUTH_KEY)
+  --join <url>      der Dienst tritt diesem Wave selbst bei, mit --auth-key (daemon)
   --dsm, --no-dsm   das Zertifikat zusätzlich in den Zertifikatspeicher von Synology DSM
                     legen (auf einem DSM die Vorgabe) bzw. nie (cert)
   --binary <path>   wo das installierte Binary liegt (install; Vorgabe

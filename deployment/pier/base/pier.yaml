@@ -50,7 +50,13 @@ spec:
       containers:
         - name: daemon
           image: ghcr.io/moellenbeck-digital/wave-mesh/wave-pier
-          command: ["bun", "apps/client/src/cli.ts", "daemon"]
+          # Der Daemon tritt mit dem Pre-Auth-Key aus wave-auth selbst bei
+          # (`--join`), ohne postStart: ein hängendes `wave login` dort hielt
+          # das Kubelet fest, und ohne lauschenden Daemon brachte es einen
+          # zweiten Tunnel für wave0 hoch. Jeder Start trägt den Schlüssel und
+          # fällt nie auf die Browserfreigabe zurück; ein Gerät, das schon im
+          # Wave ist, verbraucht dabei keinen Zug.
+          command: ["/bin/sh", "-c", 'exec bun apps/client/src/cli.ts daemon --join "$WAVE_CONTROL_URL"']
           envFrom:
             - configMapRef:
                 name: wave-pier-config
@@ -67,31 +73,6 @@ spec:
             - { name: state, mountPath: /var/lib/wave }
             - { name: run, mountPath: /run/wave }
             - { name: tun, mountPath: /dev/net/tun }
-          # Mit dem Pre-Auth-Key tritt der Pod ohne Browser bei; `up` tut das
-          # absichtlich nie selbst. Läuft bei jedem Start, ein Gerät, das schon
-          # im Wave ist, verbraucht dabei keinen Zug des Schlüssels.
-          #
-          # Erst wenn der Daemon lauscht: ohne seinen Socket bringt `wave login`
-          # den Tunnel in diesem Prozess selbst hoch, neben dem des Daemons und
-          # für dasselbe wave0. Endet der wieder, schließt sein Stopp die
-          # Weiterleitungssperre, die der Daemon gerade geöffnet hat -- so am
-          # 07.12.2026 dreimal hintereinander, jede weitergeleitete Verbindung
-          # lief in eine Zeitüberschreitung.
-          lifecycle:
-            postStart:
-              exec:
-                command:
-                  - /bin/sh
-                  - -c
-                  - >-
-                    for i in $(seq 1 60); do
-                      [ -S /run/wave/waved.sock ] && break; sleep 1;
-                    done;
-                    [ -S /run/wave/waved.sock ] || exit 1;
-                    for i in $(seq 1 30); do
-                      bun /app/apps/client/src/cli.ts login "$WAVE_CONTROL_URL"
-                      --auth-key "$WAVE_AUTH_KEY" && exit 0; sleep 2;
-                    done
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { memory: 512Mi }

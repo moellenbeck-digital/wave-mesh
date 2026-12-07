@@ -142,6 +142,7 @@ export function harness(
     setRelay: () => {},
     enableProbing: () => {},
     endpointForWireguard: () => undefined,
+    status: () => [],
     close: async () => {},
   };
   /** Another tunnel for the same interface, as `down` and `up` make one. */

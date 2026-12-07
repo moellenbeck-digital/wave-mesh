@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ProfileStatus } from "@wave/ipc";
-import { assessHealth, STALE_AFTER_SECONDS } from "../src/health.ts";
+import { assessHealth, assessReadiness, STALE_AFTER_SECONDS } from "../src/health.ts";
 
 const profile = (overrides: Record<string, unknown>) =>
   ProfileStatus.parse({ controlUrl: "https://wave.example.com", state: "up", ...overrides });
@@ -41,5 +41,37 @@ describe("the connector's liveness", () => {
   test("a tunnel that is not up, or no wave at all, is not", () => {
     expect(assessHealth([profile({ state: "failed" })]).healthy).toBe(false);
     expect(assessHealth([]).healthy).toBe(false);
+  });
+});
+
+describe("the connector's readiness", () => {
+  test("not ready while the forwarding gate is shut, though the tunnel is up", () => {
+    const verdict = assessReadiness([
+      profile({ control: { connected: true, since: 1 }, forwarding: "shut", interfaceName: "wave0" }),
+    ]);
+    expect(verdict).toEqual({ healthy: false, reason: "forwarding from wave0 is shut" });
+  });
+
+  test("not ready without the control connection", () => {
+    const verdict = assessReadiness([
+      profile({ control: { connected: false, since: null }, forwarding: "open" }),
+    ]);
+    expect(verdict.healthy).toBe(false);
+  });
+
+  test("not ready while the wave waits for anything", () => {
+    expect(assessReadiness([profile({ state: "starting" })]).healthy).toBe(false);
+    expect(assessReadiness([]).healthy).toBe(false);
+  });
+
+  test("ready with the tunnel up, control connected and the gate open", () => {
+    expect(
+      assessReadiness([profile({ control: { connected: true, since: 1 }, forwarding: "open" })]),
+    ).toEqual({ healthy: true });
+  });
+
+  // A daemon from before the fields says nothing about them.
+  test("an older daemon's word is taken", () => {
+    expect(assessReadiness([profile({})])).toEqual({ healthy: true });
   });
 });

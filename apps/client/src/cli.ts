@@ -79,6 +79,7 @@ const { values, positionals } = parseArgs({
     channel: { type: "string" },
     "auto-update": { type: "string" },
     "wg-socket": { type: "string" },
+    join: { type: "string" },
     help: { type: "boolean", default: false },
   },
 });

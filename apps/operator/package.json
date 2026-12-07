@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@wave/client": "workspace:*",
+    "@wave/ipc": "workspace:*",
     "@wave/proto": "workspace:*",
     "@wave/crypto": "workspace:*"
   }
