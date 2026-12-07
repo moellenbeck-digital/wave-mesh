@@ -8,6 +8,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.23.0-develop.9 (07.12.2026)
+
+### Fehlerbehebungen
+
+- **Connector: Weitergeleitete Dienste bleiben nach einem Neustart erreichbar:** Nach einem Neustart des Connector-Pods blieb die Weiterleitungssperre (`wave-gate-wave0`) mitunter geschlossen – der Tunnel stand, aber jede Verbindung zu einem Dienst im Cluster lief in eine Zeitüberschreitung. Ursache war die Anmeldung im Start-Hook des Pods, die vor dem Dienst lief und kurz einen eigenen Tunnel aufbaute; dessen Ende schloss die Sperre wieder. Der Hook wartet jetzt auf den Dienst, und der Dienst bemerkt eine hinter seinem Rücken geschlossene Sperre (bei jeder Netzkarte und alle 30 Sekunden) und öffnet sie wieder. Das Protokoll sagt jetzt, ob die Weiterleitung offen ist oder gehalten wird und warum.
+
+---
+
 ## 🔬 Development v0.23.0-develop.8 (07.12.2026)
 
 ### Fehlerbehebungen
