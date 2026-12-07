@@ -255,6 +255,8 @@ export class Daemon {
   private readonly changingLocalServices = new Set<string>();
   /** The stops of tunnels that are under way; see {@link stopTunnel}. */
   private readonly stopping = new Set<Promise<void>>();
+  /** Tunnels whose WireGuard process ended before the attempt that built them had returned. */
+  private readonly lostEarly = new WeakMap<Tunnel, string>();
   /** Daemon-level lines, the ones that belong to no single tunnel. */
   private readonly events: string[] = [];
   private readonly watchers = new Set<(status: Status) => void>();
@@ -538,6 +540,7 @@ export class Daemon {
         hello: this.options.updater ? () => (this.options.updater as Updater).hello() : undefined,
         onUpdate: (offer) => this.options.updater?.receive(profile.controlUrl, offer),
         onControlConnected: () => void this.options.updater?.confirm(),
+        onTunnelLost: (message, lost) => void this.tunnelLost(runtime, lost, message),
         onAuthUrl: (url) => {
           runtime.authUrl = withWave(url, runtime.wantedWave);
           runtime.state = "waiting-for-approval";
@@ -553,13 +556,21 @@ export class Daemon {
         : [];
       const conflict = findConflict(wanted, this.claims(profileKey(profile)));
       if (conflict) {
-        await this.stopTunnel(tunnel);
+        await this.stopTunnel(tunnel, "its addresses overlap another wave's");
         throw new Error(describeConflict(profile.label ?? profile.controlUrl, conflict));
+      }
+
+      // Its WireGuard process ended while the tunnel was still being built:
+      // that is a failure, not a tunnel to put in the list as up.
+      const lostEarly = this.lostEarly.get(tunnel);
+      if (lostEarly !== undefined) {
+        await this.stopTunnel(tunnel, "its WireGuard process ended");
+        throw new Error(lostEarly);
       }
 
       // `down` came while the tunnel was being built: it has already said
       // "stopped", so the tunnel must not appear behind its back.
-      if (cancel.signal.aborted) await this.stopTunnel(tunnel);
+      if (cancel.signal.aborted) await this.stopTunnel(tunnel, "`down` came while it was being built");
       else {
         runtime.tunnel = tunnel;
         runtime.authUrl = null;
@@ -602,7 +613,10 @@ export class Daemon {
    * remembered until it is done: a `down` has already forgotten its tunnel, and
    * {@link stop} must still wait for the last thing it does to the gate.
    */
-  private stopTunnel(tunnel: Tunnel): Promise<void> {
+  private stopTunnel(tunnel: Tunnel, reason: string): Promise<void> {
+    // Said before the stop starts, so the journal gives the cause of an
+    // interface going away and not only the exit code it leaves behind.
+    this.log(`stopping ${tunnel.linkName}: ${reason}`);
     const stopping = this.haltTunnel(tunnel);
     this.stopping.add(stopping);
     const forget = () => void this.stopping.delete(stopping);
@@ -617,6 +631,27 @@ export class Daemon {
       return;
     }
     await (this.options.link ?? platformLink()).remove(tunnel.linkName).catch(() => {});
+  }
+
+  /**
+   * The tunnel's WireGuard process is gone. The control connection may still be
+   * up and the daemon's last word "up" -- that is what this ends: the tunnel is
+   * stopped and the wave shows why it failed, until `up` brings it back.
+   */
+  private async tunnelLost(runtime: Runtime, tunnel: Tunnel, message: string): Promise<void> {
+    if (runtime.tunnel !== tunnel) {
+      // Still being built (startOne looks), or already replaced or taken down.
+      this.lostEarly.set(tunnel, message);
+      return;
+    }
+    runtime.tunnel = undefined;
+    runtime.state = "failed";
+    runtime.message = message;
+    await this.stopTunnel(tunnel, "its WireGuard process ended");
+    await runtime.expose?.close();
+    runtime.expose = undefined;
+    this.log(`${runtime.profile.label ?? profileKey(runtime.profile)} is down: ${message}`);
+    await this.publish();
   }
 
   /** Waits for every stop of a tunnel that is under way, those that failed included. */
@@ -648,7 +683,7 @@ export class Daemon {
         runtime.message = null;
         runtime.notice = null;
       }
-      if (tunnel) await this.stopTunnel(tunnel);
+      if (tunnel) await this.stopTunnel(tunnel, "`down`");
       // The proxy answers on the tunnel's address, so it goes with the tunnel.
       await runtime.expose?.close();
       runtime.expose = undefined;
@@ -1564,7 +1599,10 @@ export class Daemon {
     // forgotten the tunnel already; its last hold on the gate is waited for here.
     await this.stoppingDone();
     for (const runtime of this.runtimes.values()) await runtime.expose?.close();
-    for (const runtime of this.runtimes.values()) await runtime.tunnel?.stop();
+    for (const runtime of this.runtimes.values()) {
+      if (runtime.tunnel) this.log(`stopping ${runtime.tunnel.linkName}: the daemon is stopping`);
+      await runtime.tunnel?.stop();
+    }
     await this.stoppingDone();
   }
 }
