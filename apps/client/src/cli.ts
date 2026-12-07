@@ -29,6 +29,7 @@ import { platformLink } from "./link-platform.ts";
 import { locale, setLocale, t } from "./messages.ts";
 import { paint, renderStatus, shouldWatch } from "./render.ts";
 import { deviceLimitOf, isAbort } from "./retry.ts";
+import { finishRun, tunnelLoss } from "./run-here.ts";
 import {
   ambiguity,
   defaultStatePath,
@@ -292,18 +293,11 @@ async function runHere(controlUrl: string, authKey?: string): Promise<number> {
   process.once("SIGTERM", interrupt);
   // Without a daemon nobody else would ever say so: when WireGuard's process
   // ends, this process is a tunnel in name only and has to say why and end.
-  let lostMessage: string | undefined;
-  let tunnelLost: () => void = () => {};
-  const lost = new Promise<void>((resolve) => {
-    tunnelLost = resolve;
-  });
+  const loss = tunnelLoss();
   let tunnel: Awaited<ReturnType<typeof up>>;
   try {
     tunnel = await up({
-      onTunnelLost: (message) => {
-        lostMessage = message;
-        tunnelLost();
-      },
+      onTunnelLost: loss.report,
       statePath: values.state,
       controlUrl,
       authKey,
@@ -355,15 +349,10 @@ async function runHere(controlUrl: string, authKey?: string): Promise<number> {
 
   // Without a daemon the magic socket lives in this process, so the tunnel
   // only works while it does -- here Ctrl-C really does disconnect.
-  await Promise.race([untilInterrupted(), lost]);
+  await Promise.race([untilInterrupted(), loss.lost]);
   clearInterval(timer);
   if (process.stdout.isTTY) process.stdout.write("\n");
-  await tunnel.stop();
-  if (lostMessage !== undefined) {
-    console.error(lostMessage);
-    return 1;
-  }
-  return 0;
+  return finishRun(tunnel, loss);
 }
 
 /** What a name that was just put out, or taken out, comes to: the line and where it stands. */

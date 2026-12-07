@@ -1888,6 +1888,33 @@ export async function unwind(
   }
 }
 
+/**
+ * What a netmap from the control server does to the tunnel, and the line it
+ * leaves in the log. A tunnel that is stopping applies nothing, and says so
+ * rather than reporting "0 peer(s)" -- which reads as a netmap without peers.
+ */
+export async function applyNetmap(
+  tunnel: Pick<Tunnel, "isRunning" | "apply"> | undefined,
+  next: Netmap,
+  log: (message: string) => void,
+): Promise<void> {
+  if (!tunnel) return;
+  if (!tunnel.isRunning()) {
+    log(`netmap v${next.version}: not applied, the tunnel is stopping`);
+    return;
+  }
+  const startedAt = Date.now();
+  const result = await tunnel.apply(next);
+  const appliedIn = Date.now() - startedAt;
+  log(
+    `netmap v${result.version}: ${result.peers} peer(s), ${result.peersUpserted} changed, ` +
+      `${result.peersRemoved} removed (applied in ${appliedIn}ms)`,
+  );
+  // Deliberately not rediscovering our own addresses here: STUN takes
+  // hundreds of milliseconds, and blocking this handler delays every
+  // later message -- including the netmap that carries a peer's addresses.
+}
+
 async function start(
   started: Started,
   state: Profile,
@@ -1930,25 +1957,7 @@ async function start(
     hello: options.hello,
     onUpdate: options.onUpdate,
     onConnected: options.onControlConnected,
-    onNetmap: async (next) => {
-      if (!tunnel) return;
-      // Not "0 peer(s)": a tunnel that is stopping applies nothing, and a log
-      // that says so reads as a netmap without peers.
-      if (!tunnel.isRunning()) {
-        log(`netmap v${next.version}: not applied, the tunnel is stopping`);
-        return;
-      }
-      const startedAt = Date.now();
-      const result = await tunnel.apply(next);
-      const appliedIn = Date.now() - startedAt;
-      log(
-        `netmap v${result.version}: ${result.peers} peer(s), ${result.peersUpserted} changed, ` +
-          `${result.peersRemoved} removed (applied in ${appliedIn}ms)`,
-      );
-      // Deliberately not rediscovering our own addresses here: STUN takes
-      // hundreds of milliseconds, and blocking this handler delays every
-      // later message -- including the netmap that carries a peer's addresses.
-    },
+    onNetmap: (next) => applyNetmap(tunnel, next, log),
     onDiscoHint: (nodeId, candidates) => tunnel?.punch(nodeId, candidates),
   });
 
