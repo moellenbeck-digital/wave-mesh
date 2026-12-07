@@ -70,6 +70,13 @@ spec:
           # Mit dem Pre-Auth-Key tritt der Pod ohne Browser bei; `up` tut das
           # absichtlich nie selbst. Läuft bei jedem Start, ein Gerät, das schon
           # im Wave ist, verbraucht dabei keinen Zug des Schlüssels.
+          #
+          # Erst wenn der Daemon lauscht: ohne seinen Socket bringt `wave login`
+          # den Tunnel in diesem Prozess selbst hoch, neben dem des Daemons und
+          # für dasselbe wave0. Endet der wieder, schließt sein Stopp die
+          # Weiterleitungssperre, die der Daemon gerade geöffnet hat -- so am
+          # 07.12.2026 dreimal hintereinander, jede weitergeleitete Verbindung
+          # lief in eine Zeitüberschreitung.
           lifecycle:
             postStart:
               exec:
@@ -77,6 +84,10 @@ spec:
                   - /bin/sh
                   - -c
                   - >-
+                    for i in $(seq 1 60); do
+                      [ -S /run/wave/waved.sock ] && break; sleep 1;
+                    done;
+                    [ -S /run/wave/waved.sock ] || exit 1;
                     for i in $(seq 1 30); do
                       bun /app/apps/client/src/cli.ts login "$WAVE_CONTROL_URL"
                       --auth-key "$WAVE_AUTH_KEY" && exit 0; sleep 2;

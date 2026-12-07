@@ -59,6 +59,8 @@ export function harness(
     configureDns?: () => void | Promise<void>;
     /** Whether the tunnel looks after name resolution; off unless asked. */
     dns?: boolean;
+    /** How often the tunnel looks whether its gate is still open; never unless given. */
+    gateCheckMs?: number;
     /** Instead of the link of this harness, whose gate and events then stay empty. */
     link?: LinkBackend;
   } = {},
@@ -88,6 +90,7 @@ export function harness(
       if (!problem) gate.open = false;
       return problem;
     },
+    forwardingHeld: async () => !gate.open,
     setUp: async () => {
       await options.setUp?.();
       linked.push("up");
@@ -160,6 +163,7 @@ export function harness(
       options.peerWriteMs,
       options.stopDeadlineMs ?? 60,
       options.stopRetryMs ?? 5,
+      options.gateCheckMs ?? 0,
     );
   return { tunnel: make(), make, link, events, logged, linked, removed, peers, gate };
 }

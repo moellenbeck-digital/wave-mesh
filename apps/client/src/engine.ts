@@ -36,6 +36,15 @@ const MAX_REBINDS = 3;
 const FILTER_RETRY_MS = 5_000;
 const FILTER_RETRY_MAX_MS = 60_000;
 /**
+ * How often a tunnel that has opened the forwarding gate looks whether it is
+ * still open. Something outside this tunnel can shut it -- on 07.12.2026 a
+ * `wave login` in a pod's postStart hook ran a tunnel of its own beside the
+ * daemon, and its stop shut the gate the daemon had just opened. The daemon
+ * took its filter for installed and never opened it again: everything the
+ * connector forwarded was dropped, with nothing in the log.
+ */
+const GATE_CHECK_MS = 30_000;
+/**
  * How long stop() waits for a netmap that is still being written before its
  * first try at the gate. Part of {@link STOP_DEADLINE_MS}, not added to it.
  */
@@ -713,6 +722,15 @@ export class Tunnel {
    * the write takes, with peers behind it that the policy does not cover.
    */
   private gateShut = false;
+  /**
+   * This tunnel's filter has opened the gate, and nothing of this tunnel has
+   * shut it since. Only then is "the filter is installed" also "forwarding is
+   * open" -- and only then is it worth asking whether someone else shut it.
+   */
+  private gateOpen = false;
+  /** What was last said about the gate, so it is said once per change. */
+  private gateSaid?: string;
+  private gateWatch?: ReturnType<typeof setInterval>;
 
   constructor(
     readonly state: Profile,
@@ -732,6 +750,7 @@ export class Tunnel {
     private readonly peerWriteMs: number = PEER_WRITE_MS,
     private readonly stopDeadlineMs: number = STOP_DEADLINE_MS,
     private readonly stopRetryMs: number = STOP_RETRY_MS,
+    private readonly gateCheckMs: number = GATE_CHECK_MS,
   ) {
     this.filterRetryDelay = filterRetryMs;
     gateOwners.set(linkName, this);
@@ -919,6 +938,7 @@ export class Tunnel {
    */
   private async holdBack(shut: string, unshut: string): Promise<void> {
     this.filterApplied = undefined;
+    this.forgetGate();
     // A stopped tunnel whose interface a newer one has taken over: its late
     // failure is no reason to shut the gate of the one that runs.
     if (!this.ownsGate()) {
@@ -981,6 +1001,7 @@ export class Tunnel {
     this.writeAgain(async () => {
       if (!this.netmap) {
         // Nothing of this tunnel is in yet: nothing may be forwarded.
+        this.forgetGate();
         const problem = await this.link.holdForwarding?.(this.linkName);
         if (problem) this.log(`forwarding from ${this.linkName} could not be shut: ${problem}`);
         return;
@@ -1163,6 +1184,57 @@ export class Tunnel {
     this.filterRetryDelay = Math.min(this.filterRetryDelay * 2, FILTER_RETRY_MAX_MS);
   }
 
+  /** Said once per change; the hold of {@link holdBack} says its own line. */
+  private sayGate(said: string): void {
+    if (said === this.gateSaid) return;
+    this.gateSaid = said;
+    this.log(said);
+  }
+
+  /** The gate is being shut by this tunnel, or may be: it is not open any more. */
+  private forgetGate(): void {
+    this.gateOpen = false;
+    this.gateSaid = undefined;
+  }
+
+  /**
+   * Whether the gate this tunnel opened has been shut by someone else since --
+   * another process with a tunnel for this interface, or a hand. Asked only
+   * where the filter would otherwise be taken for done, and never throws: a
+   * question without an answer changes nothing.
+   */
+  private async gateShutBehind(keepShut: boolean): Promise<boolean> {
+    if (keepShut || this.stopped || !this.gateOpen || !this.link.forwardingHeld) return false;
+    const held = await this.link.forwardingHeld(this.linkName).catch(() => null);
+    if (held !== true || this.stopped || !this.gateOpen) return false;
+    this.log(
+      `forwarding from ${this.linkName} was shut, though this tunnel's policy holds ` +
+        "(another process, or by hand); opening it again",
+    );
+    this.forgetGate();
+    this.filterApplied = undefined;
+    return true;
+  }
+
+  /**
+   * Looks now and then whether the gate is still open: a netmap may be hours
+   * away, and until it comes nothing is forwarded. Started once the gate is
+   * open, ended by {@link stop}.
+   */
+  private watchGate(): void {
+    if (this.gateWatch || !this.link.forwardingHeld || this.gateCheckMs <= 0) return;
+    this.gateWatch = setInterval(() => {
+      if (this.stopped || !this.gateOpen || !this.netmap) return;
+      this.writeAgain(async () => {
+        if (!this.netmap || !this.ownsGate()) return;
+        // Found shut, the whole netmap is written again: the filter, which
+        // opens the gate, and the peers behind it, in the usual order.
+        if (await this.gateShutBehind(false)) await this.configureDevice();
+      });
+    }, this.gateCheckMs);
+    (this.gateWatch as { unref?: () => void }).unref?.();
+  }
+
   /**
    * The port half of the wave's policy (M7). Said once per change, because the
    * one thing worse than a filter that could not be installed is one that
@@ -1172,7 +1244,7 @@ export class Tunnel {
   private async syncFilter(netmap: Netmap, keepShut = false): Promise<FilterResult | null> {
     const rules = netmap.packetFilter ?? null;
     const wanted = JSON.stringify(rules);
-    if (wanted === this.filterApplied) return null;
+    if (wanted === this.filterApplied && !(await this.gateShutBehind(keepShut))) return null;
     let result: FilterResult;
     try {
       // Asked again by the link right before it opens: a tunnel that is being
@@ -1185,7 +1257,33 @@ export class Tunnel {
     // the next netmap rather than taken for done. Forgotten on a failure --
     // going back to the last good policy has to be applied again, because the
     // failure shut the forwarding gate.
-    this.filterApplied = result.enforced ? wanted : undefined;
+    //
+    // And remembered only where it also opened the gate: rules that were written
+    // with the gate kept shut are not "done" -- the next call has to open it,
+    // whether the rules changed in between or not.
+    const opened = result.enforced && !keepShut && !this.stopped;
+    const gate = Boolean(this.link.holdForwarding);
+    this.filterApplied = result.enforced && (opened || !gate) ? wanted : undefined;
+    if (gate) {
+      if (opened) {
+        this.gateOpen = true;
+        this.sayGate(
+          `forwarding from ${this.linkName} is open: ${rules === null ? "no policy" : `policy of ${rules.length} rule(s) holds`}`,
+        );
+        this.watchGate();
+      } else {
+        this.gateOpen = false;
+        this.sayGate(
+          `forwarding from ${this.linkName} stays shut: ${
+            this.stopped
+              ? "the tunnel is being stopped"
+              : result.enforced
+                ? "the netmap is not in as a whole yet"
+                : `the policy is not in (${result.reason ?? "unknown"})`
+          }`,
+        );
+      }
+    }
     const held =
       result.forwarding === "held" ? "; what cannot be filtered is not forwarded from the tunnel" : "";
     // Written without opening the gate: the netmap is not in as a whole, so the
@@ -1633,6 +1731,9 @@ export class Tunnel {
     this.stopped = true;
     this.log(`stopping ${this.linkName}`);
     this.retryFilter(false);
+    if (this.gateWatch) clearInterval(this.gateWatch);
+    this.gateWatch = undefined;
+    this.gateOpen = false;
     const deadline = Date.now() + this.stopDeadlineMs;
     // A netmap still being written would open the gate again behind our back.
     // Waited for before the first try only so long: something that hangs must

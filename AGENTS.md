@@ -2122,6 +2122,17 @@ Was daran festliegt:
     wird** nur durch ein gelungenes `syncFilter()`, je IP-Familie; „keine
     Policy“ aus einer signierten Netzkarte ist dabei ein Ergebnis wie jedes
     andere. Mit nft sind Policy und Öffnen ein Dokument.
+  - **Gemerkt wird ein Filter nur, wenn er auch geöffnet hat** (`filterApplied`):
+    mit `keepShut` geschriebene Regeln gelten nicht als erledigt. Und **wer die
+    Sperre geöffnet hat, sieht nach, ob sie offen bleibt** (`gateOpen`,
+    `LinkBackend.forwardingHeld()`): bei jeder Netzkarte mit unveränderten
+    Regeln und alle 30 s (`GATE_CHECK_MS`). Steht sie wieder, wird die ganze
+    Netzkarte neu geschrieben, mit Logzeile. Am 07.12.2026 lief `wave login` im
+    `postStart`-Hook des Connectors, bevor der Daemon lauschte, brachte einen
+    eigenen Tunnel für `wave0` hoch, und dessen Stopp schloss die Sperre hinter
+    dem Daemon — der hielt seinen Filter für installiert und öffnete nie wieder.
+    Die Hooks warten seitdem auf `/run/wave/waved.sock`. Geöffnet und gehalten
+    wird je Änderung gesagt („forwarding from wave0 is open: no policy“).
   - **Die alte Policy-Kette bleibt**, bis eine neue sie ersetzt: sie schränkt
     nur ein, und sie zu entfernen öffnete die eigenen Ports.
   - **Wiederholt wird ohne neue Netzkarte** (5 s bis 60 s). Nach einem Fehlschlag

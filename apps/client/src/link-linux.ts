@@ -3,6 +3,8 @@
 import type { FilterRule } from "@wave/proto";
 import {
   type Forwards,
+  gateChainName,
+  gateTableName,
   lacksDnatStatus,
   nftGate,
   shutIptablesGate,
@@ -105,6 +107,28 @@ export class LinuxLink implements LinkBackend {
     const second = await this.nft(["-f", "-"], nftGate(iface, true, false));
     if (second.code === 0) this.log(withoutInputDrop("nft", iface, firstLine(first.stderr)));
     return second;
+  }
+
+  async forwardingHeld(iface: string): Promise<boolean | null> {
+    try {
+      const backend = await this.netfilter();
+      if (backend.kind === "none") return false;
+      if (backend.kind === "nft") {
+        const listed = await this.nft(["list", "table", "inet", gateTableName(iface)], "");
+        if (listed.code === 0) return true;
+        return /No such file|does not exist/i.test(listed.stderr) ? false : null;
+      }
+      let unknown = false;
+      for (const tool of [backend.v4, backend.v6]) {
+        if (!tool) continue;
+        const listed = await tool.run(["-t", "filter", "-S", gateChainName(iface)]);
+        if (listed.code === 0) return true;
+        if (!/No chain|does not exist/i.test(listed.stderr)) unknown = true;
+      }
+      return unknown ? null : false;
+    } catch {
+      return null;
+    }
   }
 
   async holdForwarding(iface: string): Promise<string | null> {

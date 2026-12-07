@@ -160,6 +160,13 @@ export interface LinkBackend {
    * Never throws. Absent where wave forwards nothing (macOS, Windows).
    */
   holdForwarding?(iface: string): Promise<string | null>;
+  /**
+   * Whether the gate of {@link holdForwarding} stands right now: true where it
+   * does, false where it does not, null where that could not be told. A tunnel
+   * that has opened it asks, because something outside it can shut it again.
+   * Never throws. Absent where there is no gate.
+   */
+  forwardingHeld?(iface: string): Promise<boolean | null>;
   /** Tears the interface down; a missing interface is not an error. */
   remove(iface: string): Promise<void>;
   /**
