@@ -959,7 +959,10 @@ describe("the install report", () => {
       );
       expect(ok.ok).toBe(true);
       expect(ok.socketGroup).toBe("wave");
-      expect(ran.filter((command) => command[0] === "powershell.exe")).toHaveLength(2);
+      // The group steps only: the PATH entry also goes through PowerShell, see windows-path.test.ts.
+      expect(
+        ran.filter((command) => command[0] === "powershell.exe" && command.at(-1)?.includes("LocalGroup")),
+      ).toHaveLength(2);
       const notes = ok.notes.join("\n");
       expect(notes).toContain("'wave' group");
       expect(notes).toContain("sign out and back in");

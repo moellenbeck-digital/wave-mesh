@@ -287,6 +287,14 @@ The language follows the system (LANG, LC_ALL, …); WAVE_LANG=en|de overrides i
     'The daemon runs as a scheduled task under LocalSystem, not as a service — `schtasks /query /tn "wave daemon"` is where to look, not services.msc.',
   windowsBeside:
     "wireguard-go and wintun.dll are installed beside wave.exe; the daemon looks there and nowhere else.",
+  windowsPathAdded: (dir: string) => `${dir} was added to the system PATH.`,
+  windowsPathPresent: (dir: string) => `${dir} is already in the system PATH.`,
+  windowsPathRestart:
+    "Shells that were already open do not see it: open a new PowerShell or Command Prompt, then run: wave --version",
+  windowsPathRemoved: (dir: string) => `${dir} was removed from the system PATH.`,
+  windowsPathAbsent: (dir: string) => `${dir} was not in the system PATH.`,
+  windowsPathFailed: (detail: string) =>
+    `Could not change the system PATH, so \`wave\` may not be found by name: ${detail}`,
   windowsTrayAs: (user: string) =>
     `The tray icon runs as ${user}: started now, and again at every sign-in. If no icon appeared, this prompt belongs to another account — start it there with: wave tray`,
   windowsNoTray: "No account to run the tray icon as, so none was set up. Start it yourself with: wave tray",
@@ -585,6 +593,14 @@ Die Sprache folgt dem System (LANG, LC_ALL, …); WAVE_LANG=en|de setzt sie fest
     'Der Dienst läuft als geplanter Task unter LocalSystem, nicht als Windows-Dienst — nachsehen mit `schtasks /query /tn "wave daemon"`, nicht in services.msc.',
   windowsBeside:
     "wireguard-go und wintun.dll liegen neben wave.exe; der Dienst sucht dort und nirgends sonst.",
+  windowsPathAdded: (dir) => `${dir} wurde in den System-PATH eingetragen.`,
+  windowsPathPresent: (dir) => `${dir} steht schon im System-PATH.`,
+  windowsPathRestart:
+    "Bereits geöffnete Shells sehen den Eintrag nicht: eine neue PowerShell oder Eingabeaufforderung öffnen, dann: wave --version",
+  windowsPathRemoved: (dir) => `${dir} wurde aus dem System-PATH entfernt.`,
+  windowsPathAbsent: (dir) => `${dir} stand nicht im System-PATH.`,
+  windowsPathFailed: (detail) =>
+    `Der System-PATH ließ sich nicht ändern, \`wave\` wird daher womöglich nicht unter seinem Namen gefunden: ${detail}`,
   windowsTrayAs: (user) =>
     `Das Tray-Icon läuft als ${user}: jetzt gestartet, und wieder bei jeder Anmeldung. Ist kein Icon erschienen, gehört diese Eingabeaufforderung einem anderen Konto — dort starten mit: wave tray`,
   windowsNoTray:
