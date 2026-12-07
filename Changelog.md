@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+---
+
+## 🔬 Development v0.23.0-develop.6 (07.12.2026)
+
 ### Fehlerbehebungen
 
 - **Windows: `wave` ist nach der Installation in jeder neuen Shell aufrufbar:** `wave install` trägt `C:\Program Files\wave` in den System-PATH ein (einmalig, vorhandene Einträge bleiben unverändert), und `wave uninstall` nimmt den Eintrag wieder heraus. Bereits geöffnete Shells müssen neu gestartet werden; die Ausgabe von `wave install` weist darauf hin.
