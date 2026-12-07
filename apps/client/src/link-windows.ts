@@ -98,6 +98,40 @@ export function parseAddresses(output: string): string[] {
   return found;
 }
 
+/** Windows' own, not ours: APIPA (169.254.0.0/16) and IPv6 link-local (fe80::/10). */
+export function isLinkLocal(address: string): boolean {
+  const bare = (address.split("/")[0] ?? address).split("%")[0] ?? address;
+  if (bare.startsWith("169.254.")) return true;
+  return /^fe[89ab][0-9a-f]:/i.test(bare);
+}
+
+// What the CIM enums serialise to (ConvertTo-Json writes the number). Prefix:
+// WellKnown 2, Dhcp 3, RouterAdvertisement 4. Suffix: WellKnown 2, Dhcp 3,
+// Link 4, Random 5. Manual (1) is what New-NetIPAddress produces.
+const FOREIGN_PREFIX_ORIGIN = new Set<unknown>(["WellKnown", "Dhcp", "RouterAdvertisement", 2, 3, 4]);
+const FOREIGN_SUFFIX_ORIGIN = new Set<unknown>(["WellKnown", "Dhcp", "Link", "Random", 2, 3, 4, 5]);
+
+/**
+ * The addresses on this interface that we may remove: the ones we could have
+ * put there. Windows hands the adapter a link-local address of its own, and
+ * `Remove-NetIPAddress` cannot find it in the active store -- the error ends
+ * the whole bring-up. Anything the system assigned (link-local, DHCP, router
+ * advertisement, random suffix) is left alone, wave manages only its own.
+ */
+export function parseManagedAddresses(output: string): string[] {
+  const found: string[] = [];
+  for (const entry of parseJsonList(output)) {
+    const address = entry.IPAddress;
+    const prefix = entry.PrefixLength;
+    if (typeof address !== "string" || typeof prefix !== "number") continue;
+    if (isLinkLocal(address)) continue;
+    if (FOREIGN_PREFIX_ORIGIN.has(entry.PrefixOrigin) || FOREIGN_SUFFIX_ORIGIN.has(entry.SuffixOrigin))
+      continue;
+    found.push(`${address.split("%")[0]}/${prefix}`);
+  }
+  return found;
+}
+
 /**
  * The routes on this interface that we could have put there.
  *
@@ -192,26 +226,34 @@ export class WindowsLink implements LinkBackend {
   }
 
   async syncAddresses(iface: string, desired: string[]) {
-    const current = parseAddresses(
+    const current = parseManagedAddresses(
       await this.ps(
         `Get-NetIPAddress -InterfaceAlias ${psQuote(iface)} -ErrorAction SilentlyContinue | ` +
-          "Select-Object IPAddress,PrefixLength | ConvertTo-Json -Compress",
+          "Select-Object IPAddress,PrefixLength,PrefixOrigin,SuffixOrigin | ConvertTo-Json -Compress",
       ),
     );
     const { add, remove } = diffAddresses(current, desired);
 
     for (const address of add) {
       const [bare, prefix] = address.split("/");
+      // Asked again inside the script, as for routes: the listing above is a
+      // moment old, and an address that is already there is the state we want.
       await this.ps(
-        `New-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare ?? address)} ` +
-          `-PrefixLength ${prefix ?? (isIpv6(address) ? 128 : 32)} -PolicyStore ActiveStore -ErrorAction Stop`,
+        `if (-not (Get-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare ?? address)} ` +
+          "-PolicyStore ActiveStore -ErrorAction SilentlyContinue)) { " +
+          `New-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare ?? address)} ` +
+          `-PrefixLength ${prefix ?? (isIpv6(address) ? 128 : 32)} -PolicyStore ActiveStore -ErrorAction Stop }`,
       );
     }
     for (const address of remove) {
+      if (isLinkLocal(address)) continue;
       const bare = address.split("/")[0] ?? address;
+      // An address that has vanished since the listing is already removed.
       await this.ps(
-        `Remove-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare)} ` +
-          "-Confirm:$false -PolicyStore ActiveStore -ErrorAction Stop",
+        `if (Get-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare)} ` +
+          "-PolicyStore ActiveStore -ErrorAction SilentlyContinue) { " +
+          `Remove-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare)} ` +
+          "-Confirm:$false -PolicyStore ActiveStore -ErrorAction Stop }",
       );
     }
     return { added: add, removed: remove };
