@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { CommandResult, CommandRunner } from "../src/link.ts";
 import {
+  isLinkLocal,
   parseAddresses,
+  parseManagedAddresses,
   parseRouteDestinations,
   parseRoutes,
   psQuote,
@@ -64,6 +66,33 @@ describe("parseAddresses", () => {
   });
 });
 
+describe("parseManagedAddresses", () => {
+  test("drops APIPA, link-local and system-assigned addresses", () => {
+    const listed =
+      `[{"IPAddress":"169.254.50.251","PrefixLength":16,"PrefixOrigin":"WellKnown","SuffixOrigin":"Link"},` +
+      `{"IPAddress":"fe80::1%14","PrefixLength":64,"PrefixOrigin":"WellKnown","SuffixOrigin":"Link"},` +
+      `{"IPAddress":"192.168.1.5","PrefixLength":24,"PrefixOrigin":3,"SuffixOrigin":3},` +
+      `{"IPAddress":"10.77.0.2","PrefixLength":16,"PrefixOrigin":1,"SuffixOrigin":1},` +
+      `{"IPAddress":"fd7a:1:2::2","PrefixLength":48,"PrefixOrigin":"Manual","SuffixOrigin":"Manual"}]`;
+    expect(parseManagedAddresses(listed)).toEqual(["10.77.0.2/16", "fd7a:1:2::2/48"]);
+  });
+
+  test("drops link-local even when the origin is not reported", () => {
+    expect(parseManagedAddresses(ADDRESSES)).toEqual(["fd7a:1:2::2/48", "10.77.0.2/16"]);
+  });
+});
+
+describe("isLinkLocal", () => {
+  test("covers 169.254.0.0/16 and fe80::/10, not look-alikes", () => {
+    expect(isLinkLocal("169.254.50.251/16")).toBe(true);
+    expect(isLinkLocal("fe80::1%14")).toBe(true);
+    expect(isLinkLocal("febf::1")).toBe(true);
+    expect(isLinkLocal("fec0::1")).toBe(false);
+    expect(isLinkLocal("169.255.0.1")).toBe(false);
+    expect(isLinkLocal("10.77.0.2/16")).toBe(false);
+  });
+});
+
 describe("parseRoutes", () => {
   test("keeps only what we could have added", () => {
     // Deleting the on-link, host and multicast routes would break the adapter.
@@ -118,6 +147,55 @@ describe("WindowsLink.syncAddresses", () => {
     const result = await link.syncAddresses("wave0", ["10.77.0.2/16", "fd7a:1:2::2/48"]);
 
     expect(result.removed).toEqual([]);
+  });
+});
+
+describe("WindowsLink.syncAddresses, system addresses and vanished ones", () => {
+  const APIPA =
+    `[{"IPAddress":"169.254.50.251","PrefixLength":16,"PrefixOrigin":"WellKnown","SuffixOrigin":"Link"},` +
+    `{"IPAddress":"fe80::e42a:1c7d:9b3f:2a01%14","PrefixLength":64,"PrefixOrigin":"WellKnown","SuffixOrigin":"Link"},` +
+    `{"IPAddress":"10.77.0.2","PrefixLength":16,"PrefixOrigin":"Manual","SuffixOrigin":"Manual"}]`;
+
+  test("never tries to remove an APIPA or fe80 address", async () => {
+    const { powershell, scripts } = fake([["Get-NetIPAddress", APIPA]]);
+    const link = new WindowsLink({ powershell });
+
+    const result = await link.syncAddresses("wave0", ["10.77.0.2/16"]);
+
+    expect(result).toEqual({ added: [], removed: [] });
+    expect(scripts.some((s) => s.includes("Remove-NetIPAddress"))).toBe(false);
+    expect(scripts.some((s) => s.includes("169.254"))).toBe(false);
+  });
+
+  test("still removes our own stale address next to an APIPA one, and adds the new one", async () => {
+    const { powershell, scripts } = fake([["Get-NetIPAddress -InterfaceAlias 'wave0' -ErrorAction", APIPA]]);
+    const link = new WindowsLink({ powershell });
+
+    const result = await link.syncAddresses("wave0", ["10.77.0.9/16"]);
+
+    expect(result.added).toEqual(["10.77.0.9/16"]);
+    expect(result.removed).toEqual(["10.77.0.2/16"]);
+    expect(
+      scripts.filter((s) => s.includes("Remove-NetIPAddress")).every((s) => !s.includes("169.254")),
+    ).toBe(true);
+  });
+
+  test("checks again inside the script, so a vanished address is not an error", async () => {
+    const { powershell, scripts } = fake([
+      ["Get-NetIPAddress -InterfaceAlias 'wave0' -ErrorAction", ADDRESSES],
+    ]);
+    const link = new WindowsLink({ powershell });
+
+    await link.syncAddresses("wave0", ["10.77.0.2/16"]);
+
+    const removal = scripts.find((s) => s.includes("Remove-NetIPAddress"));
+    expect(removal).toBeDefined();
+    expect(removal).toContain(
+      "Get-NetIPAddress -InterfaceAlias 'wave0' -IPAddress 'fd7a:1:2::2' -PolicyStore ActiveStore",
+    );
+    expect(removal).toContain("-ErrorAction SilentlyContinue) { Remove-NetIPAddress");
+    const guard = removal as string;
+    expect(guard.indexOf("Get-NetIPAddress")).toBeLessThan(guard.indexOf("Remove-NetIPAddress"));
   });
 });
 
