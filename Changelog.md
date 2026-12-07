@@ -8,6 +8,19 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.23.0-develop.10 (07.12.2026)
+
+### Fehlerbehebungen
+
+- **Connector: Anmeldung ohne Start-Hook und nie mehr über den Browser:** Der Connector-Pod (und der Pier) melden sich jetzt im Dienst selbst mit dem Pre-Auth-Key an (`wave daemon --join <url>`, Schlüssel aus `WAVE_AUTH_KEY`). Der Start-Hook, der zweimal das Beenden eines Pods blockierte, entfällt. War der Control-Server kurz nicht auflösbar, blieb das Gerät bisher dauerhaft auf „wartet auf Freigabe im Browser“ stehen – jetzt wartet die Anmeldung mit Schlüssel einen Netz- oder DNS-Fehler ab, und ein liegengebliebener Versuch ohne Schlüssel wird durch einen mit Schlüssel ersetzt.
+- **Connector: Dienste werden wieder gemeldet:** Der Operator wartet auf die Anmeldung des Connectors und auf dessen Steuerverbindung und meldet die Dienste nach jeder neuen Anmeldung, nach jedem Wiederverbinden und zusätzlich alle fünf Minuten erneut. Dienste fehlten bisher, wenn der Operator vor der Anmeldung gestartet war, bis der ganze Pod neu startete.
+
+### Verbesserungen
+
+- **Connector: Readiness-Probe:** Der Pod gilt erst als bereit, wenn der Tunnel steht, die Steuerverbindung hält und die Weiterleitungssperre offen ist. `wave status` kennt beides intern als Teil des Dienststatus.
+
+---
+
 ## 🔬 Development v0.23.0-develop.9 (07.12.2026)
 
 ### Fehlerbehebungen
