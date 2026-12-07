@@ -8,6 +8,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.23.0-develop.8 (07.12.2026)
+
+### Fehlerbehebungen
+
+- **Linux: Der Tunnel kommt beim ersten Start zuverlässig hoch:** Meldete `ip` beim Einrichten, dass eine Adresse schon vergeben oder eine Route schon weg ist („address already assigned“, „No such process“), brach der Start ab und die Wave blieb bis zu einem Neustart „fehlgeschlagen“ – auf einem frisch gestarteten Connector-Pod in zwei von drei Starts. Solche Meldungen gelten jetzt als Erfolg, Adressen und Routen einer Schnittstelle werden nacheinander statt gleichzeitig geschrieben, und scheitert der Start dennoch an der Schnittstelle, versucht der Dienst es nach 2, 5 und 10 Sekunden erneut.
+
+---
+
 ## 🔬 Development v0.23.0-develop.7 (07.12.2026)
 
 ### Fehlerbehebungen
