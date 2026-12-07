@@ -39,6 +39,7 @@ import {
   readPem,
   somethingListens,
 } from "./expose.ts";
+import { LinkCommandError } from "./link.ts";
 import { platformLink } from "./link-platform.ts";
 import { localServiceTarget } from "./local-services.ts";
 import { describeConflict, findConflict } from "./overlap.ts";
@@ -112,6 +113,25 @@ export interface DaemonOptions extends Omit<EngineOptions, "controlUrl"> {
   updater?: Updater;
   /** Brings a tunnel up. Only the tests say otherwise: they have no WireGuard to bring up. */
   bringUp?: typeof bringUp;
+  /** The pauses before each new start after a failure at the interface; the tests shorten them. */
+  linkRetryDelaysMs?: readonly number[];
+}
+
+/** Three more starts after a failure at the interface, then the wave is "failed". */
+const LINK_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000, 10_000];
+
+/** Waits, or less where `signal` ends the wait. */
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+  });
 }
 
 const isPipe = (path: string): boolean => path.startsWith("\\\\");
@@ -503,7 +523,7 @@ export class Daemon {
     void this.publish();
 
     try {
-      const tunnel = await (this.options.bringUp ?? bringUp)({
+      const tunnel = await this.bringUpRetrying(profile, cancel.signal, {
         ...this.options,
         authKey,
         signal: cancel.signal,
@@ -605,6 +625,37 @@ export class Daemon {
       }
     }
     void this.publish();
+  }
+
+  /**
+   * Brings the tunnel up, and again after a pause where the start failed at the
+   * interface itself (an `ip addr add` that found the address already there, a
+   * route the kernel removed under us). Such a failure is a race, not a state:
+   * on a fresh pod two of three starts hit one, and each time the wave stayed
+   * "failed" until the pod was restarted. A failed start has taken everything
+   * off again (see `unwind` in engine.ts), so the next one starts clean. Any
+   * other failure, and the last of these, goes to the caller as before.
+   */
+  private async bringUpRetrying(
+    profile: Profile,
+    signal: AbortSignal,
+    options: Parameters<typeof bringUp>[0],
+  ): Promise<Tunnel> {
+    const delays = this.options.linkRetryDelaysMs ?? LINK_RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await (this.options.bringUp ?? bringUp)(options);
+      } catch (error) {
+        const delay = delays[attempt];
+        if (!(error instanceof LinkCommandError) || delay === undefined || signal.aborted) throw error;
+        this.log(
+          `${profile.label ?? profileKey(profile)} did not come up (${error.message}); ` +
+            `trying again in ${delay / 1000}s`,
+        );
+        await abortableSleep(delay, signal);
+        if (signal.aborted) throw error;
+      }
+    }
   }
 
   /**

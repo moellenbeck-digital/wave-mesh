@@ -15,6 +15,16 @@ export interface CommandResult {
 
 export type CommandRunner = (args: string[]) => Promise<CommandResult>;
 
+/**
+ * A command that set up the interface, its addresses or its routes failed.
+ * Its own class because such a failure at start is usually a race with the
+ * kernel or with ourselves, not a fault that stays: the daemon tries the start
+ * again a few times instead of leaving the wave "failed" until a restart.
+ */
+export class LinkCommandError extends Error {
+  override name = "LinkCommandError";
+}
+
 /** A command that takes a document on stdin, the way `nft -f -` does. */
 export type InputRunner = (args: string[], input: string) => Promise<CommandResult>;
 

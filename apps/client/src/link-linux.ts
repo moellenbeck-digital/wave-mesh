@@ -21,6 +21,7 @@ import {
   firstLine,
   type InputRunner,
   type LinkBackend,
+  LinkCommandError,
   normalizeRoute,
   spawnRunner,
   spawnWithInputFile,
@@ -45,6 +46,21 @@ export function parseRoutes(output: string): string[] {
   }
   return routes;
 }
+
+/**
+ * What `ip` says when an address is already on the interface: "File exists"
+ * (EEXIST, IPv4) and "address already assigned" (IPv6). The kernel can put one
+ * there between our reading and our writing -- or did, on a fresh pod's first
+ * start (07.12.2026), and the whole wave stayed down until a restart.
+ */
+const ALREADY_THERE = /File exists|already assigned/i;
+
+/**
+ * What `ip` says when there is nothing to delete: "No such process" (ESRCH,
+ * routes), "Cannot assign requested address" (EADDRNOTAVAIL, addresses) and
+ * the "Address not found" of newer iproute2.
+ */
+const ALREADY_GONE = /No such process|Cannot assign requested address|Address not found/i;
 
 export class LinuxLink implements LinkBackend {
   constructor(
@@ -190,11 +206,38 @@ export class LinuxLink implements LinkBackend {
     };
   }
 
-  private async ip(args: string[]): Promise<string> {
+  /**
+   * `done` names the answers that mean the change is already there: adding what
+   * exists or deleting what is gone is what was asked for, not a failure.
+   */
+  private async ip(args: string[], done?: RegExp): Promise<string> {
     const result = await this.run(args);
-    if (result.code !== 0) throw new Error(`ip ${args.join(" ")} failed: ${result.stderr.trim()}`);
-    return result.stdout;
+    if (result.code === 0) return result.stdout;
+    if (done?.test(result.stderr)) return "";
+    throw new LinkCommandError(`ip ${args.join(" ")} failed: ${result.stderr.trim()}`);
   }
+
+  /**
+   * Everything that reads the interface and then writes to it, one at a time per
+   * interface: two netmaps (or a netmap and a retry) reading the same state and
+   * both acting on it is how one deletes what the other already deleted.
+   */
+  private inTurn<T>(iface: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.turns.get(iface) ?? Promise.resolve()).then(work);
+    const settled = next.then(
+      () => {},
+      () => {},
+    );
+    this.turns.set(iface, settled);
+    // Forgotten once nothing waits behind it, so the map does not grow with
+    // every interface a machine has ever had.
+    void settled.then(() => {
+      if (this.turns.get(iface) === settled) this.turns.delete(iface);
+    });
+    return next;
+  }
+
+  private readonly turns = new Map<string, Promise<void>>();
 
   /**
    * Linux routes an interface's own address through lo, so it reaches us -- and
@@ -209,15 +252,21 @@ export class LinuxLink implements LinkBackend {
     await this.ip(["link", "set", "dev", iface, "mtu", String(mtu), "up"]);
   }
 
-  async syncAddresses(iface: string, desired: string[]) {
-    const current = parseAddresses(await this.ip(["-o", "addr", "show", "dev", iface]));
-    const { add, remove } = diffAddresses(current, desired);
-    for (const address of add) await this.ip(["addr", "add", address, "dev", iface]);
-    for (const address of remove) await this.ip(["addr", "del", address, "dev", iface]);
-    return { added: add, removed: remove };
+  syncAddresses(iface: string, desired: string[]) {
+    return this.inTurn(iface, async () => {
+      const current = parseAddresses(await this.ip(["-o", "addr", "show", "dev", iface]));
+      const { add, remove } = diffAddresses(current, desired);
+      for (const address of add) await this.ip(["addr", "add", address, "dev", iface], ALREADY_THERE);
+      for (const address of remove) await this.ip(["addr", "del", address, "dev", iface], ALREADY_GONE);
+      return { added: add, removed: remove };
+    });
   }
 
-  async syncRoutes(iface: string, desired: string[]) {
+  syncRoutes(iface: string, desired: string[]) {
+    return this.inTurn(iface, () => this.writeRoutes(iface, desired));
+  }
+
+  private async writeRoutes(iface: string, desired: string[]) {
     const added: string[] = [];
     const removed: string[] = [];
 
@@ -234,7 +283,9 @@ export class LinuxLink implements LinkBackend {
       }
       for (const route of current) {
         if (wantedCanonical.has(canonicalAddress(route))) continue;
-        await this.ip(["route", "del", route, "dev", iface]);
+        // The kernel takes a route away with its address, so it may be gone
+        // between the reading above and this.
+        await this.ip(["route", "del", route, "dev", iface], ALREADY_GONE);
         removed.push(route);
       }
     }
