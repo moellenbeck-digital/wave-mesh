@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+### Fehlerbehebungen
+
+- **Windows: Endet `wireguard.exe`, ist die Wave nicht mehr „verbunden“:** Beendet sich der WireGuard-Prozess nach dem Start, stoppt wave den Tunnel und `wave status` zeigt die Wave als fehlgeschlagen, samt Grund. Im Fehlertext steht jetzt die eigentliche Fehlerzeile von wireguard.exe statt der letzten Debug-Zeilen; fehlt sie, sagt der Text das und weist darauf hin, dass Windows Exit-Code 1 auch für ein von außen beendetes Programm meldet. Das Log nennt außerdem, warum wave einen Tunnel anhält („stopping wave0: …“), und meldet für einen Tunnel im Anhalten nicht mehr „0 peer(s)“.
+
 ---
 
 ## 🔬 Development v0.23.0-develop.6 (07.12.2026)

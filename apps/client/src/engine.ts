@@ -110,6 +110,12 @@ export interface EngineOptions {
   hello?: ControlSocketOptions["hello"];
   onUpdate?: ControlSocketOptions["onUpdate"];
   onControlConnected?: () => void;
+  /**
+   * WireGuard's own process ended while this tunnel was still meant to run --
+   * nothing carries traffic any more, whatever the control connection says.
+   * Not called for a stop the tunnel was asked for.
+   */
+  onTunnelLost?: (message: string, tunnel: Tunnel) => void;
   log?: (message: string) => void;
 }
 
@@ -307,6 +313,7 @@ export function watchOutput(
   log: (line: string) => void,
   keep: string[],
   limit = 10,
+  problems?: string[],
 ): Promise<void> {
   if (!stream) return Promise.resolve();
   return (async () => {
@@ -317,6 +324,12 @@ export function watchOutput(
       log(line.trimEnd());
       keep.push(line.trimEnd());
       if (keep.length > limit) keep.shift();
+      // The reason is rarely among the last lines: wireguard-go runs at debug
+      // level here, and its UAPI chatter pushes an ERROR line out of any tail.
+      if (problems && !isDebugLine(line)) {
+        problems.push(line.trimEnd());
+        if (problems.length > PROBLEM_LINES) problems.shift();
+      }
     };
     for await (const chunk of stream) {
       rest += decoder.decode(chunk, { stream: true });
@@ -328,6 +341,38 @@ export function watchOutput(
   })().catch(() => {
     // A stream that breaks says nothing more; the exit status still does.
   });
+}
+
+/** How many lines that are not debug output an error text keeps. */
+const PROBLEM_LINES = 5;
+
+/** wireguard-go's progress chatter, as opposed to what it complains about. */
+export const isDebugLine = (line: string): boolean => /^\s*(DEBUG|VERBOSE):/i.test(line);
+
+/**
+ * What a child that ended said, for the end of an error text.
+ *
+ * The lines that are not debug output come first: a tail of 10 lines of
+ * "UAPI: Created ... started" says nothing about why the process ended. Where
+ * there are none, the text says so instead of passing the chatter off as the
+ * reason. Windows reports exit code 1 for a process that was ended from
+ * outside (TerminateProcess) as well, which is named because the code alone
+ * reads like a crash.
+ */
+export function describeEnd(
+  said: string[],
+  problems: string[],
+  code: number,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (problems.length > 0) return `: ${problems.join("; ")}`;
+  const hint =
+    platform === "win32" && code === 1
+      ? "; Windows also reports 1 for a process that was ended from outside, e.g. by `wave down`, a stop or an update restart"
+      : "";
+  if (said.length === 0) return ` (it printed nothing${hint})`;
+  const last = said.slice(-2).join("; ");
+  return ` (no error line in its output${hint}; last output: ${last})`;
 }
 
 /** The interface a previous run ended up with, or the name itself on Linux. */
@@ -345,7 +390,27 @@ export interface WireguardHandle {
   /** The real interface name -- on Darwin a utun, not what was asked for. */
   interfaceName: string;
   socketPath: string;
+  /**
+   * Settles with the reason once the process we started has ended. Only where
+   * we hold the process (macOS, Windows): a wireguard-go that forked away on
+   * Linux has no process of ours to watch. Never rejects.
+   */
+  exited?: Promise<Error>;
 }
+
+/** What ensureWireguard needs of a started process; Bun's `Subprocess` fits. */
+export interface WireguardProcess {
+  pid: number;
+  stdout: ReadableStream<Uint8Array> | null | undefined;
+  stderr: ReadableStream<Uint8Array> | null | undefined;
+  exited: Promise<number>;
+  kill(): void;
+}
+
+export type SpawnWireguard = (command: string[], options: { env: NodeJS.ProcessEnv }) => WireguardProcess;
+
+const spawnWireguard: SpawnWireguard = (command, options) =>
+  Bun.spawn(command, { stdout: "pipe", stderr: "pipe", env: options.env }) as unknown as WireguardProcess;
 
 /** Starts the userspace WireGuard implementation unless it is already running. */
 export async function ensureWireguard(options: {
@@ -353,6 +418,8 @@ export async function ensureWireguard(options: {
   socketPath?: string;
   binary: string;
   platform?: NodeJS.Platform;
+  /** Injectable so a test can stand in for the process. */
+  spawn?: SpawnWireguard;
   log?: (message: string) => void;
 }): Promise<WireguardHandle> {
   const log = options.log ?? noop;
@@ -394,20 +461,20 @@ export async function ensureWireguard(options: {
 
   const argument = dynamic ? "utun" : options.interfaceName;
   log(`starting ${options.binary} ${argument}`);
-  const proc = Bun.spawn(dynamic ? [options.binary, "-f", argument] : [options.binary, argument], {
-    stdout: "pipe",
-    stderr: "pipe",
-    env: dynamic ? { ...process.env, WG_TUN_NAME_FILE: nameFile } : process.env,
-  });
+  const proc = (options.spawn ?? spawnWireguard)(
+    dynamic ? [options.binary, "-f", argument] : [options.binary, argument],
+    { env: dynamic ? { ...process.env, WG_TUN_NAME_FILE: nameFile } : process.env },
+  );
 
   // Piped rather than inherited, so a failure can say what it said. The
   // reading never stops on its own where wireguard-go forks and the child
   // keeps the pipe -- which is why nothing waits on these two except the
   // paths that are about to throw.
   const said: string[] = [];
+  const problems: string[] = [];
   const spoke = Promise.all([
-    watchOutput(proc.stdout as ReadableStream<Uint8Array>, log, said),
-    watchOutput(proc.stderr as ReadableStream<Uint8Array>, log, said),
+    watchOutput(proc.stdout, log, said, 10, problems),
+    watchOutput(proc.stderr, log, said, 10, problems),
   ]);
   /**
    * What it said, once it has finished saying it.
@@ -416,9 +483,9 @@ export async function ensureWireguard(options: {
    * on Linux wireguard-go forks, and a child that outlives a failed parent
    * would keep this waiting forever for a message that is already complete.
    */
-  const complaint = async (): Promise<string> => {
+  const complaint = async (code: number): Promise<string> => {
     await Promise.race([spoke, Bun.sleep(500)]);
-    return said.length > 0 ? `: ${said.join("; ")}` : "";
+    return describeEnd(said, problems, code, platform);
   };
 
   // Without -f the process we spawned exits with 0 once its child owns the
@@ -427,23 +494,30 @@ export async function ensureWireguard(options: {
   if (!foreground) {
     const exited = await Promise.race([proc.exited, waitForSocket(runningSocket).then(() => null)]);
     if (exited !== null && exited !== 0) {
-      throw new Error(`${options.binary} exited with code ${exited}${await complaint()}`);
+      throw new Error(`${options.binary} exited with code ${exited}${await complaint(exited)}`);
     }
     await waitForSocket(runningSocket);
     return { interfaceName: options.interfaceName, socketPath: runningSocket };
   }
 
+  // Set before we end the process ourselves, so that its exit code is not
+  // read as a crash: on Windows ending it from here is exit code 1.
+  let endedByUs = false;
+  let ready = false;
   const died = proc.exited.then(async (code): Promise<never> => {
-    const output = await complaint();
+    if (endedByUs) throw new Error(`${options.binary} was ended by this client (exit code ${code})`);
+    const output = await complaint(code);
     throw new Error(
       code === 0
-        ? `${options.binary} exited before the interface was ready${output}`
-        : `${options.binary} exited with code ${code}${output}`,
+        ? `${options.binary} exited ${ready ? "after" : "before"} the interface was ready${output}`
+        : `${options.binary} exited with code ${code}${ready ? " after the tunnel was up" : ""}${output}`,
     );
   });
   // Once the tunnel is up nothing waits on this any more, and an unobserved
-  // rejection would take the client down with the WireGuard process.
-  died.catch((err: Error) => log(err.message));
+  // rejection would take the client down with the WireGuard process. It is
+  // handed on instead (`exited`): a tunnel whose process is gone is not up.
+  // The tunnel says what it means, since only it knows whether it was stopped.
+  const lost = died.catch((err: Error) => err);
 
   try {
     // Only macOS has to be told what its interface ended up being called; on
@@ -457,12 +531,14 @@ export async function ensureWireguard(options: {
 
     const socketPath = options.socketPath ?? defaultSocketPath(interfaceName, platform);
     await Promise.race([waitForSocket(socketPath), died]);
-    return { interfaceName, socketPath };
+    ready = true;
+    return { interfaceName, socketPath, exited: lost };
   } catch (error) {
     // The interface lives exactly as long as the process holding it, and until
     // we get here nothing else knows this one exists. Letting it run would
     // leave an interface behind that no `wave down` can find, every failed
     // attempt adding another.
+    endedByUs = true;
     proc.kill();
     throw error;
   }
@@ -669,6 +745,31 @@ export class Tunnel {
   /** False once {@link stop} has been asked for. */
   isRunning(): boolean {
     return !this.stopped;
+  }
+
+  /** Why WireGuard's process is gone while this tunnel was meant to run, if it is. */
+  private lost?: string;
+
+  lostReason(): string | undefined {
+    return this.lost;
+  }
+
+  /**
+   * Watches the process that owns the interface. When it ends without this
+   * tunnel having been stopped, the tunnel is dead -- no peer, no route, no
+   * name works -- and must not go on reporting "connected" on the strength of
+   * a control connection that is still up.
+   */
+  watchWireguard(exited: Promise<Error>, onLost?: (message: string, tunnel: Tunnel) => void): void {
+    void exited.then((error) => {
+      if (this.stopped) {
+        this.log(`WireGuard process of ${this.linkName} ended after the tunnel was stopped`);
+        return;
+      }
+      this.lost = error.message;
+      this.log(`tunnel ${this.linkName} is down: ${error.message}`);
+      onLost?.(error.message, this);
+    });
   }
 
   /** Whether the gate of this tunnel's interface is still this tunnel's to touch. */
@@ -1530,6 +1631,7 @@ export class Tunnel {
 
   private async shutDown(): Promise<void> {
     this.stopped = true;
+    this.log(`stopping ${this.linkName}`);
     this.retryFilter(false);
     const deadline = Date.now() + this.stopDeadlineMs;
     // A netmap still being written would open the gate again behind our back.
@@ -1830,6 +1932,12 @@ async function start(
     onConnected: options.onControlConnected,
     onNetmap: async (next) => {
       if (!tunnel) return;
+      // Not "0 peer(s)": a tunnel that is stopping applies nothing, and a log
+      // that says so reads as a netmap without peers.
+      if (!tunnel.isRunning()) {
+        log(`netmap v${next.version}: not applied, the tunnel is stopping`);
+        return;
+      }
       const startedAt = Date.now();
       const result = await tunnel.apply(next);
       const appliedIn = Date.now() - startedAt;
@@ -1858,6 +1966,7 @@ async function start(
     options.dns ?? true,
   );
   started.tunnel = tunnel;
+  if (wireguard.exited) tunnel.watchWireguard(wireguard.exited, options.onTunnelLost);
   await tunnel.apply(netmap);
   log(
     `${wireguard.interfaceName} up as ${netmap.self.ipv4} (${netmap.self.dnsName}), ` +
