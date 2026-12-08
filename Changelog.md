@@ -8,6 +8,39 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.23.0 (08.12.2026)
+
+*Stabile Version – enthält alles aus v0.23.0-develop.1 bis develop.13.*
+
+### Neue Funktionen (gegenüber v0.22.1)
+
+- **Post-Quanten-sicherer Schlüsseltausch im Tunnel:** Zwei Geräte mit aktuellem wave tauschen ihre Tunnelschlüssel hybrid aus, zusätzlich zum bisherigen Verfahren mit ML-KEM-768. Aufgezeichneter Verkehr lässt sich damit auch mit einem künftigen Quantenrechner nicht nachträglich entschlüsseln. Der Server schaltet das je Gerätepaar ein, sobald beide es können; Geräte mit älterem wave bleiben erreichbar. `wave status`, das Tray-Fenster und die Geräteliste im Browser zeigen „Post-Quanten“, wo es gilt. Betreiber können es mit `WAVE_PQ_HANDSHAKE=off` abschalten. *(seit develop.11)*
+- **Betreiber-API für externe Provisioner (Server-Token):** Ein externer Dienst legt unter `/api/v1/server/…` je Abo ein Wave an, stellt Connector-Schlüssel und Service-Token aus, pausiert, setzt fort und löscht. Tokens erzeugt `wave-admin server-token`. Die API ist standardmäßig zu: nur Adressen aus `SERVER_API_ALLOWED_CIDRS` erreichen sie. Beschreibung: `docs/MANAGEMENT-API.md`. *(seit develop.1)*
+- **Einladung wird bei Gerätefreigabe und erstem Login berücksichtigt:** Wer eingeladen ist, muss den Einladungslink nicht mehr öffnen. Beim ersten Login wird eine offene Einladung für die verifizierte Adresse angenommen; bei der Gerätefreigabe steht sie zur Auswahl und wird mit dem Absenden angenommen. *(seit develop.2, Auswahl statt Automatik seit develop.13)*
+
+### Sicherheit
+
+- **Ein Control-Server kann Geräte nicht mehr umleiten:** Ein Gerät nimmt aus der Netzkarte nur einzelne private Adressen an, die nicht im eigenen lokalen Netz liegen, und leitet nur Namen der Wave-Zone an den Wave-Resolver. Ein kompromittierter Server kann weder fremde Domains noch den eigenen Router oder öffentliche Adressen in den Tunnel ziehen.
+- **Schlüssel eines anderen Geräts werden abgelehnt:** Ein Gerät kann sich nicht mit dem WireGuard- oder Disco-Schlüssel eines anderen registrieren und es so unerreichbar machen.
+- **Schutz vor Überlastung:** Meldungen eines Geräts, die eine neue Netzkarte für den ganzen Wave auslösen, sind begrenzt. Das Relay begrenzt Verbindungen und Durchsatz, und mehrere Speicher des Servers wachsen nicht mehr unbegrenzt.
+- **Robuster gegen gefälschte Pakete:** Wiederholte oder präparierte Pakete legen auf einem Gerät keine dauerhaften Pfade mehr an und bringen es nicht dazu, Tausende fremde Adressen anzusprechen.
+
+### Fehlerbehebungen
+
+- **Connector:** Der Pod meldet sich im Dienst selbst mit dem Pre-Auth-Key an (`wave daemon --join <url>`), ohne Start-Hook. Weitergeleitete Dienste bleiben nach einem Neustart erreichbar, Dienste werden nach jeder Anmeldung und jedem Wiederverbinden erneut gemeldet, und der Pod gilt erst als bereit, wenn Tunnel, Steuerverbindung und Weiterleitung stehen. *(develop.9, develop.10)*
+- **Ein belegter Dienstname blockiert nicht mehr alle Dienste:** Die übrigen Dienste eines Connectors werden trotzdem veröffentlicht; der Konflikt steht im Log. *(develop.13)*
+- **Linux:** Der Tunnel kommt beim ersten Start zuverlässig hoch, auch wenn `ip` eine Adresse als schon vergeben oder eine Route als schon entfernt meldet. *(develop.8)*
+- **Windows:** Die Verbindung kommt nach `wave login` zustande, `wave` ist nach der Installation in jeder neuen Shell aufrufbar, und endet `wireguard.exe`, zeigt `wave status` die Wave als fehlgeschlagen samt Grund. *(develop.5 bis develop.7)*
+- **Registrierung:** Der Link aus der Bestätigungsmail lässt sich im Browser wieder bestätigen. *(develop.4)*
+
+### Hinweise
+
+- Die Release-Archive, Container-Images und Apps bringen eine eigene Fassung von wireguard-go mit. Wer wireguard-go selbst installiert, behält den bisherigen Schlüsseltausch; `scripts/install-wireguard-go.sh` baut die passende Fassung.
+- Ein Wave, dessen Adressen im selben Netz liegen wie das lokale Netz eines Geräts (Masken von /16 bis /31), verliert auf diesem Gerät die betroffenen Peers; das Log nennt sie als „not a wave address“.
+- Über das Relay ist der Durchsatz je Gerät standardmäßig auf 16 MiB pro Sekunde begrenzt (`WAVE_RELAY_BYTES_PER_SECOND`).
+
+---
+
 ## 🔬 Development v0.23.0-develop.13 (08.12.2026)
 
 ### Sicherheit
