@@ -248,8 +248,15 @@ jobs:
           WAVE_UPLOAD_KEY_PASSWORD: ${{ secrets.WAVE_UPLOAD_KEY_PASSWORD }}
         run: |
           ./gradlew --no-daemon :app:bundleRelease
-          # -strict: an unsigned or half-signed bundle fails here, not at Play.
-          jarsigner -verify -strict app/build/outputs/bundle/release/app-release.aab
+          # An unsigned bundle, or one signed with another key, fails here, not
+          # at Play. Not -strict: an upload key is self-signed by design, and
+          # -strict refuses every self-signed certificate.
+          aab=app/build/outputs/bundle/release/app-release.aab
+          grep -q '^jar verified' <(jarsigner -verify "$aab" 2>&1) || { echo "::error::the bundle is not signed"; exit 1; }
+          want=$(keytool -list -v -keystore "$WAVE_UPLOAD_KEYSTORE" -storepass:env WAVE_UPLOAD_KEYSTORE_PASSWORD -alias "$WAVE_UPLOAD_KEY_ALIAS" | awk '/SHA256:/{print $2; exit}')
+          got=$(keytool -printcert -jarfile "$aab" | awk '/SHA256:/{print $2; exit}')
+          [[ -n "$want" && "$want" == "$got" ]] || { echo "::error::the bundle is not signed with the upload key"; exit 1; }
+          echo "signed with the upload key, SHA-256 $got"
           cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/wave-mesh-${GITHUB_SHA::7}-vc${WAVE_VERSION_CODE}.aab"
 
       - name: Remove the key file
