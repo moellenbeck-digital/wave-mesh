@@ -8,6 +8,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.23.0-develop.12 (08.12.2026)
+
+### Fehlerbehebungen
+
+- **Client-Downloads für develop.11 nachgeliefert:** v0.23.0-develop.11 erschien ohne Client-Archive, weil der Release-Bau die Lizenzdatei von wireguard-go nicht fand. Dieses Release enthält dieselben Änderungen und dazu die Archive für Linux, macOS und Windows.
+
+---
+
 ## 🔬 Development v0.23.0-develop.11 (08.12.2026)
 
 ### Neue Funktionen
