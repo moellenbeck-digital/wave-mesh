@@ -8,6 +8,29 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.23.0-develop.13 (08.12.2026)
+
+### Sicherheit
+
+- **Post-Quanten-Handshake gilt ab dem Umschalten:** Stellt der Server ein laufendes Gerätepaar auf den hybriden Schlüsseltausch um, beginnt die Verbindung sofort neu. Bisher lief sie bis zu drei Minuten mit den alten Schlüsseln weiter, während die Anzeige schon „Post-Quanten“ sagte.
+- **Verpasste Umstellung wird nachgeholt:** Ein Gerät, das die Umstellung eines Paares nicht mitbekommen hat, erhält sie mit dem nächsten Herzschlag. Vorher konnte ein solches Paar ohne Verbindung bleiben.
+- **Ein Control-Server kann Geräte nicht mehr umleiten:** Ein Gerät nimmt aus der Netzkarte nur noch einzelne private Adressen an, die nicht im eigenen lokalen Netz liegen, und leitet nur Namen der Wave-Zone an den Wave-Resolver. Ein kompromittierter Server kann damit weder fremde Domains noch den eigenen Router oder öffentliche Adressen in den Tunnel ziehen.
+- **Schlüssel eines anderen Geräts werden abgelehnt:** Ein Gerät kann sich nicht mehr mit dem WireGuard- oder Disco-Schlüssel eines anderen registrieren und es so unerreichbar machen.
+- **Einladung wird nicht mehr durch einen Link angenommen:** Wer einen Freigabelink öffnet, tritt dadurch keinem Wave mehr bei. Die Einladung wird als Auswahl angeboten und erst mit dem Absenden angenommen.
+- **Schutz vor Überlastung:** Meldungen eines Geräts, die eine neue Netzkarte für den ganzen Wave auslösen, sind begrenzt. Das Relay begrenzt Verbindungen und Durchsatz, und mehrere Speicher des Servers wachsen nicht mehr unbegrenzt.
+- **Robuster gegen gefälschte Pakete:** Wiederholte oder präparierte Pakete können auf einem Gerät keine dauerhaften Pfade mehr anlegen und es nicht dazu bringen, Tausende fremde Adressen anzusprechen.
+
+### Fehlerbehebungen
+
+- **Ein belegter Dienstname blockiert nicht mehr alle Dienste:** Meldet ein Connector einen Namen, den schon ein Gerät trägt, werden die übrigen Dienste trotzdem veröffentlicht; der Konflikt steht im Log.
+
+### Hinweise
+
+- Ein Wave, dessen Adressen im selben Netz liegen wie das lokale Netz eines Geräts (Masken von /16 bis /31), verliert auf diesem Gerät die betroffenen Peers; das Log nennt sie als „not a wave address“.
+- Über das Relay ist der Durchsatz je Gerät standardmäßig auf 16 MiB pro Sekunde begrenzt (`WAVE_RELAY_BYTES_PER_SECOND`).
+
+---
+
 ## 🔬 Development v0.23.0-develop.12 (08.12.2026)
 
 ### Fehlerbehebungen
