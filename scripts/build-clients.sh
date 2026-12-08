@@ -92,11 +92,16 @@ build_wireguard_go() { # <goos> <goarch> <outfile>
 }
 
 # Asks the module rather than assuming a path: the licence lives in the module
-# cache under the fork's name, and on a fresh runner nothing has put it there
-# yet -- `go list` downloads it. Getting this order wrong only fails on a cold
-# machine.
+# cache under the fork's name. `go list -m` alone does not download -- on a
+# fresh runner its Dir is empty and the copy reads /LICENSE, which is exactly
+# how v0.23.0-develop.11 failed -- so download first; a warm cache makes it a
+# no-op.
 wireguard_go_license() {
-  echo "$(cd "$WIREGUARD_GO_MODULE" && go list -m -f '{{.Dir}}' golang.zx2c4.com/wireguard)/LICENSE"
+  (cd "$WIREGUARD_GO_MODULE" && go mod download golang.zx2c4.com/wireguard) >&2
+  local dir
+  dir=$(cd "$WIREGUARD_GO_MODULE" && go list -m -f '{{.Dir}}' golang.zx2c4.com/wireguard)
+  [[ -n "$dir" && -f "$dir/LICENSE" ]] || { echo "wireguard-go licence not found (module dir: '${dir}')" >&2; return 1; }
+  echo "$dir/LICENSE"
 }
 
 # Wintun ships as signed prebuilt DLLs and says so: they are "the only
