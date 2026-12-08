@@ -5,6 +5,7 @@ import {
   DEFAULT_SOCKET_PATH,
   encodeMessage,
   LineReader,
+  MAX_RESPONSE_LINE,
   type Request,
   Response,
   type Status,
@@ -36,7 +37,7 @@ export class DaemonClient {
   private openingWatch?: Promise<void>;
   private subscriber?: (status: Status) => void;
   private watcher?: (status: Status) => void;
-  private readonly reader = new LineReader();
+  private readonly reader = new LineReader(MAX_RESPONSE_LINE);
 
   private constructor(
     private readonly socket: Socket,
@@ -84,7 +85,14 @@ export class DaemonClient {
   }
 
   private onData(chunk: string): void {
-    for (const line of this.reader.push(chunk)) {
+    const lines = this.reader.push(chunk);
+    // Whatever is on the other end, it is not a daemon of ours; retiring the
+    // socket is what keeps it from growing this process (see LineReader).
+    if (this.reader.overflowed) {
+      this.fail(new Error("the daemon sent a line too long to be a response"));
+      return;
+    }
+    for (const line of lines) {
       let value: unknown;
       try {
         value = JSON.parse(line);

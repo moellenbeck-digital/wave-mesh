@@ -35,6 +35,7 @@ import type { Config } from "./env.ts";
 import { localeOf } from "./i18n.ts";
 import { createSmtpMailer, type Mailer } from "./mail.ts";
 import { isWithin } from "./net/addressing.ts";
+import type { NodeChangeLimiter } from "./net/node-changes.ts";
 import { clientAddress, forwardedClient, peerAddress } from "./net/peer.ts";
 import { sameOrigin } from "./net/same-origin.ts";
 import type { SigningKey } from "./netmap/build.ts";
@@ -91,6 +92,8 @@ export interface AppDeps {
   apiRateLimit?: TokenRateLimit;
   /** Rate limit of the operator API per server token (ticket #201). Only the tests replace it. */
   serverApiRateLimit?: TokenRateLimit;
+  /** How often one node may make its wave rebuild netmaps. Only the tests replace it. */
+  nodeChanges?: NodeChangeLimiter;
   /** Where an operator API request came from; tests have no socket. Only the tests replace it. */
   serverApiClientOf?: (c: Context) => string | undefined;
   /**
@@ -127,6 +130,7 @@ export function createApp({
   apiRateLimit,
   serverApiRateLimit,
   serverApiClientOf,
+  nodeChanges,
   mailer: givenMailer,
   signupThrottles,
   resetThrottles,
@@ -206,6 +210,7 @@ export function createApp({
   );
 
   const hub = new NetmapHub(db, signingKey, config.relays, config.sharedPier?.domain, config.pqHandshake);
+  if (nodeChanges) hub.changes = nodeChanges;
   app.route("/", accountRoutes({ db, hub, config, dnsFetch }));
   // The same events, told to the other audience: nodes get a signed netmap,
   // browsers get the device list they are rendering.

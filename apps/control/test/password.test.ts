@@ -129,6 +129,28 @@ describe("throttle", () => {
     expect(throttle.blocked("a@b.c", "1.2.3.4")).toBe(false);
   });
 
+  test("entries whose window is over are evicted, not kept for the life of the process", () => {
+    let now = 0;
+    const throttle = new LoginThrottle(3, 1000, () => now);
+    // Nobody asks again about an address that was guessed once.
+    for (let i = 0; i < 500; i++) throttle.fail(`guess-${i}@example.com`, "1.2.3.4");
+    expect(throttle.size).toBe(500);
+    now = 1001;
+    throttle.fail("next@example.com", "1.2.3.4");
+    expect(throttle.size).toBe(1);
+  });
+
+  test("a key of any length is held as a short one, and still counted", () => {
+    const throttle = new LoginThrottle(2, 1000, () => 0);
+    const huge = `${"a".repeat(1_000_000)}@example.com`;
+    throttle.fail(huge, "1.2.3.4");
+    throttle.fail(huge, "1.2.3.4");
+    expect(throttle.blocked(huge, "1.2.3.4")).toBe(true);
+    expect(throttle.blocked(`${"b".repeat(1_000_000)}@example.com`, "1.2.3.4")).toBe(false);
+    const held = (throttle as unknown as { attempts: Map<string, unknown> }).attempts;
+    expect([...held.keys()].every((key) => key.length < 600)).toBe(true);
+  });
+
   test("counts per address and source, not globally", () => {
     const throttle = new LoginThrottle(2, 1000, () => 0);
     throttle.fail("a@b.c", "1.2.3.4");

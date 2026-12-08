@@ -45,6 +45,11 @@ export interface PathState {
   viaRelay: boolean;
   /** Discovered from an inbound packet rather than announced by the peer. */
   learned: boolean;
+  /**
+   * Since when a learned path has been waiting for a pong to one of our own
+   * pings. Unset once one arrived; set again when the path stops answering.
+   */
+  unconfirmedSince?: number;
   /** When the last probe went out; the cadence runs from here (see probeDue). */
   lastPingAt?: number;
   lastPongAt?: number;
@@ -204,6 +209,34 @@ const SWITCH_MARGIN_MS = 10;
  * time is not noise between two smoothed averages; it is a different path.
  */
 const SWITCH_RATIO = 0.5;
+/**
+ * How long a path learned from an inbound packet may go without answering one
+ * of our own pings before it is dropped.
+ *
+ * A disco packet carries neither counter nor timestamp, so a captured ping can
+ * be replayed from any source address and still decrypts. All such a packet
+ * proves is that the peer once sent it -- not that the peer is at the address
+ * it now claims to come from. A pong to a ping of ours does prove that: the
+ * txid is fresh, and a replay cannot produce it. So a learned path is on
+ * probation until then. Kept for ever, replays grew the path list without
+ * bound, each entry a log line and a probe every three seconds.
+ */
+export const LEARNED_UNCONFIRMED_MS = PATH_TIMEOUT_MS;
+/**
+ * How many learned paths a peer may have on probation at once; past it the
+ * oldest goes. A peer that roams has one new address, a peer behind a NAT that
+ * maps per destination perhaps a few.
+ */
+export const MAX_UNCONFIRMED_LEARNED = 8;
+/**
+ * How many direct paths one peer may have in all.
+ *
+ * The server keeps at most eight candidates of each kind, so a netmap names
+ * a couple of dozen at most. A call-me-maybe comes from the peer itself and
+ * is bounded by nothing but this: without it a member of the wave could have
+ * us probe thousands of addresses of its choosing, four times a second.
+ */
+export const MAX_PEER_PATHS = 32;
 /** How many paths a single WireGuard packet may be sprayed to while probing. */
 const MAX_SPRAY = 8;
 /**
@@ -376,6 +409,12 @@ export class MagicSock {
   private readonly inflight = new Map<string, { peer: Peer; path: PathState; sentAt: number }>();
   private readonly pendingStun = new Map<string, (mapped: Mapped) => void>();
   private readonly reflexive = new Map<string, SeenAddress>();
+  /** The addresses (without port) a STUN server said are ours, and when. */
+  private readonly stunIps = new Map<string, number>();
+  /** Exactly what a STUN server reported, port included. */
+  private readonly stunSeen = new Set<string>();
+  /** What each peer currently says it sees us as; one claim per peer. */
+  private readonly vouched = new Map<string, { address: string; at: number }>();
   private stunServers: Endpoint[];
   private probingEnabled = false;
   private probeTimer?: ReturnType<typeof setInterval>;
@@ -432,7 +471,16 @@ export class MagicSock {
     return Bun.udpSocket({
       port,
       socket: {
-        data: (_socket, data, from, address) => this.onWirePacket(data, { ip: address, port: from }),
+        // Everything arriving here is unauthenticated until a parser says
+        // otherwise, and an exception out of this callback is an uncaught one:
+        // a single malformed datagram from anywhere would end the daemon.
+        data: (_socket, data, from, address) => {
+          try {
+            this.onWirePacket(data, { ip: address, port: from });
+          } catch (error) {
+            this.noteIgnored("packet", error);
+          }
+        },
         // Probing candidates a peer published means regularly sending to
         // addresses that are unroutable from here. The resulting ICMP errors
         // come back on this socket and must not take the process down.
@@ -453,6 +501,9 @@ export class MagicSock {
   async rebind(): Promise<number> {
     const previous = this.socket;
     this.reflexive.clear();
+    this.stunIps.clear();
+    this.stunSeen.clear();
+    this.vouched.clear();
     this.socket = await this.bindPublic(0);
     previous?.close();
     this.log(`rebound to port ${this.socket.port}`);
@@ -513,8 +564,14 @@ export class MagicSock {
   setRelay(relay: RelayClient | undefined): void {
     this.relay = relay;
     if (!relay) return;
+    this.tellRelayPeers();
     for (const peer of this.peers.values()) this.ensureRelayPath(peer);
     void this.probe();
+  }
+
+  /** The relay client refuses a relay that poses as one of these (see RelayClient). */
+  private tellRelayPeers(): void {
+    this.relay?.setPeerKeys([...this.peers.values()].map((peer) => peer.config.discoKey));
   }
 
   /** Feeds a packet that arrived through the relay. */
@@ -537,6 +594,7 @@ export class MagicSock {
       if (wanted.has(nodeKey)) continue;
       peer.loopback.close();
       this.peers.delete(nodeKey);
+      this.vouched.delete(nodeKey);
       for (const [address, owner] of this.byAddress) if (owner === peer) this.byAddress.delete(address);
     }
 
@@ -545,7 +603,7 @@ export class MagicSock {
       if (existing) {
         existing.config = config;
         this.forgetWithdrawn(existing, config.candidates);
-        this.mergeCandidates(existing, config.candidates, false);
+        this.mergeCandidates(existing, config.candidates);
         this.ensureRelayPath(existing);
         continue;
       }
@@ -559,13 +617,14 @@ export class MagicSock {
         joinedAt: this.now(),
       };
       this.peers.set(config.nodeKey, peer);
-      this.mergeCandidates(peer, config.candidates, false);
+      this.mergeCandidates(peer, config.candidates);
       this.ensureRelayPath(peer);
       this.log(
         `peer ${config.nodeKey.slice(0, 8)}: ${config.candidates.length} candidate(s) ` +
           `[${config.candidates.map(key).join(", ") || "none"}]`,
       );
     }
+    this.tellRelayPeers();
     await this.probe();
   }
 
@@ -590,7 +649,7 @@ export class MagicSock {
   punchNow(nodeKey: string, candidates: Endpoint[] = []): void {
     const peer = this.peers.get(nodeKey);
     if (!peer || !this.probingEnabled) return;
-    this.mergeCandidates(peer, candidates, false);
+    this.mergeCandidates(peer, candidates);
     peer.probingSince = this.now();
     void this.probePeer(peer);
   }
@@ -601,19 +660,72 @@ export class MagicSock {
       port: 0,
       socket: {
         // Anything WireGuard sends to this socket belongs to exactly one peer.
-        data: (_socket, data) => this.onWireguardPacket(nodeKey, data),
+        data: (_socket, data) => {
+          try {
+            this.onWireguardPacket(nodeKey, data);
+          } catch (error) {
+            this.noteIgnored("loopback packet", error);
+          }
+        },
         error: (_socket, error) => this.noteIgnored("loopback socket", error),
       },
     });
   }
 
-  private mergeCandidates(peer: Peer, candidates: Endpoint[], learned: boolean): void {
-    for (const endpoint of candidates) {
+  private mergeCandidates(peer: Peer, candidates: Endpoint[]): void {
+    // Capped twice: no single list is taken past the limit, and neither is
+    // the sum of many lists (see MAX_PEER_PATHS).
+    for (const endpoint of candidates.slice(0, MAX_PEER_PATHS)) {
       const address = key(endpoint);
       if (!peer.paths.has(address)) {
-        peer.paths.set(address, { key: address, endpoint, viaRelay: false, learned });
+        if (!this.makeRoom(peer)) continue;
+        peer.paths.set(address, { key: address, endpoint, viaRelay: false, learned: false });
       }
       this.claim(address, peer, false);
+    }
+  }
+
+  /**
+   * Whether the peer can take one more announced path, dropping one that is
+   * neither answering nor in the current netmap if it is full. What the netmap
+   * names and what answers is never dropped for something a peer merely said.
+   */
+  private makeRoom(peer: Peer): boolean {
+    let direct = 0;
+    for (const path of peer.paths.values()) if (!path.viaRelay && !path.learned) direct++;
+    if (direct < MAX_PEER_PATHS) return true;
+
+    const announced = new Set(peer.config.candidates.map(key));
+    const now = this.now();
+    for (const [address, path] of peer.paths) {
+      if (path.viaRelay || path.learned || announced.has(address)) continue;
+      if (path.lastPongAt !== undefined && now - path.lastPongAt <= PATH_TIMEOUT_MS) continue;
+      this.dropPath(peer, address);
+      return true;
+    }
+    return false;
+  }
+
+  private dropPath(peer: Peer, address: string): void {
+    peer.paths.delete(address);
+    if (peer.best === address) peer.best = undefined;
+    if (this.byAddress.get(address) === peer) this.byAddress.delete(address);
+  }
+
+  /**
+   * Drops learned paths whose probation ran out, and the oldest ones on
+   * probation beyond the limit (see LEARNED_UNCONFIRMED_MS).
+   */
+  private pruneLearned(peer: Peer, now: number): void {
+    const waiting: PathState[] = [];
+    for (const [address, path] of peer.paths) {
+      if (!path.learned || path.unconfirmedSince === undefined) continue;
+      if (now - path.unconfirmedSince > LEARNED_UNCONFIRMED_MS) this.dropPath(peer, address);
+      else waiting.push(path);
+    }
+    // A Map keeps insertion order, so the first ones are the oldest.
+    for (const path of waiting.slice(0, Math.max(0, waiting.length - MAX_UNCONFIRMED_LEARNED))) {
+      this.dropPath(peer, path.key);
     }
   }
 
@@ -649,7 +761,8 @@ export class MagicSock {
    * for a probe on every tick. A live one is kept: the netmap may lag behind
    * the traffic, and dropping the path that carries it would be a stall for
    * nothing; it goes with the next netmap once it has stopped answering.
-   * Learned paths are left alone, they come from authenticated traffic only.
+   * Learned paths are left alone here; they have their own probation (see
+   * pruneLearned).
    */
   private forgetWithdrawn(peer: Peer, announced: Endpoint[]): void {
     const wanted = new Set(announced.map(key));
@@ -657,9 +770,7 @@ export class MagicSock {
     for (const [address, path] of peer.paths) {
       if (path.viaRelay || path.learned || wanted.has(address)) continue;
       if (path.lastPongAt !== undefined && now - path.lastPongAt <= PATH_TIMEOUT_MS) continue;
-      peer.paths.delete(address);
-      if (peer.best === address) peer.best = undefined;
-      if (this.byAddress.get(address) === peer) this.byAddress.delete(address);
+      this.dropPath(peer, address);
     }
   }
 
@@ -727,14 +838,22 @@ export class MagicSock {
       const peer = this.peerForDisco(data);
       if (!peer) return;
 
-      // A packet that decrypts proves the sender holds the peer's disco key, so
-      // the address it came from is a usable path even if never announced.
+      // A packet that decrypts proves the peer's disco key sealed it, so the
+      // address it came from is worth trying even if never announced -- but
+      // only trying: the packet may be a replay from a forged source, so the
+      // path is on probation until it answers a ping of ours (see
+      // LEARNED_UNCONFIRMED_MS). It is logged then, not here, which is what
+      // keeps a replayed packet from writing a line per source address.
       const address = key(from);
       let path = peer.paths.get(address);
       if (!path) {
-        path = { key: address, endpoint: from, viaRelay: false, learned: true };
+        const now = this.now();
+        path = { key: address, endpoint: from, viaRelay: false, learned: true, unconfirmedSince: now };
         peer.paths.set(address, path);
-        this.log(`learned ${address} for ${peer.config.nodeKey.slice(0, 8)} from an inbound packet`);
+        this.pruneLearned(peer, now);
+        if (this.options.verbose) {
+          this.log(`trying ${address} for ${peer.config.nodeKey.slice(0, 8)}, seen on an inbound packet`);
+        }
       }
       this.claim(address, peer, false);
       this.onDiscoPacket(data, peer, path);
@@ -786,15 +905,20 @@ export class MagicSock {
       const sample = this.now() - pending.sentAt;
       pending.path.rttMs = smoothRtt(pending.path.rttMs, sample);
       pending.path.lastPongAt = this.now();
+      // A pong to our own txid is the one thing a replay cannot produce.
+      if (pending.path.learned && pending.path.unconfirmedSince !== undefined) {
+        pending.path.unconfirmedSince = undefined;
+        this.log(`learned ${pending.path.key} for ${peer.config.nodeKey.slice(0, 8)} from an inbound packet`);
+      }
       // Back from the very address it was sent to: that address is this peer's,
       // whoever else said it was theirs (see claim).
       if (path === pending.path && !path.viaRelay) this.claim(path.key, peer, true);
       this.selectBest(peer);
       // The peer tells us how it saw us; that is a candidate for our own list.
-      if (message.observed.port !== 0) this.rememberReflexive(message.observed);
+      if (message.observed.port !== 0) this.onObserved(peer, message.observed);
       return;
     }
-    this.mergeCandidates(peer, message.endpoints, false);
+    this.mergeCandidates(peer, message.endpoints);
   }
 
   private onWireguardPacket(nodeKey: string, data: Uint8Array): void {
@@ -830,6 +954,10 @@ export class MagicSock {
   // --- probing --------------------------------------------------------------
 
   private async probe(): Promise<void> {
+    // Before anything that can return early: a peer that is idle, or a socket
+    // not probing yet, confirms nothing, and replays would pile up meanwhile.
+    const now = this.now();
+    for (const peer of this.peers.values()) this.pruneLearned(peer, now);
     if (!this.probingEnabled) return;
     for (const peer of this.peers.values()) await this.probePeer(peer);
   }
@@ -863,6 +991,9 @@ export class MagicSock {
         path.rttMs = undefined;
         path.lastPongAt = undefined;
         if (peer.best === path.key) peer.best = undefined;
+        // A learned path that stopped answering is on probation again: the
+        // peer has moved on, and nothing else would ever take it off the list.
+        if (path.learned) path.unconfirmedSince = now;
       }
     }
     for (const [txid, pending] of this.inflight) {
@@ -884,6 +1015,39 @@ export class MagicSock {
 
   // --- local addresses ------------------------------------------------------
 
+  /**
+   * What a peer's pong says it saw us as.
+   *
+   * Taken on the peer's word it would be published as a candidate of ours to
+   * the whole wave: any member could name eight addresses of its choosing,
+   * have every other member probe them, and push our real ones off the list.
+   * So it only counts when something else agrees -- a STUN server has
+   * reported that IP as ours (the peer then only adds a port, which is what a
+   * pong is for behind a NAT that maps per destination), or a second peer
+   * names the very same address. And each peer has one say: a new claim
+   * withdraws its last one unless somebody else stands behind that.
+   */
+  private onObserved(peer: Peer, observed: Endpoint): void {
+    const now = this.now();
+    const address = key(observed);
+    const nodeKey = peer.config.nodeKey;
+    const fresh = (at: number) => now - at <= REFLEXIVE_TTL_MS;
+
+    const others = (wanted: string) =>
+      [...this.vouched].some(
+        ([who, claim]) => who !== nodeKey && claim.address === wanted && fresh(claim.at),
+      );
+
+    const previous = this.vouched.get(nodeKey);
+    if (previous && previous.address !== address && !this.stunSeen.has(previous.address)) {
+      if (!others(previous.address)) this.reflexive.delete(previous.address);
+    }
+    this.vouched.set(nodeKey, { address, at: now });
+
+    const stunAt = this.stunIps.get(observed.ip);
+    if ((stunAt !== undefined && fresh(stunAt)) || others(address)) this.rememberReflexive(observed);
+  }
+
   private rememberReflexive(mapped: Mapped): void {
     const now = this.now();
     const known = this.reflexive.get(key(mapped));
@@ -895,8 +1059,12 @@ export class MagicSock {
     // Pruned here as well, not only when read: the map would otherwise grow
     // by one entry a minute for as long as the process runs.
     for (const [address, entry] of this.reflexive) {
-      if (now - entry.seenAt > REFLEXIVE_TTL_MS) this.reflexive.delete(address);
+      if (now - entry.seenAt > REFLEXIVE_TTL_MS) {
+        this.reflexive.delete(address);
+        this.stunSeen.delete(address);
+      }
     }
+    for (const [ip, at] of this.stunIps) if (now - at > REFLEXIVE_TTL_MS) this.stunIps.delete(ip);
   }
 
   /** Asks every configured STUN server how this socket looks from outside. */
@@ -905,7 +1073,11 @@ export class MagicSock {
   ): Promise<{ mapped: Mapped[]; mapping: ReturnType<typeof classifyMapping> }> {
     const results = await Promise.all(this.stunServers.map((server) => this.stunQuery(server, timeoutMs)));
     const mapped = results.filter((m): m is Mapped => m !== null);
-    for (const entry of mapped) this.rememberReflexive(entry);
+    for (const entry of mapped) {
+      this.stunIps.set(entry.ip, this.now());
+      this.stunSeen.add(key(entry));
+      this.rememberReflexive(entry);
+    }
     return { mapped, mapping: classifyMapping(mapped) };
   }
 

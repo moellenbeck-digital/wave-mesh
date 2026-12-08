@@ -135,7 +135,7 @@ const memberships = async (email: string) => {
 const auditOf = async (waveId: string) => (await listAudit(db, waveId, 50)).map((e) => e);
 
 describe("device approval", () => {
-  test("one open invitation is taken when the link is opened, and the device goes into that wave", async () => {
+  test("one open invitation is offered when the link is opened and taken when the form is sent", async () => {
     const owner = await ownerWave("robin@example.com");
     // Signed in before the invitation was written, so only the device approval can take it.
     const { jar: ada } = await login("ada@example.com");
@@ -145,11 +145,16 @@ describe("device approval", () => {
     const device = await register("laptop");
     const shown = await openLink(device.path, ada);
     expect(shown.status).toBe(200);
+    // The form names the wave, and that is all the GET did: opening a link
+    // must not make anyone a member of anything.
+    expect(await shown.text()).toContain(`value="${owner.wave.id}"`);
     expect(await db.select().from(nodes)).toHaveLength(0);
+    expect(await memberships("ada@example.com")).toEqual([]);
+    expect(await invitesFor(db, "ada@example.com")).toHaveLength(1);
 
-    // The invitation was taken without /join, and the wave is now the one the form offers.
-    expect(await memberships("ada@example.com")).toEqual([{ waveId: owner.wave.id, role: "admin" }]);
+    // The invitation is taken without /join by the POST, and the device goes into that wave.
     expect((await approve(device.id, ada)).status).toBe(200);
+    expect(await memberships("ada@example.com")).toEqual([{ waveId: owner.wave.id, role: "admin" }]);
     const [node] = await db.select().from(nodes);
     expect(node?.waveId).toBe(owner.wave.id);
 
@@ -159,7 +164,28 @@ describe("device approval", () => {
     expect(await invitesFor(db, "ada@example.com")).toHaveLength(0);
   });
 
-  test("two invitations: only the wave of the hint is taken, none without it", async () => {
+  test("a link with a wave of somebody's choosing joins nothing by being followed", async () => {
+    // The attack: the request id costs a `wave login` and nothing else, the
+    // `wave` parameter is free text, and SameSite=Lax sends the session along
+    // on a top-level GET. Followed by an invited person, the link used to make
+    // them a member of the wave it named.
+    const x = await ownerWave("robin@example.com");
+    const mallory = await ownerWave("mallory@example.com");
+    const { jar: ada } = await login("ada@example.com");
+    await invite(x.wave.id, "ada@example.com", x.userId);
+    await invite(mallory.wave.id, "ada@example.com", mallory.userId, "admin");
+
+    const device = await register("theirs");
+    const shown = await openLink(`${device.path}&wave=${mallory.wave.id}`, ada);
+    expect(shown.status).toBe(200);
+    expect(await memberships("ada@example.com")).toEqual([]);
+    expect(await invitesFor(db, "ada@example.com")).toHaveLength(2);
+    expect(await auditOf(mallory.wave.id)).not.toContainEqual(
+      expect.objectContaining({ action: "invite.accept" }),
+    );
+  });
+
+  test("two invitations: both are offered, the one that is picked is taken", async () => {
     const x = await ownerWave("robin@example.com");
     const y = await ownerWave("grace@example.com");
     // Both invited before Ada ever signs in would be taken by no login (two open); sign in first.
@@ -167,54 +193,54 @@ describe("device approval", () => {
     await invite(x.wave.id, "ada@example.com", x.userId);
     await invite(y.wave.id, "ada@example.com", y.userId);
 
-    const withoutHint = await register("one");
-    await openLink(withoutHint.path, ada);
-    expect(await memberships("ada@example.com")).toEqual([]);
-    expect(await invitesFor(db, "ada@example.com")).toHaveLength(2);
+    const device = await register("one");
+    const page = await (await openLink(`${device.path}&wave=${x.wave.id}`, ada)).text();
+    expect(page).toContain(`value="${x.wave.id}" required checked`);
+    expect(page).toContain(`value="${y.wave.id}" required`);
 
-    const withHint = await register("two");
-    await openLink(`${withHint.path}&wave=${x.wave.id}`, ada);
+    // Nothing picked and no wave yet: with two open there is nothing that is
+    // not a choice, so none is taken and the device goes nowhere.
+    const unpicked = await approve(device.id, ada);
+    expect(unpicked.status).toBeLessThan(400);
+    expect(await memberships("ada@example.com")).toEqual([]);
+    expect(await db.select().from(nodes)).toHaveLength(0);
+
+    expect((await approve(device.id, ada, x.wave.id)).status).toBe(200);
     expect((await memberships("ada@example.com")).map((m) => m.waveId)).toEqual([x.wave.id]);
     const left = await invitesFor(db, "ada@example.com");
     expect(left.map((i) => i.waveId)).toEqual([y.wave.id]);
   });
 
-  test("a hint for another wave leaves a single open invitation alone", async () => {
+  test("a wave picked without an invitation for it takes none", async () => {
     const x = await ownerWave("robin@example.com");
+    const other = await ownerWave("grace@example.com");
     const { jar: ada } = await login("ada@example.com");
     await invite(x.wave.id, "ada@example.com", x.userId);
 
     const device = await register("laptop");
-    await openLink(`${device.path}&wave=wv_other`, ada);
+    await approve(device.id, ada, other.wave.id);
+    await approve(device.id, ada, "wv_unknown");
     expect(await memberships("ada@example.com")).toEqual([]);
     expect(await invitesFor(db, "ada@example.com")).toHaveLength(1);
-
-    // Without a hint, or with the matching one, the single invitation is taken.
-    await openLink(`${(await register("two")).path}&wave=${x.wave.id}`, ada);
-    expect((await memberships("ada@example.com")).map((m) => m.waveId)).toEqual([x.wave.id]);
+    expect(await db.select().from(nodes)).toHaveLength(0);
   });
 
-  test("without a hint the single open invitation is taken", async () => {
+  test("a member of one wave is offered the invitation to another, and keeps it unless picked", async () => {
     const x = await ownerWave("robin@example.com");
-    const { jar: ada } = await login("ada@example.com");
+    const ada = await ownerWave("ada@example.com");
     await invite(x.wave.id, "ada@example.com", x.userId);
-    await openLink((await register("laptop")).path, ada);
-    expect((await memberships("ada@example.com")).map((m) => m.waveId)).toEqual([x.wave.id]);
-  });
-
-  test("a hint for a wave without an invitation takes nothing when there are several", async () => {
-    const x = await ownerWave("robin@example.com");
-    const y = await ownerWave("grace@example.com");
-    const { jar: ada } = await login("ada@example.com");
-    await invite(x.wave.id, "ada@example.com", x.userId);
-    await invite(y.wave.id, "ada@example.com", y.userId);
 
     const device = await register("laptop");
-    await openLink(`${device.path}&wave=wv_unknown`, ada);
-    expect(await memberships("ada@example.com")).toEqual([]);
+    const page = await (await openLink(device.path, ada.jar)).text();
+    expect(page).toContain(`value="${ada.wave.id}"`);
+    expect(page).toContain(`value="${x.wave.id}"`);
+
+    expect((await approve(device.id, ada.jar, ada.wave.id)).status).toBe(200);
+    expect((await memberships("ada@example.com")).map((m) => m.waveId)).toEqual([ada.wave.id]);
+    expect(await invitesFor(db, "ada@example.com")).toHaveLength(1);
   });
 
-  test("an unverified account or another address takes nothing", async () => {
+  test("an unverified account or another address is offered and given nothing", async () => {
     const owner = await ownerWave("robin@example.com");
     const { jar: ada } = await login("ada@example.com");
     const adaId = (await me(ada)).user.id;
@@ -222,8 +248,12 @@ describe("device approval", () => {
     const { jar: eve } = await login("eve@example.com");
 
     await db.update(users).set({ emailVerified: false }).where(eq(users.id, adaId));
-    await openLink((await register("one")).path, ada);
-    await openLink((await register("two")).path, eve);
+    const one = await register("one");
+    const two = await register("two");
+    await openLink(one.path, ada);
+    await approve(one.id, ada, owner.wave.id);
+    await openLink(two.path, eve);
+    await approve(two.id, eve, owner.wave.id);
 
     expect(await memberships("ada@example.com")).toEqual([]);
     expect(await memberships("eve@example.com")).toEqual([]);
@@ -252,7 +282,7 @@ describe("device approval", () => {
     const { jar: ada } = await login("ada@example.com");
     await invite(owner.wave.id, "ada@example.com", owner.userId, "admin");
 
-    await openLink((await register("laptop")).path, ada);
+    await approve((await register("laptop")).id, ada);
 
     const log = await auditOf(owner.wave.id);
     const accepted = log.find((e) => e.action === "invite.accept");
@@ -274,16 +304,29 @@ describe("device approval", () => {
 
     const device = await register("laptop");
     await openLink(device.path, ada);
-    expect((await memberships("ada@example.com")).map((m) => m.waveId)).toEqual([owner.wave.id]);
-
     const refused = await approve(device.id, ada);
     expect(refused.status).toBe(403);
+    expect((await memberships("ada@example.com")).map((m) => m.waveId)).toEqual([owner.wave.id]);
     expect(await db.select().from(nodes)).toHaveLength(0);
 
     // Two seats: the owner and the invitee. The acceptance moved the seat, it did not take a third.
     await db.update(waveBilling).set({ state: "active" }).where(eq(waveBilling.waveId, owner.wave.id));
     const third = await invite(owner.wave.id, "third@example.com", owner.userId).catch((e) => e);
     expect(third).toBeInstanceOf(SeatLimitError);
+  });
+
+  test("the web app's chooser is told the same choices, and reading them joins nothing", async () => {
+    const x = await ownerWave("robin@example.com");
+    const { jar: ada } = await login("ada@example.com");
+    await invite(x.wave.id, "ada@example.com", x.userId);
+
+    const device = await register("laptop");
+    const res = await app.request(`/api/machine/requests/${device.id}`, {
+      headers: { cookie: ada.header() },
+    });
+    const body = (await res.json()) as { waves: { id: string; invited?: boolean }[] };
+    expect(body.waves).toEqual([expect.objectContaining({ id: x.wave.id, invited: true })]);
+    expect(await memberships("ada@example.com")).toEqual([]);
   });
 });
 

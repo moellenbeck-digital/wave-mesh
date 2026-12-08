@@ -1419,6 +1419,9 @@ export class Daemon {
       socket.setEncoding("utf8");
       socket.on("data", (chunk: string) => {
         for (const line of client.reader.push(chunk)) void this.handle(socket, client, line);
+        // A line that never ends is nobody's request; the reader has stopped
+        // keeping it, and the connection goes with it.
+        if (client.reader.overflowed) socket.destroy();
       });
       socket.on("error", () => socket.destroy());
       socket.on("close", () => {

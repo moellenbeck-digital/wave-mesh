@@ -256,6 +256,10 @@ const en = {
   deviceLimit: "Device limit reached",
   deviceLimitBody: (wave: string, limit: number, used: number) =>
     `${wave} belongs to a free account that already holds ${used} / ${limit} devices, counted across all its waves. Next step: remove a device you no longer use, or subscribe at ${UPGRADE_PATH}. This device was not added.`,
+  keyInUse: "This device's keys are already in use",
+  keyInUseBody:
+    "Another device on this server holds the same WireGuard or disco key, so this one was not added. Run `wave logout` and `wave login` on it again to make new keys.",
+  invitedChoice: "(invitation)",
   noSeatLeft: "No seat left",
   noSeatLeftBody: (seats: number) =>
     `This wave is booked for ${seats} people, open invitations included. Book more, or withdraw an invitation.`,
@@ -542,6 +546,10 @@ const de: typeof en = {
   deviceLimit: "Gerätegrenze erreicht",
   deviceLimitBody: (wave, limit, used) =>
     `${wave} gehört zu einem kostenlosen Konto, das schon ${used} / ${limit} Geräte hält, gezählt über alle seine Waves. Nächster Schritt: Entferne ein Gerät, das du nicht mehr brauchst, oder schließe ein Abo ab unter ${UPGRADE_PATH}. Dieses Gerät wurde nicht hinzugefügt.`,
+  keyInUse: "Die Schlüssel dieses Geräts sind schon vergeben",
+  keyInUseBody:
+    "Ein anderes Gerät auf diesem Server hält denselben WireGuard- oder Disco-Schlüssel, deshalb wurde dieses nicht hinzugefügt. Führe darauf `wave logout` und `wave login` erneut aus, damit neue Schlüssel entstehen.",
+  invitedChoice: "(Einladung)",
   noSeatLeft: "Kein Platz mehr frei",
   noSeatLeftBody: (seats) =>
     `Dieser Wave ist für ${seats} Personen gebucht, offene Einladungen mitgezählt. Buch mehr dazu oder zieh eine Einladung zurück.`,

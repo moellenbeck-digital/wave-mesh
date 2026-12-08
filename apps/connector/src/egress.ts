@@ -1,7 +1,7 @@
 import { connect, createServer, type Server, type Socket } from "node:net";
 import type { ResolverConfig } from "@wave/dns";
 import type { ProfileStatus } from "@wave/ipc";
-import { hostFromHttp, normalise, sniFromClientHello } from "@wave/sni";
+import { clientHelloProgress, hostFromHttp, normalise, sniFromClientHello } from "@wave/sni";
 
 // What reads the name off the start of a connection lives in @wave/sni, which the
 // pier uses as well; these stay importable from here for what already does.
@@ -117,8 +117,14 @@ export interface EgressOptions {
   /** Where wave destinations listen; only the tests say otherwise. */
   upstreamPorts?: { tls: number; http: number };
   log?: (message: string) => void;
-  /** How long a client may take to say which name it wants. */
+  /**
+   * How long a client may take to say which name it wants -- in total, from
+   * the first byte, not between bytes: a client sending one byte every few
+   * seconds would otherwise hold a slot for hours.
+   */
   sniffTimeoutMs?: number;
+  /** How long a destination may take to accept the connection. */
+  connectTimeoutMs?: number;
   maxConnections?: number;
 }
 
@@ -127,10 +133,16 @@ export interface Egress {
   ports: { tls: number; http: number };
 }
 
+/** How often a refusal is written down at most, so one looping pod cannot fill the log. */
+const REFUSAL_LOG_EVERY_MS = 30_000;
+/** A ClientHello or a request head arrives in a handful of segments; hundreds is someone trickling. */
+const MAX_CHUNKS = 128;
+
 export async function startEgress(options: EgressOptions): Promise<Egress> {
   const log = options.log ?? console.log;
   const upstream = options.upstreamPorts ?? { tls: 443, http: 80 };
   const sniffTimeout = options.sniffTimeoutMs ?? 10_000;
+  const connectTimeout = options.connectTimeoutMs ?? 10_000;
   let open = 0;
 
   const serve = (kind: "tls" | "http") =>
@@ -142,15 +154,40 @@ export async function startEgress(options: EgressOptions): Promise<Egress> {
       open++;
       client.on("close", () => open--);
       client.on("error", () => client.destroy());
-      client.setTimeout(sniffTimeout, () => client.destroy());
+      // The same defences as the pier's (apps/pier/src/proxy.ts), for the same
+      // reason: every pod in the cluster can reach this port, and the slots are
+      // shared. A deadline, not an idle timer -- it does not start over with
+      // every byte.
+      const deadline = setTimeout(() => drop(client, "no name within the time allowed"), sniffTimeout);
+      client.on("close", () => clearTimeout(deadline));
 
-      let buffered = Buffer.alloc(0);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let buffered: Buffer = Buffer.alloc(0);
       const onData = (chunk: Buffer) => {
-        buffered = Buffer.concat([buffered, chunk]);
-        const sniffed = kind === "tls" ? sniFromClientHello(buffered) : hostFromHttp(buffered);
+        chunks.push(chunk);
+        size += chunk.length;
+        if (chunks.length > MAX_CHUNKS) return drop(client, "the first bytes came in too many pieces");
+        const head = chunks.length === 1 ? chunk : Buffer.concat(chunks, size);
+        let sniffed: ReturnType<typeof sniFromClientHello>;
+        if (kind === "tls") {
+          // Looked at only once the record headers say the whole ClientHello
+          // can be there: parsing on every chunk is quadratic in a client that
+          // sends a byte at a time.
+          const progress = clientHelloProgress(head);
+          if (progress === "more") return;
+          sniffed = progress === "none" ? "none" : sniFromClientHello(head);
+        } else {
+          // A request head has no length to wait for; the piece limit above is
+          // what bounds the work here.
+          sniffed = hostFromHttp(head);
+        }
         if (sniffed === "more") return;
+        buffered = head;
         client.off("data", onData);
         client.pause();
+        // The name is known; from here the time that counts is the target's.
+        clearTimeout(deadline);
         const destination = sniffed === "none" ? undefined : options.table().get(sniffed.name);
         if (!destination) {
           refuse(client, kind, sniffed === "none" ? "no name" : sniffed.name);
@@ -161,12 +198,16 @@ export async function startEgress(options: EgressOptions): Promise<Egress> {
         const target = destination.local ? options.backend : destination.ipv4;
         const port = kind === "tls" ? upstream.tls : upstream.http;
         const server = connect({ host: target, port }, () => {
-          client.setTimeout(0);
+          server.setTimeout(0);
           server.write(buffered);
+          buffered = Buffer.alloc(0);
           client.pipe(server);
           server.pipe(client);
           client.resume();
         });
+        // The deadline above is spent; without one of its own, a destination
+        // that never answers would hold the slot for as long as the kernel tries.
+        server.setTimeout(connectTimeout, () => server.destroy(new Error("no answer")));
         server.on("error", (error) => {
           log(`egress: ${sniffed === "none" ? "?" : sniffed.name} -> ${target}:${port}: ${error.message}`);
           if (kind === "http" && !client.destroyed) {
@@ -179,10 +220,29 @@ export async function startEgress(options: EgressOptions): Promise<Egress> {
       client.on("data", onData);
     });
 
+  // One line per window, with a count: a pod retrying a name that is not in the
+  // wave does so in a loop, and a line per attempt buries everything else.
+  let refused = 0;
+  let lastLogged = 0;
+  const note = (reason: string) => {
+    refused++;
+    const now = Date.now();
+    if (now - lastLogged < REFUSAL_LOG_EVERY_MS) return;
+    log(`egress: refused ${refused} connection${refused === 1 ? "" : "s"} (this one: ${reason})`);
+    lastLogged = now;
+    refused = 0;
+  };
+
+  /** A client that never got as far as naming anything: closed, nothing to answer. */
+  function drop(client: Socket, reason: string) {
+    note(reason);
+    client.destroy();
+  }
+
   function refuse(client: Socket, kind: "tls" | "http", name: string) {
     // Said in the log: a pod calling a name that is not in the wave is either
     // a typo or a policy keeping it out, and both are worth seeing.
-    log(`egress: refused ${name} (not a name in this wave)`);
+    note(`${name} is not a name in this wave`);
     if (kind === "tls") client.end(UNRECOGNIZED_NAME);
     else {
       const body = `${name} is not a name in this wave\n`;

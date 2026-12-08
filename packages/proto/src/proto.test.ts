@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ClientMessage, ServerMessage } from "./control.ts";
+import { ClientMessage, MAX_CANDIDATES, ServerMessage, ServiceSyncResponse } from "./control.ts";
 import { DISCO_MAGIC, isDiscoPacket } from "./disco.ts";
 import { NodeKey, PublicKey32 } from "./keys.ts";
 import { formatEndpoint, parseEndpoint } from "./net.ts";
@@ -188,6 +188,27 @@ describe("control messages", () => {
       candidates: [{ kind: "learned", ip: "203.0.113.7", port: 1024 }],
     };
     expect(ServerMessage.parse(msg).type).toBe("disco-hint");
+  });
+});
+
+describe("bounds on what a node may send", () => {
+  const candidates = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ kind: "stun", ip: "203.0.113.1", port: 1024 + i }));
+
+  test("a list of candidates has an end", () => {
+    expect(
+      ClientMessage.safeParse({ type: "endpoints", candidates: candidates(MAX_CANDIDATES) }).success,
+    ).toBe(true);
+    expect(
+      ClientMessage.safeParse({ type: "endpoints", candidates: candidates(MAX_CANDIDATES + 1) }).success,
+    ).toBe(false);
+  });
+
+  test("a service answer reads with and without conflicts", () => {
+    // An older server never sends the field, and nothing may invent it.
+    expect(ServiceSyncResponse.parse({ services: [] })).toEqual({ services: [] });
+    const conflicts = [{ name: "grafana.wave.example.com", reason: "is a device in this wave" }];
+    expect(ServiceSyncResponse.parse({ services: [], conflicts }).conflicts).toEqual(conflicts);
   });
 });
 

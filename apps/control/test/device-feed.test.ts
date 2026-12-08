@@ -250,6 +250,58 @@ describe("the device feed", () => {
     expect(latest(theirs, waveId)).toEqual([]);
   });
 
+  test("is closed once its session is gone, instead of pushing to a signed-out browser", async () => {
+    const { base } = await startServer();
+    const jar = await login(base);
+    const waveId = await waveOf(base, jar);
+    const feed = watch(base, jar);
+    const closed = Promise.withResolvers<number>();
+    feed.socket.addEventListener("close", (event) => closed.resolve(event.code));
+    await waitFor(() => latest(feed, waveId));
+    const before = feed.devices(waveId).length;
+
+    // Signing out ends the session and knows nothing about this socket. The
+    // jar keeps its cookie, as a tab left open on another machine would.
+    const out = await fetch(`${base}/auth/logout`, {
+      method: "POST",
+      headers: { cookie: jar.header(), origin: base },
+      redirect: "manual",
+    });
+    expect(out.status).toBeLessThan(400);
+
+    // Something a page would be pushed: a device joins. Enrolled by someone
+    // who is still signed in.
+    const other = await login(base, "b@example.com");
+    const { db } = testDb;
+    const [guest] = await db.select({ id: users.id }).from(users).where(eq(users.email, "b@example.com"));
+    await addMember(db, waveId, guest?.id ?? "", "member");
+    const form = async () => {
+      const machine = makeMachine("late");
+      const payload = JSON.stringify(machine.body);
+      const res = await fetch(`${base}/v1/machine/register`, {
+        method: "POST",
+        body: payload,
+        headers: {
+          "content-type": "application/json",
+          authorization: authHeader(machine, "POST", "/v1/machine/register", payload),
+        },
+      });
+      const pending = (await res.json()) as { authUrl: string };
+      const body = new FormData();
+      body.set("request", new URL(pending.authUrl).searchParams.get("request") ?? "");
+      body.set("wave", waveId);
+      return fetch(`${base}/machine/authorize`, {
+        method: "POST",
+        body,
+        headers: { cookie: other.header() },
+      });
+    };
+    expect((await form()).status).toBe(200);
+
+    expect(await closed.promise).toBe(4401);
+    expect(feed.devices(waveId).length).toBe(before);
+  });
+
   test("answers a keepalive", async () => {
     const { base } = await startServer();
     const jar = await login(base);

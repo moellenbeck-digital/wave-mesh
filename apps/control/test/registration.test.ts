@@ -4,6 +4,7 @@ import { Netmap, SignedNetmap } from "@wave/proto";
 import { createApp } from "../src/app.ts";
 import { createProviders } from "../src/auth/providers.ts";
 import type { Database } from "../src/db/client.ts";
+import { authRequests, nodes } from "../src/db/schema.ts";
 import {
   approveDevice,
   CookieJar,
@@ -266,6 +267,136 @@ describe("browser approval", () => {
       headers: { cookie: jar.header() },
     });
     expect(res.status).toBe(410);
+  });
+});
+
+describe("keys that are somebody else's", () => {
+  // A peer is told apart by its WireGuard key and found by its disco key. A
+  // node that registered another's would sit in the netmaps as that device.
+  test("a new device cannot register with another device's node key or disco key", async () => {
+    const jar = await login("robin@example.com");
+    const victim = makeMachine("laptop");
+    await enrol(victim, jar);
+
+    for (const stolen of ["nodeKey", "discoKey"] as const) {
+      const thief = makeMachine("thief");
+      const body = { ...thief.registerBody, [stolen]: victim.registerBody[stolen] };
+      const res = await signedRequest(thief, "POST", "/v1/machine/register", body);
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { code: string }).code).toBe("key_in_use");
+    }
+    // Refused before anybody is asked: no request waits for a human to approve.
+    expect(
+      await db
+        .select()
+        .from(authRequests)
+        .then((rows) => rows.filter((r) => r.status === "pending")),
+    ).toEqual([]);
+  });
+
+  test("an enrolled device cannot rotate onto another device's keys, in its own wave or another", async () => {
+    const victim = makeMachine("laptop");
+    await enrol(victim, await login("robin@example.com"));
+    // Server-wide: through the shared pier the keys of two waves meet in one netmap.
+    const thief = makeMachine("thief");
+    await enrol(thief, await login("mallory@example.com"));
+
+    for (const stolen of ["nodeKey", "discoKey"] as const) {
+      const body = { ...thief.registerBody, [stolen]: victim.registerBody[stolen] };
+      const res = await signedRequest(thief, "POST", "/v1/machine/register", body);
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { code: string }).code).toBe("key_in_use");
+    }
+    const rows = await db.select().from(nodes);
+    expect(rows.find((row) => row.hostname === "thief")?.nodeKey).toBe(thief.registerBody.nodeKey);
+    expect(rows.find((row) => row.hostname === "thief")?.discoKey).toBe(thief.registerBody.discoKey);
+  });
+
+  test("keys taken between the request and its approval are refused at the approval", async () => {
+    const jar = await login("robin@example.com");
+    const victim = makeMachine("laptop");
+    const thief = makeMachine("thief");
+    // The thief asks first, while the keys are still free ...
+    const asked = await signedRequest(thief, "POST", "/v1/machine/register", {
+      ...thief.registerBody,
+      nodeKey: victim.registerBody.nodeKey,
+    });
+    const pending = (await asked.json()) as { authUrl: string };
+    // ... the device they belong to joins ...
+    await enrol(victim, jar);
+    // ... and only then is the thief's request approved.
+    const form = new FormData();
+    form.set("request", new URL(pending.authUrl).searchParams.get("request") ?? "");
+    const approved = await app.request("/machine/authorize", {
+      method: "POST",
+      body: form,
+      headers: { cookie: jar.header() },
+    });
+    expect(approved.status).toBe(409);
+    expect((await db.select().from(nodes)).map((row) => row.hostname)).toEqual(["laptop"]);
+  });
+
+  test("a device registering again with its own keys, or new ones of its own, keeps working", async () => {
+    const jar = await login("robin@example.com");
+    const machine = makeMachine("laptop");
+    const first = await enrol(machine, jar);
+
+    const same = await signedRequest(machine, "POST", "/v1/machine/register", machine.registerBody);
+    expect(((await same.json()) as { status: string }).status).toBe("authorized");
+
+    const rotated = { ...machine.registerBody, nodeKey: generateKeyPair("x25519").publicKey };
+    const again = await signedRequest(machine, "POST", "/v1/machine/register", rotated);
+    expect(((await again.json()) as { nodeId: string }).nodeId).toBe(first.nodeId);
+    const [row] = await db.select().from(nodes);
+    expect(row?.nodeKey).toBe(rotated.nodeKey);
+  });
+
+  test("registering in a loop stops moving the wave: same keys are answered, new ones wait", async () => {
+    const jar = await login("robin@example.com");
+    const machine = makeMachine("laptop");
+    await enrol(machine, jar);
+    const expiryOf = async () => (await db.select().from(nodes))[0]?.keyExpiresAt?.getTime();
+
+    const answers: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const res = await signedRequest(machine, "POST", "/v1/machine/register", machine.registerBody);
+      answers.push(((await res.json()) as { status: string }).status);
+    }
+    // Every one is answered -- a device that restarts often must come up.
+    expect(new Set(answers)).toEqual(new Set(["authorized"]));
+    // But past the budget nothing is written that every peer would be told.
+    const settled = await expiryOf();
+    await Bun.sleep(5);
+    await signedRequest(machine, "POST", "/v1/machine/register", machine.registerBody);
+    expect(await expiryOf()).toBe(settled);
+
+    const rotated = { ...machine.registerBody, nodeKey: generateKeyPair("x25519").publicKey };
+    const refused = await signedRequest(machine, "POST", "/v1/machine/register", rotated);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("60");
+  });
+});
+
+describe("sign-in requests nobody approved", () => {
+  test("are deleted once their time is up, by the next one that is made", async () => {
+    const stale = makeMachine("stale");
+    await db.insert(authRequests).values({
+      id: "ar_stale",
+      machineKey: stale.registerBody.machineKey,
+      nodeKey: stale.registerBody.nodeKey,
+      discoKey: stale.registerBody.discoKey,
+      hostname: "stale",
+      os: "linux",
+      pollSecretHash: "0".repeat(64),
+      expiresAt: new Date(Date.now() - 1000),
+    });
+
+    // Anyone can make these, with no account at all; nothing used to take them out.
+    const fresh = makeMachine("fresh");
+    await signedRequest(fresh, "POST", "/v1/machine/register", fresh.registerBody);
+
+    const rows = await db.select().from(authRequests);
+    expect(rows.map((row) => row.hostname)).toEqual(["fresh"]);
   });
 });
 

@@ -144,7 +144,17 @@ describe("declaring what a cluster answers for", () => {
     expect((await signed(connector, "POST", "/v1/local-services", { names: ["cluster-app"] })).status).toBe(
       409,
     );
-    expect((await signed(connector, "POST", "/v1/services", { names: ["local-app"] })).status).toBe(409);
+    // A connector's set is synced without the name it may not have (below);
+    // what matters here is that the local name stays where it is.
+    const taken = await signed(connector, "POST", "/v1/services", { names: ["cluster-app", "local-app"] });
+    expect(taken.status).toBe(200);
+    expect(((await taken.json()) as { conflicts: { reason: string }[] }).conflicts[0]?.reason).toContain(
+      "another service manager",
+    );
+    const local = await signed(connector, "GET", "/v1/local-services");
+    expect(((await local.json()) as { services: { name: string }[] }).services.map((s) => s.name)).toEqual([
+      "local-app",
+    ]);
     expect((await signed(connector, "POST", "/v1/local-services", { names: [] })).status).toBe(200);
     const remaining = await signed(connector, "GET", "/v1/services");
     const body = (await remaining.json()) as { services: Array<{ name: string }> };
@@ -187,11 +197,44 @@ describe("declaring what a cluster answers for", () => {
     expect(body.services.map((service) => service.name)).toEqual(["grafana"]);
   });
 
-  test("a name that is already a device is refused", async () => {
+  test("a name that is already a device is refused, and the rest of the set is synced", async () => {
+    const { connector, connectorNode, suffix } = await cluster();
+    // Any member can call a device `laptop`. Refusing the whole set for it
+    // froze the cluster's services until somebody noticed: nothing new came
+    // in, nothing old went out.
+    const res = await signed(connector, "POST", "/v1/services", { names: ["grafana", "laptop", "git"] });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      services: { name: string }[];
+      conflicts?: { name: string; reason: string }[];
+    };
+    expect(body.services.map((service) => service.name).sort()).toEqual(["git", "grafana"]);
+    expect(body.conflicts).toEqual([
+      { name: `laptop.${suffix}`, reason: `laptop.${suffix} is a device in this wave` },
+    ]);
+    const netmap = await netmapOf(connectorNode.id);
+    expect((netmap.services ?? []).map((service) => service.name).sort()).toEqual(["git", "grafana"]);
+
+    // And the set still shrinks while the conflict stands.
+    const next = await signed(connector, "POST", "/v1/services", { names: ["grafana", "laptop"] });
+    expect(((await next.json()) as { services: { name: string }[] }).services.map((s) => s.name)).toEqual([
+      "grafana",
+    ]);
+  });
+
+  test("an answer without conflicts is the answer it always was", async () => {
     const { connector } = await cluster();
-    const res = await signed(connector, "POST", "/v1/services", { names: ["laptop"] });
+    const res = await signed(connector, "POST", "/v1/services", { names: ["grafana"] });
+    expect(Object.keys((await res.json()) as object)).toEqual(["services"]);
+  });
+
+  test("`wave serve` is still told no outright: one name, typed by whoever reads the answer", async () => {
+    const { connector } = await cluster();
+    const res = await signed(connector, "POST", "/v1/local-services", { names: ["app", "laptop"] });
     expect(res.status).toBe(409);
     expect(((await res.json()) as { error: string }).error).toContain("is a device");
+    const local = await signed(connector, "GET", "/v1/local-services");
+    expect(((await local.json()) as { services: unknown[] }).services).toEqual([]);
   });
 
   test("addresses are not handed out twice, whoever holds them", async () => {
@@ -347,7 +390,18 @@ describe("the same name from two directions", () => {
     await signed(connector, "POST", "/v1/services", { names: ["grafana"] });
 
     const stolen = await syncServices(db, { waveId, viaNodeId: laptopNode.id, names: ["grafana"] });
-    expect(stolen).toEqual({ conflict: "grafana.robin.wave.internal is served by another node" });
+    expect(stolen).toEqual({
+      services: [],
+      changed: false,
+      conflicts: [
+        {
+          name: "grafana.robin.wave.internal",
+          reason: "grafana.robin.wave.internal is served by another node",
+        },
+      ],
+    });
+    const [row] = await db.select().from(waveServices).where(eq(waveServices.name, "grafana"));
+    expect(row?.viaNodeId).not.toBe(laptopNode.id);
   });
 });
 

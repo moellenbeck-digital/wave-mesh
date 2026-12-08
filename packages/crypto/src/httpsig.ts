@@ -83,22 +83,87 @@ export interface NonceStore {
   claim(nonce: string, expiresAt: number): boolean;
 }
 
-/** Per-process nonce store. A multi-instance deployment needs a shared one. */
-export function createMemoryNonceStore(): NonceStore {
+/** Entries expiring in the same stretch of time are dropped together. */
+const NONCE_BUCKET_MS = 30 * 1000;
+
+/**
+ * Per-process nonce store. A multi-instance deployment needs a shared one.
+ *
+ * Whoever can make a key pair can put nonces in here: a signature is all it
+ * takes, and the server learns only afterwards whether the key is a node's.
+ * So the store has to stay cheap and bounded against somebody doing nothing
+ * else. Two things follow.
+ *
+ * Eviction is by expiry bucket, not by walking the map. The first version
+ * walked every entry on each claim once there were ten thousand, and with
+ * that many live entries each request paid for all of them. Here an entry is
+ * touched twice in its life: when it is claimed and when its bucket is due.
+ *
+ * And the store is full at `limit`: a claim that does not fit is refused, as
+ * if replayed. Letting it in unrecorded would be a replay window anybody could
+ * open by filling the store first; refusing costs honest nodes a retry for as
+ * long as the flood lasts, and bounded memory is what keeps the process there
+ * to retry against. A nonce longer than any client sends is refused as well,
+ * since otherwise the bound would count entries and not bytes.
+ */
+export function createMemoryNonceStore(
+  options: { limit?: number; now?: () => number } = {},
+): NonceStore & { readonly size: number } {
+  const limit = options.limit ?? 100_000;
+  const clock = options.now ?? (() => Date.now());
   const seen = new Map<string, number>();
-  return {
-    claim(nonce, expiresAt) {
-      const now = Date.now();
-      if (seen.size > 10_000) {
-        for (const [key, expiry] of seen) if (expiry <= now) seen.delete(key);
+  /** Bucket index (expiry / NONCE_BUCKET_MS) to the nonces that expire in it. */
+  const buckets = new Map<number, string[]>();
+  let oldest = Number.POSITIVE_INFINITY;
+
+  const evict = (now: number) => {
+    const current = Math.floor(now / NONCE_BUCKET_MS);
+    if (oldest >= current) return;
+    // Map keeps insertion order, not bucket order; the buckets are few (the
+    // clock-skew window over the bucket length), the entries are not.
+    let next = Number.POSITIVE_INFINITY;
+    for (const [index, nonces] of buckets) {
+      if (index >= current) {
+        if (index < next) next = index;
+        continue;
       }
+      for (const nonce of nonces) {
+        // Claimed again after it expired: that entry lives in a later bucket.
+        const expiry = seen.get(nonce);
+        if (expiry !== undefined && Math.floor(expiry / NONCE_BUCKET_MS) === index) seen.delete(nonce);
+      }
+      buckets.delete(index);
+    }
+    oldest = next;
+  };
+
+  return {
+    get size() {
+      return seen.size;
+    },
+    claim(nonce, expiresAt) {
+      const now = clock();
+      evict(now);
+      if (nonce.length > MAX_NONCE_KEY_LENGTH) return false;
       const existing = seen.get(nonce);
       if (existing !== undefined && existing > now) return false;
+      if (existing === undefined && seen.size >= limit) return false;
       seen.set(nonce, expiresAt);
+      const index = Math.floor(expiresAt / NONCE_BUCKET_MS);
+      const bucket = buckets.get(index);
+      if (bucket) bucket.push(nonce);
+      else buckets.set(index, [nonce]);
+      if (index < oldest) oldest = index;
       return true;
     },
   };
 }
+
+/**
+ * `<machine key>:<nonce>`: a base64 key of 32 bytes and the 12 random bytes a
+ * client sends, with room to spare for a client that sends more.
+ */
+const MAX_NONCE_KEY_LENGTH = 256;
 
 export function verifySignedRequest(input: {
   header: string | undefined | null;

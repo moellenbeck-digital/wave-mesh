@@ -1,4 +1,4 @@
-import { open, sharedKey } from "@wave/disco";
+import { looksLikeDiscoPlaintext, open, sharedKey } from "@wave/disco";
 import { decodeFrame, encodeFrame, RelayHandshake } from "./relay-frame.ts";
 
 export interface RelayClientOptions {
@@ -22,6 +22,33 @@ export interface RelayClientOptions {
 const ECHO = new Uint8Array([0]);
 
 /**
+ * An X25519 public key as the curve reads it, for comparing two of them.
+ *
+ * Not the base64 text: the same 32 bytes have more than one spelling, and the
+ * curve ignores the top bit of the last byte -- a key with that bit flipped is
+ * a different string and the same key.
+ */
+function curveKey(base64: string): string | null {
+  const bytes = Buffer.from(base64, "base64");
+  if (bytes.length !== 32) return null;
+  bytes[31] = (bytes[31] ?? 0) & 0x7f;
+  return bytes.toString("hex");
+}
+
+/**
+ * Whether what the challenge opened to is something a relay would have sent:
+ * a short line of printable ASCII (ours sends 32 characters of base64).
+ *
+ * The inside of a disco message starts with a type byte of 1, 2 or 3 and
+ * carries raw addresses and txids, so it is never this -- which is the point,
+ * see the challenge handling below.
+ */
+export function plausibleRelayToken(token: Uint8Array): boolean {
+  if (token.length < 16 || token.length > 256) return false;
+  return token.every((byte) => byte > 0x20 && byte < 0x7f) && !looksLikeDiscoPlaintext(token);
+}
+
+/**
  * Connection to a relay, used for peers no direct path reaches.
  *
  * Authentication is a challenge sealed to our disco key: only its owner can
@@ -36,6 +63,7 @@ export class RelayClient {
   private timer?: ReturnType<typeof setTimeout>;
   private heartbeat?: ReturnType<typeof setInterval>;
   private awaitingEcho = false;
+  private peerKeys = new Set<string>();
 
   constructor(private readonly options: RelayClientOptions) {
     this.backoff = options.minBackoffMs ?? 500;
@@ -47,6 +75,14 @@ export class RelayClient {
 
   get connected(): boolean {
     return this.ready && this.socket?.readyState === WebSocket.OPEN;
+  }
+
+  /**
+   * The disco keys of our peers; a relay claiming one of them as its own is
+   * refused. MagicSock keeps this current, so nobody else has to.
+   */
+  setPeerKeys(discoKeys: string[]): void {
+    this.peerKeys = new Set(discoKeys.map(curveKey).filter((key): key is string => key !== null));
   }
 
   connect(): void {
@@ -102,6 +138,21 @@ export class RelayClient {
     const message = parsed.data;
 
     if (message.t === "challenge") {
+      // Answering a challenge means decrypting what the relay sent and handing
+      // back the plaintext, and the key for that is derived exactly as the one
+      // that seals disco packets between peers. A relay that names a peer's
+      // disco key as its own and sends a disco packet it captured would get
+      // that packet's contents back as the "proof" -- addresses and txids of
+      // a wave it is supposed to know nothing about. The wire format cannot
+      // change under installed relays, so the client refuses both halves: a
+      // relay key that is a peer's (or ours), and a plaintext that is not a
+      // token.
+      const relayKey = curveKey(message.relayKey);
+      if (!relayKey || relayKey === curveKey(this.options.discoPublicKey) || this.peerKeys.has(relayKey)) {
+        this.log("relay presented a peer's disco key as its own — refusing it");
+        this.socket?.close();
+        return;
+      }
       let token: Uint8Array | null;
       try {
         token = open(
@@ -114,6 +165,11 @@ export class RelayClient {
       }
       if (!token) {
         this.log("relay challenge could not be opened");
+        this.socket?.close();
+        return;
+      }
+      if (!plausibleRelayToken(token)) {
+        this.log("relay challenge does not hold a token — refusing it");
         this.socket?.close();
         return;
       }

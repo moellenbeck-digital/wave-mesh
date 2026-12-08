@@ -1183,6 +1183,19 @@ bevor man es anfasst.
   Status (abgelesen am Device), „post-quantum“ in `wave status` und der
   Tray-Karte, „Post-Quanten-Handshake“ als Fähigkeit in der Geräteliste. Ein
   klassischer Tunnel bekommt kein Wort.
+- **Ein Wechsel beendet die Sitzung** (Fork, `SetHybridHandshake`): die laufenden
+  Schlüssel stammen aus dem anderen Handshake, also verfallen sie, und die Zeit
+  des letzten Handshakes wird gelöscht. Sonst sendete ein auf hybrid gestelltes
+  Paar bis zu 180 s unter klassisch ausgehandelten Schlüsseln, während `get`
+  schon `hybrid=true` sagt. Dasselbe `hybrid=` noch einmal kostet nichts. Kommt
+  die Netzkarte auf beiden Seiten nicht im selben Augenblick an, scheitert der
+  erste Handshake und der nächste folgt nach `RekeyTimeout` (5 s).
+- **Eine Fähigkeitsmeldung zählt `netmapVersion` hoch**, damit der Herzschlag
+  einem Gerät nachliefert, das den Broadcast verpasst hat: ein Paar mit einer
+  hybriden und einer klassischen Seite kommt nie hoch.
+- **Nimmt der Server `hybrid` zurück, steht das im Log des Geräts**
+  („took the post-quantum handshake back“). Verlangen kann ein Gerät hybrid
+  nicht; das entscheidet allein die signierte Netzkarte.
 - **Die Initiation ist 1348 Byte.** Auf engen Pfaden wird sie fragmentiert;
   aufgefüllte Disco-Probes, die solche Pfade abwerten, sind geplant, nicht gebaut.
 - **Geprüft:** `two-nodes.sh` (beide Devices `hybrid=true`), `mobile-core.sh`
@@ -3463,6 +3476,28 @@ Schlüssel `disclosureAccepted.v1` eine neue Nummer.
   („socket error(s) ignored"). Die Schranken oben begrenzen, *wie viele*
   Kandidaten es gibt, erst diese, *wie oft* sie gefragt werden: nach den
   ersten fünf Sekunden so oft wie ein lebender Pfad, alle drei.
+- **Was ein Fremder oder ein Peer schickt, ist begrenzt** (Prüfung vom
+  08.12.2026). Disco-Pakete tragen weder Zähler noch Zeit, ein mitgeschnittenes
+  Ping lässt sich also von jeder Quelle wiederholen: ein gelernter Pfad bleibt
+  deshalb nur, wenn ein Pong auf *unser* Ping ihn bestätigt (15 s, höchstens 8
+  je Peer auf Probe). `call-me-maybe` zählt bis 32 Endpunkte, mehr direkte Pfade
+  hat ein Peer nie. Die Adresse, die ein Pong als unsere meldet, gilt erst, wenn
+  STUN dieselbe IP nannte oder ein zweiter Peer dieselbe Adresse. Ein Relay,
+  dessen Schlüssel der eines Peers oder der eigene ist, wird abgelehnt: Relay
+  und Disco teilen sich die Schlüsselableitung, und die Challenge wäre sonst
+  ein Orakel für fremde Disco-Pakete. Das Relay selbst begrenzt Handshake-Zeit,
+  offene und unangemeldete Sockets sowie Frames und Bytes je Sekunde
+  (`WAVE_RELAY_*` in `relay-server.ts`). Der Go-Kern hat diese Schranken noch
+  nicht.
+- **Was eine Netzkarte auslöst, ist je Gerät gedrosselt**
+  (`net/node-changes.ts`): zehn Änderungen je Minute für `endpoints`,
+  `capabilities` und `filter`, der Rest wird je Art zusammengefasst und am Ende
+  des Fensters angewendet. Der letzte Stand geht nie verloren. Ein Knoten hält
+  höchstens drei Steuerverbindungen, ein Frame höchstens 256 KiB.
+- **Ein WireGuard- oder Disco-Schlüssel gehört einem Gerät.** Die Registrierung
+  antwortet mit 409 `key_in_use`, wenn ein anderes Gerät dieses Servers ihn hält
+  (`keyHeldByAnother()` in `routes/machine.ts`); einen Unique-Index gibt es
+  nicht, zwei gleichzeitige Registrierungen können sich also noch überholen.
 - **Auch das Relay braucht einen Herzschlag.** Die Steuerverbindung hatte
   einen, das Relay nicht: nach einer halben Stunde Ruhezustand hatte das Relay
   seine Seite längst geschlossen, der Client las seinen Socket weiter als
@@ -3503,6 +3538,21 @@ Schlüssel `disclosureAccepted.v1` eine neue Nummer.
   Gruppe), nicht ein Token. Fehlt die Gruppe, bleibt der Socket root-only statt
   auf etwas Großzügigeres zurückzufallen. Die CLI arbeitet ohne Daemon weiterhin
   selbst — das hält die E2E-Tests einfach und ist der Notnagel.
+- **Eine Netzkarte bekommt nur Wave-Adressen und Wave-Namen** (`confine.ts`,
+  vor allem anderen in `Tunnel.apply()`). Die Signatur hilft hier nicht: der
+  Server, der signiert, ist der, der es nicht können darf. Peer-Adressen *und*
+  die eigenen müssen einzelne Adressen aus privatem Raum sein (RFC 1918,
+  100.64/10, `fc00::/7`) und dürfen in keinem Netz liegen, an dem die Maschine
+  hängt (`localNetworks()`: ohne Tunnel-Interfaces, nur Masken von /16 bis /31
+  bzw. /48 bis /127 — ein flaches 10/8 im Büro kostete sonst jeden Peer und ist
+  damit nicht geschützt). `1.1.1.1/32` und die Adresse des Routers wären sonst
+  Host-Routen zu einem Peer, den der Server nennt. Ein delegiertes DNS-Suffix
+  (`dns.routes`) muss in der Zone des Waves liegen; der Server sendet heute
+  keines. Und der Resolver beantwortet nur Namen der Zone bzw. genau ein Label
+  unter `Netmap.pier.zone`, und nur mit Adressen, die in der Netzkarte einem
+  Peer oder dem Gerät selbst gehören (`waveRecords()`). Der Name eines Peers
+  aus einem anderen Wave (der geteilte Pier) bekommt keinen Record. Der Go-Kern
+  prüft davon nur die Präfixbreite (siehe oben).
 - **Niemals den System-Resolver übernehmen.** Nur die Zone des Waves und die
   delegierten Suffixe werden umgeleitet (`resolvectl domain`,
   `/etc/resolver/<domain>`); fehlt die Möglichkeit, verweigert der Client die

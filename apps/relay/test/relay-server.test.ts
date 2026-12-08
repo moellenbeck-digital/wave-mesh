@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPair } from "@wave/crypto";
 import { decodeFrame, encodeFrame } from "@wave/magicsock";
-import { solveChallenge, startRelayServer } from "../src/relay-server.ts";
+import {
+  DEFAULT_RELAY_LIMITS,
+  type RelayLimits,
+  relayLimitsFromEnv,
+  solveChallenge,
+  startRelayServer,
+} from "../src/relay-server.ts";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -196,5 +202,142 @@ describe("frames", () => {
 
   test("rejects a frame without a payload", () => {
     expect(decodeFrame(new Uint8Array(32))).toBeNull();
+  });
+});
+
+describe("what one client may cost the relay", () => {
+  async function limited(limits: Partial<RelayLimits>) {
+    const server = await startRelayServer({ port: 0, hostname: "127.0.0.1", limits });
+    cleanup.push(() => server.stop());
+    return server;
+  }
+
+  /** A socket that connects and says nothing; resolves with how it ended. */
+  function silent(port: number) {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/relay`);
+    cleanup.push(() => socket.close());
+    const opened = Promise.withResolvers<boolean>();
+    const closed = Promise.withResolvers<number>();
+    socket.addEventListener("open", () => opened.resolve(true));
+    socket.addEventListener("error", () => opened.resolve(false));
+    socket.addEventListener("close", (event) => {
+      opened.resolve(false);
+      closed.resolve(event.code);
+    });
+    return { socket, opened: opened.promise, closed: closed.promise };
+  }
+
+  test("a socket that does not prove its key in time is closed", async () => {
+    const server = await limited({ handshakeMs: 100 });
+    const idle = silent(server.port);
+    expect(await idle.opened).toBe(true);
+    expect(await idle.closed).toBe(1008);
+    await waitFor(() => server.sockets() === 0);
+
+    // One that did authenticate is left alone.
+    const alice = connect(server.port, generateKeyPair("x25519"));
+    await alice.ready;
+    await Bun.sleep(250);
+    expect(alice.socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  test("unauthenticated sockets have a pool of their own", async () => {
+    const server = await limited({ maxPending: 2 });
+    const first = silent(server.port);
+    const second = silent(server.port);
+    expect(await first.opened).toBe(true);
+    expect(await second.opened).toBe(true);
+    expect(await silent(server.port).opened).toBe(false);
+
+    // Proving a key frees the place.
+    first.socket.close();
+    await waitFor(() => server.sockets() === 1);
+    const alice = connect(server.port, generateKeyPair("x25519"));
+    await alice.ready;
+    expect(await silent(server.port).opened).toBe(true);
+  });
+
+  test("sockets in all are capped", async () => {
+    const server = await limited({ maxConnections: 2 });
+    await connect(server.port, generateKeyPair("x25519")).ready;
+    await connect(server.port, generateKeyPair("x25519")).ready;
+    expect(await silent(server.port).opened).toBe(false);
+    const response = await fetch(`http://127.0.0.1:${server.port}/relay`);
+    expect(response.status).toBe(503);
+  });
+
+  test("one address may be held to a number of sockets, when asked for", async () => {
+    const server = await limited({ maxPerAddress: 1 });
+    const alice = connect(server.port, generateKeyPair("x25519"));
+    await alice.ready;
+    expect(await silent(server.port).opened).toBe(false);
+    alice.socket.close();
+    await waitFor(() => server.sockets() === 0);
+    expect(await silent(server.port).opened).toBe(true);
+
+    // Off unless set: behind a proxy every client has the proxy's address.
+    expect(DEFAULT_RELAY_LIMITS.maxPerAddress).toBe(0);
+  });
+
+  test("a socket that repeats its handshake without end is closed", async () => {
+    const server = await limited({});
+    const flood = silent(server.port);
+    await flood.opened;
+    const hello = JSON.stringify({ t: "hello", discoKey: generateKeyPair("x25519").publicKey });
+    for (let sent = 0; sent < 20; sent++) flood.socket.send(hello);
+    expect(await flood.closed).toBe(1008);
+  });
+
+  test("frames over a socket's rate are dropped, the rest delivered", async () => {
+    // Two seconds' worth is the burst: 20 frames pass, a flood of 200 does not.
+    const server = await limited({ framesPerSecond: 10 });
+    const alice = connect(server.port, generateKeyPair("x25519"));
+    const bob = connect(server.port, generateKeyPair("x25519"));
+    await Promise.all([alice.ready, bob.ready]);
+
+    for (let sent = 0; sent < 200; sent++) {
+      alice.socket.send(encodeFrame(bob.keys.publicKey, new Uint8Array([sent])));
+    }
+    await waitFor(() => server.throttled() > 0 && server.throttled() + server.forwarded() === 200);
+    expect(server.forwarded()).toBeGreaterThanOrEqual(20);
+    expect(server.forwarded()).toBeLessThan(40);
+    await waitFor(() => bob.frames.length === server.forwarded());
+
+    // Bob's own allowance is untouched by what Alice used up.
+    bob.socket.send(encodeFrame(alice.keys.publicKey, new Uint8Array([1])));
+    await waitFor(() => alice.frames.length === 1);
+  });
+
+  test("bytes are metered as well as frames", async () => {
+    const server = await limited({ bytesPerSecond: 1000 });
+    const alice = connect(server.port, generateKeyPair("x25519"));
+    const bob = connect(server.port, generateKeyPair("x25519"));
+    await Promise.all([alice.ready, bob.ready]);
+    for (let sent = 0; sent < 10; sent++) {
+      alice.socket.send(encodeFrame(bob.keys.publicKey, new Uint8Array(968)));
+    }
+    await waitFor(() => server.throttled() + server.forwarded() === 10);
+    expect(server.forwarded()).toBe(2);
+  });
+
+  test("the limits come from the environment, and nonsense is the default", () => {
+    expect(relayLimitsFromEnv({})).toEqual(DEFAULT_RELAY_LIMITS);
+    expect(
+      relayLimitsFromEnv({
+        WAVE_RELAY_HANDSHAKE_MS: "5000",
+        WAVE_RELAY_MAX_PENDING: "8",
+        WAVE_RELAY_MAX_CONNECTIONS: "100",
+        WAVE_RELAY_MAX_PER_ADDRESS: "4",
+        WAVE_RELAY_FRAMES_PER_SECOND: "0",
+        WAVE_RELAY_BYTES_PER_SECOND: "lots",
+      }),
+    ).toEqual({
+      handshakeMs: 5000,
+      maxPending: 8,
+      maxConnections: 100,
+      maxPerAddress: 4,
+      framesPerSecond: 0,
+      bytesPerSecond: DEFAULT_RELAY_LIMITS.bytesPerSecond,
+    });
   });
 });

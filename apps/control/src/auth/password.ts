@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { asc, eq, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { identities, users } from "../db/schema.ts";
@@ -113,8 +114,12 @@ export async function setPassword(
  * Throttles guessing. Counts per address and per source, in this process only:
  * a multi-instance deployment needs a shared store, as does surviving a restart.
  */
+/** RFC 5321 allows an address 254 characters; a source is an IP address. */
+const MAX_KEY_PART = 254;
+
 export class LoginThrottle {
   private readonly attempts = new Map<string, { count: number; until: number }>();
+  private sweptAt = 0;
 
   constructor(
     private readonly limit = 10,
@@ -122,8 +127,35 @@ export class LoginThrottle {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
+  /**
+   * Anything longer than an address can be is hashed down. The key is whatever
+   * somebody typed into a login form, before any check: kept as it came, each
+   * failed attempt could park a megabyte here for a quarter of an hour.
+   */
   private key(email: string, source: string): string {
-    return `${normalizeEmail(email)}|${source}`;
+    const bounded = (value: string) =>
+      value.length <= MAX_KEY_PART ? value : `sha256:${createHash("sha256").update(value).digest("hex")}`;
+    return `${bounded(normalizeEmail(email))}|${bounded(source)}`;
+  }
+
+  /**
+   * Drops the entries whose window is over, at most once per window.
+   *
+   * `blocked()` only ever removed the entry it was asked about, and nobody
+   * asks again about an address that was tried once -- so every address ever
+   * guessed stayed for the life of the process. Once per window keeps the walk
+   * off the path of every request.
+   */
+  private sweep(): void {
+    const now = this.now();
+    if (now - this.sweptAt < this.windowMs) return;
+    this.sweptAt = now;
+    for (const [key, entry] of this.attempts) if (entry.until <= now) this.attempts.delete(key);
+  }
+
+  /** How many keys are held; for the tests. */
+  get size(): number {
+    return this.attempts.size;
   }
 
   blocked(email: string, source: string): boolean {
@@ -152,6 +184,7 @@ export class LoginThrottle {
   }
 
   fail(email: string, source: string): void {
+    this.sweep();
     const key = this.key(email, source);
     const entry = this.attempts.get(key);
     if (!entry || entry.until <= this.now()) {

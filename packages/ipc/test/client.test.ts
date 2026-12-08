@@ -4,7 +4,7 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DAEMON_CLOSED, DaemonClient } from "../src/client.ts";
-import { encodeMessage, LineReader, type Request } from "../src/protocol.ts";
+import { encodeMessage, LineReader, MAX_REQUEST_LINE, type Request } from "../src/protocol.ts";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -140,3 +140,66 @@ test("malformed JSON closes the channel instead of throwing from the socket call
   const reply = await client.request({ command: "status" }, 1000);
   expect(reply.type).toBe("error");
 });
+
+test("a reader stops at a line that never ends, and keeps nothing of it", () => {
+  const reader = new LineReader(1000);
+  expect(reader.push('{"command":"status"}\n')).toEqual(['{"command":"status"}']);
+  for (let sent = 0; sent < 900; sent += 100) expect(reader.push("x".repeat(100))).toEqual([]);
+  expect(reader.overflowed).toBe(false);
+  expect(reader.push("x".repeat(200))).toEqual([]);
+  expect(reader.overflowed).toBe(true);
+  // Done for good: what follows is not read, a well-formed line included.
+  expect(reader.push('\n{"command":"status"}\n')).toEqual([]);
+});
+
+test("a line too long is too long in one piece as well", () => {
+  const reader = new LineReader(1000);
+  expect(reader.push(`${"x".repeat(2000)}\n`)).toEqual([]);
+  expect(reader.overflowed).toBe(true);
+});
+
+test("the limit a daemon reads requests under is the default, and no request is near it", () => {
+  const reader = new LineReader();
+  const login = encodeMessage({ command: "login", controlUrl: `https://${"a".repeat(2000)}.example.com` });
+  expect(reader.push(login)).toHaveLength(1);
+  expect(reader.push("x".repeat(MAX_REQUEST_LINE + 1))).toEqual([]);
+  expect(reader.overflowed).toBe(true);
+});
+
+test("a status of a thousand peers passes the client's limit", async () => {
+  const peers = Array.from({ length: 1000 }, (_, index) => ({
+    hostname: `device-${index}`,
+    dnsName: `device-${index}.wave.example.com`,
+    ipv4: `10.64.${index % 250}.1`,
+    ipv6: `fd7a::${index.toString(16)}`,
+    services: Array.from({ length: 20 }, (_, n) => ({
+      name: `service-${n}`,
+      dnsName: `service-${n}.wave.example.com`,
+      ipv4: `10.64.${index % 250}.${n + 2}`,
+      url: `https://service-${n}.wave.example.com`,
+    })),
+  }));
+  const big = {
+    type: "status",
+    status: { profiles: [{ controlUrl: "https://control.example.com", state: "up", peers }], events: [] },
+  };
+  const client = await fixture((socket) => socket.write(encodeMessage(big)));
+  const reply = await client.request({ command: "status" }, 5000);
+  if (reply.type !== "status")
+    throw new Error(`expected a status, got ${JSON.stringify(reply).slice(0, 200)}`);
+  expect(reply.status.profiles[0]?.peers).toHaveLength(1000);
+});
+
+test("a response that never ends retires the channel instead of filling memory", async () => {
+  const client = await fixture((socket) => {
+    // 33 MiB without a newline, in pieces as a socket would deliver them.
+    const piece = "x".repeat(1024 * 1024);
+    for (let sent = 0; sent < 33; sent++) socket.write(piece);
+  });
+  const reply = await client.request({ command: "status" }, 10_000);
+  expect(reply).toEqual({
+    type: "error",
+    message: "the daemon sent a line too long to be a response",
+    notice: null,
+  });
+}, 20_000);

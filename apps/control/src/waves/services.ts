@@ -29,8 +29,14 @@ export interface ServiceRow {
   scheme: ServiceScheme;
 }
 
+/** A name of the set that was not taken, and why. */
+export interface NameConflict {
+  name: string;
+  reason: string;
+}
+
 export type SyncResult =
-  | { services: ServiceRow[]; changed: boolean }
+  | { services: ServiceRow[]; changed: boolean; conflicts: NameConflict[] }
   /** A name somebody has to fix, rather than something that broke. */
   | { conflict: string };
 
@@ -112,23 +118,38 @@ export async function syncServices(
     const siblings = await tx.select().from(nodes).where(eq(nodes.waveId, input.waveId));
     const existing = await tx.select().from(waveServices).where(eq(waveServices.waveId, input.waveId));
 
-    // A device and a service may not share a name: inside a wave a name means
-    // one thing, and a resolver that answered twice would be the proof it does
-    // not.
-    for (const label of labels) {
-      if (siblings.some((node) => node.hostname === label)) {
-        return { conflict: `${label}.${wave.dnsSuffix} is a device in this wave` };
-      }
-      const other = existing.find((service) => service.name === label);
-      if (other && other.viaNodeId !== input.viaNodeId)
-        return { conflict: `${label}.${wave.dnsSuffix} is served by another node` };
-      if (other && other.source !== source)
-        return { conflict: `${label}.${wave.dnsSuffix} is served by another service manager` };
-    }
-
     const mine = existing.filter(
       (service) => service.viaNodeId === input.viaNodeId && service.source === source,
     );
+
+    // A device and a service may not share a name: inside a wave a name means
+    // one thing, and a resolver that answered twice would be the proof it does
+    // not.
+    const conflicts: NameConflict[] = [];
+    for (const label of labels) {
+      const name = `${label}.${wave.dnsSuffix}`;
+      const other = existing.find((service) => service.name === label);
+      if (siblings.some((node) => node.hostname === label)) {
+        conflicts.push({ name, reason: `${name} is a device in this wave` });
+      } else if (other && other.viaNodeId !== input.viaNodeId) {
+        conflicts.push({ name, reason: `${name} is served by another node` });
+      } else if (other && other.source !== source) {
+        conflicts.push({ name, reason: `${name} is served by another service manager` });
+      }
+    }
+    // `wave serve` adds one name, typed by the person who reads the answer:
+    // there the refusal is the answer. A connector declares what a whole
+    // cluster serves, and one name somebody else got to first -- any member
+    // can call a device `grafana` -- used to refuse the entire set: nothing new
+    // came in and nothing old went out until a person noticed. So for a
+    // connector the names that are free are synced and the others are said.
+    if (conflicts.length > 0 && source === "local") return { conflict: conflicts[0]?.reason ?? "" };
+    const refused = new Set(
+      conflicts.map((conflict) => conflict.name.slice(0, -(wave.dnsSuffix.length + 1))),
+    );
+    // A refused name this node already serves stays as it is: a conflict is no
+    // reason to take away an address that works.
+    const wanted = labels.filter((label) => !refused.has(label));
     const gone = mine.filter((service) => !labels.includes(service.name));
     for (const service of gone) {
       await tx.delete(waveServices).where(eq(waveServices.id, service.id));
@@ -145,7 +166,7 @@ export async function syncServices(
     // Names, addresses and URL schemes are visible in the signed netmap.
     let added = 0;
     let schemeChanged = false;
-    for (const label of labels) {
+    for (const label of [...wanted, ...mine.filter((s) => refused.has(s.name)).map((s) => s.name)]) {
       const already = mine.find((service) => service.name === label);
       if (already) {
         const scheme = schemeFor(label);
@@ -182,7 +203,7 @@ export async function syncServices(
         .set({ netmapVersion: sql`${waves.netmapVersion} + 1` })
         .where(eq(waves.id, input.waveId));
     }
-    return { services: kept, changed };
+    return { services: kept, changed, conflicts };
   });
 }
 

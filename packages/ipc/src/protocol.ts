@@ -511,16 +511,60 @@ export type Response = z.infer<typeof Response>;
 export const encodeMessage = (message: unknown): string => `${JSON.stringify(message)}\n`;
 
 /**
+ * The longest line a request may be, in characters. Requests are a command and
+ * a handful of names and URLs -- a few hundred bytes; a megabyte is room for
+ * anything that could be added, and still nothing a daemon minds holding.
+ */
+export const MAX_REQUEST_LINE = 1024 * 1024;
+
+/**
+ * The longest line a response may be. A status carries every peer of every
+ * wave with its services, and that is the big one: measured, a wave of 1000
+ * peers with 20 services each is 4 MB of JSON, about 4 kB a peer. Eight times
+ * that, so the limit is never what a large wave runs into.
+ */
+export const MAX_RESPONSE_LINE = 32 * 1024 * 1024;
+
+/**
  * Splits a byte stream into lines. A socket hands over whatever arrived, which
  * may be half a message or three of them.
+ *
+ * A line has a longest length. The daemon runs as root and reads from every
+ * member of the socket's group: without a limit, one of them sending bytes and
+ * never a newline grows the daemon until the machine kills it -- and the
+ * tunnels with it. Past the limit the reader is done for good: it keeps
+ * nothing, returns nothing, and says so in {@link overflowed}, on which the
+ * owner of the socket closes it. It does not throw, because `push` is called
+ * from inside a socket's data handler, where an exception has no catcher.
+ *
+ * The default is the request's limit -- the side that must not trust its
+ * peer. Whoever reads responses asks for the larger one.
  */
 export class LineReader {
   private buffer = "";
+  private dead = false;
+
+  constructor(private readonly maxLine: number = MAX_REQUEST_LINE) {}
+
+  /** True once a line was longer than allowed; nothing is read after that. */
+  get overflowed(): boolean {
+    return this.dead;
+  }
 
   push(chunk: string): string[] {
+    if (this.dead) return [];
     this.buffer += chunk;
-    const lines = this.buffer.split("\n");
+    // Only split when this chunk can have ended a line: a long line arrives in
+    // many chunks, and going over all of it for each one is quadratic.
+    const lines = chunk.includes("\n") ? this.buffer.split("\n") : [this.buffer];
     this.buffer = lines.pop() ?? "";
+    // The unfinished rest, and every finished line: a line that arrives whole
+    // in one chunk is as much too long as one that trickles in.
+    if (this.buffer.length > this.maxLine || lines.some((line) => line.length > this.maxLine)) {
+      this.dead = true;
+      this.buffer = "";
+      return [];
+    }
     return lines.filter((line) => line.trim().length > 0);
   }
 }

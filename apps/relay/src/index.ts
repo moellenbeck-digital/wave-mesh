@@ -1,4 +1,4 @@
-import { startRelayServer } from "./relay-server.ts";
+import { relayLimitsFromEnv, startRelayServer } from "./relay-server.ts";
 import { startStunServer } from "./stun-server.ts";
 
 /**
@@ -17,6 +17,12 @@ const relayPort = Number(process.env.WAVE_RELAY_PORT ?? 3479);
 const hostname = process.env.WAVE_RELAY_HOST ?? "0.0.0.0";
 
 const stun = await startStunServer({ port: stunPort, hostname, log: console.log });
-const relay = await startRelayServer({ port: relayPort, hostname, log: console.log });
+const relay = await startRelayServer({
+  port: relayPort,
+  hostname,
+  log: console.log,
+  // The ceilings and their WAVE_RELAY_* variables are described at RelayLimits.
+  limits: relayLimitsFromEnv(),
+});
 
 console.log(`relay ${relay.publicKey} ready (stun ${stun.port}/udp, relay ${relay.port}/tcp)`);

@@ -16,6 +16,10 @@ export const peerWith = (nodeKey: string) => ({
   nodeKey,
   discoKey: "d",
   candidates: [],
+  hostname: "laptop",
+  dnsName: "laptop.w.internal",
+  ipv4: "10.64.0.2",
+  ipv6: "fd7a::2",
   allowedIps: ["10.64.0.2/32"],
 });
 

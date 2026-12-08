@@ -28,6 +28,16 @@ export type DiscoMessage =
   | { type: "pong"; txid: Uint8Array; observed: Endpoint }
   | { type: "call-me-maybe"; endpoints: Endpoint[] };
 
+/**
+ * How many endpoints of a call-me-maybe are read; the rest is ignored.
+ *
+ * The server keeps at most eight candidates of each kind, so an honest list
+ * is a couple of dozen entries. Unbounded, one packet of 64 KiB named some
+ * nine thousand addresses for the receiver to probe. Truncated rather than
+ * rejected: a sender with a longer list still gets its first ones tried.
+ */
+export const MAX_CALL_ME_MAYBE_ENDPOINTS = 32;
+
 export const looksLikeDisco = (packet: Uint8Array): boolean => {
   if (packet.length < HEADER_LENGTH) return false;
   return DISCO_MAGIC.every((byte, index) => packet[index] === byte);
@@ -99,7 +109,7 @@ function decodeMessage(bytes: Uint8Array): DiscoMessage | null {
   if (type === MessageType.CallMeMaybe) {
     const endpoints: Endpoint[] = [];
     let offset = 1;
-    while (offset < bytes.length) {
+    while (offset < bytes.length && endpoints.length < MAX_CALL_ME_MAYBE_ENDPOINTS) {
       const decoded = decodeEndpoint(bytes, offset);
       if (!decoded) return null;
       endpoints.push(decoded.endpoint);
@@ -133,6 +143,14 @@ export interface DecodedDisco {
   senderDiscoKey: string;
   message: DiscoMessage;
 }
+
+/**
+ * Whether these bytes are the inside of a disco message -- what a sealed
+ * packet decrypts to. For whoever is asked to decrypt something with a disco
+ * key and say what came out (the relay's challenge): that must never be one of
+ * these.
+ */
+export const looksLikeDiscoPlaintext = (plaintext: Uint8Array): boolean => decodeMessage(plaintext) !== null;
 
 /**
  * Decodes a packet, given a way to look up the shared key for a sender. The

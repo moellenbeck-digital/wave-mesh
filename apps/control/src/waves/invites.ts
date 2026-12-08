@@ -274,6 +274,28 @@ async function redeemInvite(
   return { waveId: invite.waveId, waveName: invite.waveName, role: invite.role };
 }
 
+/** The account, if its address is one its provider called verified. */
+async function verifiedUser(db: Database, userId: string) {
+  const rows = await db
+    .select({ id: users.id, email: users.email, emailVerified: users.emailVerified })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const user = rows[0];
+  if (!user?.email || user.emailVerified !== true) return null;
+  return { ...user, email: user.email };
+}
+
+/**
+ * The invitations `autoAcceptInvite` could take for this account: the open
+ * ones for its verified address. Reading them takes none -- this is what a
+ * page may show on a GET, where nothing must be joined.
+ */
+export async function acceptableInvites(db: Database, userId: string): Promise<PendingInvite[]> {
+  const user = await verifiedUser(db, userId);
+  return user ? invitesFor(db, user.email) : [];
+}
+
 /** Where the server took an invitation without anyone opening its link. */
 export type AutoAcceptWhere = "device-approval" | "login";
 
@@ -307,13 +329,8 @@ export async function autoAcceptInvite(
   where: AutoAcceptWhere,
   options: { wave?: string } = {},
 ): Promise<{ waveId: string; waveName: string; role: "admin" | "member" } | null> {
-  const rows = await db
-    .select({ id: users.id, email: users.email, emailVerified: users.emailVerified })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  const user = rows[0];
-  if (!user?.email || user.emailVerified !== true) return null;
+  const user = await verifiedUser(db, userId);
+  if (!user) return null;
 
   const open = await invitesFor(db, user.email);
   // A wave the launcher named is the only one that may be taken: an invitation for

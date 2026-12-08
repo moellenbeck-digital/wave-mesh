@@ -80,6 +80,13 @@ export type ServiceScheme = z.infer<typeof ServiceScheme>;
 
 export const ServiceSyncResponse = z.object({
   services: z.array(z.object({ name: z.string(), ipv4: Ipv4, ipv6: Ipv6 })),
+  /**
+   * Names of the set the server did not take, each with the reason: already a
+   * device, or served by someone else. The rest of the set was synced. Absent
+   * when there are none, and from a server that still refused the whole set
+   * with 409 -- so optional, and not something to default.
+   */
+  conflicts: z.array(z.object({ name: z.string(), reason: z.string() })).optional(),
 });
 export type ServiceSyncResponse = z.infer<typeof ServiceSyncResponse>;
 
@@ -192,6 +199,17 @@ export type CertOrderStatus = z.infer<typeof CertOrderStatus>;
 
 // --- WebSocket /v1/control --------------------------------------------------
 
+/**
+ * How many candidates a node may publish at once.
+ *
+ * The server keeps eight per kind whatever it is sent, and a current client
+ * publishes a few dozen at most. The bound is far above both on purpose: a
+ * client from before candidates expired could stand at a few hundred, and a
+ * message over the bound is dropped whole, which for that device would be no
+ * endpoints at all. What it stops is a list sized by whoever sends it.
+ */
+export const MAX_CANDIDATES = 1024;
+
 export const ClientMessage = z.discriminatedUnion("type", [
   /**
    * Who is speaking, sent first on every connection (D13): which build, for
@@ -209,7 +227,7 @@ export const ClientMessage = z.discriminatedUnion("type", [
     channel: UpdateChannel.optional(),
     autoUpdate: z.boolean().optional(),
   }),
-  z.object({ type: z.literal("endpoints"), candidates: z.array(Candidate) }),
+  z.object({ type: z.literal("endpoints"), candidates: z.array(Candidate).max(MAX_CANDIDATES) }),
   z.object({ type: z.literal("ping") }),
   /**
    * Whether this device enforces the ports of its wave's policy (M7). Sent on

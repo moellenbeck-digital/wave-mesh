@@ -10,7 +10,7 @@ import {
 import { MagicSock, RelayClient } from "@wave/magicsock";
 import { type Candidate, formatEndpoint, type Netmap } from "@wave/proto";
 import { ControlClient, verifyNetmap } from "./api.ts";
-import { confineNetmap } from "./confine.ts";
+import { confineNetmap, waveRecords } from "./confine.ts";
 import { ControlSocket, type ControlSocketOptions } from "./control-socket.ts";
 import { dnsFingerprint, planDns } from "./dns-plan.ts";
 import { findTool } from "./install.ts";
@@ -620,12 +620,7 @@ export interface TunnelSnapshot {
  * the shorter one, and the certificate on the device is for the name either
  * way. The pier zone sits under the wave's suffix, so the queries come here.
  */
-export const resolverRecords = (netmap: Netmap): ResolverConfig["records"] =>
-  [netmap.self, ...netmap.peers, ...(netmap.services ?? []), ...(netmap.piers ?? [])].map((entry) => ({
-    name: entry.dnsName,
-    ipv4: entry.ipv4,
-    ipv6: entry.ipv6,
-  }));
+export const resolverRecords = (netmap: Netmap): ResolverConfig["records"] => waveRecords(netmap);
 
 /**
  * The names one node answers for.
@@ -1165,6 +1160,21 @@ export class Tunnel {
                   this.wg.hybridCapable,
                 );
           if (takeawayOnly && update.upsert.length === 0 && update.remove.length === 0) return update;
+          // The server alone decides which pairs are hybrid, and a server that
+          // takes it back does so silently: the tunnel goes on, classical, and
+          // the label disappears. Say it once where somebody will look -- this
+          // is also what a control server that wants to read the traffic later
+          // would do.
+          for (const peer of update.upsert) {
+            const before = current.peers.find((held) => held.publicKey === peer.publicKey);
+            if (before?.hybrid && peer.hybrid === false) {
+              const name =
+                netmap.peers.find((known) => known.nodeKey === peer.publicKey)?.hostname ?? peer.publicKey;
+              this.log(
+                `${name}: the control server took the post-quantum handshake back; the tunnel is classical now`,
+              );
+            }
+          }
           try {
             await this.wg.setDevice(update);
           } finally {

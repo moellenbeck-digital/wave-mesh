@@ -59,12 +59,21 @@ export function serviceRoutes({ db, hub, nonces }: ServiceRouteDeps) {
       // netmap -- and only when something actually moved.
       if (synced.changed) await hub?.broadcast(node.waveId);
 
+      // Said in the log as well: an operator from before `conflicts` reads
+      // only `services`, and a name that silently is not there would be found
+      // by whoever tries to open it.
+      for (const conflict of synced.conflicts) {
+        console.warn(`services: ${conflict.reason}; not synced for node ${node.id}`);
+      }
+
       return c.json({
         services: synced.services.map((service) => ({
           name: service.name,
           ipv4: service.ipv4,
           ipv6: service.ipv6,
         })),
+        // Left out when empty, so the answer is byte for byte what it was.
+        ...(synced.conflicts.length > 0 ? { conflicts: synced.conflicts } : {}),
       });
     });
 

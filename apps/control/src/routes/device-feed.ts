@@ -19,6 +19,14 @@ interface Watcher {
   /** The waves it listens for. What may be sent is decided per push. */
   waveIds: Set<string>;
   send: (message: FeedMessage) => void;
+  /**
+   * Whether the session this socket was opened with still exists. Asked before
+   * every push; without it (the tests' plain watchers) the socket is trusted
+   * for as long as it is open.
+   */
+  alive?: () => Promise<boolean>;
+  /** Ends the socket once its session is gone. */
+  close?: () => void;
 }
 
 /**
@@ -134,6 +142,15 @@ export class DeviceFeed {
    * costs one query and not one per push.
    */
   private async deliver(watcher: Watcher, waveId: string, nodes: DeviceView[]): Promise<void> {
+    // The session first. Signing out, a password reset and a deleted account
+    // all end the session and none of them knows about this socket: it would
+    // go on receiving the devices of every wave for as long as the tab stays
+    // open -- on a machine somebody signed out of precisely to stop that.
+    if (watcher.alive && !(await watcher.alive())) {
+      this.remove(watcher);
+      watcher.close?.();
+      return;
+    }
     if ((await roleOf(this.db, waveId, watcher.userId)) === null) {
       watcher.waveIds.delete(waveId);
       return;
@@ -180,6 +197,10 @@ export function deviceFeedRoutes({ db, feed }: { db: Database; feed: DeviceFeed 
             userId: user.id,
             waveIds: new Set(waveIds),
             send: (message) => ws.send(JSON.stringify(message)),
+            // The same lookup that let the socket in, so "still valid" means
+            // here what it means for a page: there, not expired, same user.
+            alive: async () => (token ? (await lookupSession(db, token))?.id === user.id : false),
+            close: () => ws.close(UNAUTHENTICATED, "unauthenticated"),
           };
           feed.add(watcher);
         },

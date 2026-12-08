@@ -47,7 +47,15 @@ export function parseBindingResponse(packet: Uint8Array): { txid: string; mapped
     const value = offset + 4;
     if (value + length > packet.length) break;
 
-    if ((type === ATTR_XOR_MAPPED_ADDRESS || type === ATTR_MAPPED_ADDRESS) && packet[value + 1] === 0x01) {
+    // Family, port and four address bytes: eight in all. The length is the
+    // sender's claim and nobody has authenticated the sender, so an attribute
+    // too short for what it says it is gets skipped, not read -- reading past
+    // the packet is a RangeError, and this runs inside the UDP callback.
+    if (
+      (type === ATTR_XOR_MAPPED_ADDRESS || type === ATTR_MAPPED_ADDRESS) &&
+      length >= 8 &&
+      packet[value + 1] === 0x01
+    ) {
       const xor = type === ATTR_XOR_MAPPED_ADDRESS;
       const port = view.getUint16(value + 2) ^ (xor ? MAGIC_COOKIE >>> 16 : 0);
       const raw = (view.getUint32(value + 4) ^ (xor ? MAGIC_COOKIE : 0)) >>> 0;

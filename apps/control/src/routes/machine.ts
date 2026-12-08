@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createMemoryNonceStore, type NonceStore, verifySignedRequest } from "@wave/crypto";
-import { Candidate, PollRequest, RegisterRequest } from "@wave/proto";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { Candidate, MAX_CANDIDATES, PollRequest, RegisterRequest } from "@wave/proto";
+import { and, asc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { html, raw } from "hono/html";
 import { z } from "zod";
@@ -19,7 +19,7 @@ import { newId } from "../ids.ts";
 import { allocateIpv4, ipv6ForIpv4, uniqueHostname } from "../net/addressing.ts";
 import { buildNetmap, type SigningKey, signNetmap } from "../netmap/build.ts";
 import { authKeyWave, claimAuthKey, releaseAuthKey } from "../waves/auth-keys.ts";
-import { autoAcceptInvite } from "../waves/invites.ts";
+import { acceptableInvites, autoAcceptInvite } from "../waves/invites.ts";
 import { roleOf } from "../waves/members.ts";
 import { pierLeaving, unpublishLeavingPier } from "../waves/pier-dns.ts";
 import { plainLinkNotice } from "./account-link.ts";
@@ -51,7 +51,25 @@ const deviceLimitJson = (c: Context, error: DeviceLimitError, baseUrl?: string) 
     403,
   );
 
-const EndpointsBody = z.object({ candidates: z.array(Candidate) });
+/**
+ * The refusal for a WireGuard or disco key another device already holds. 409:
+ * the request is fine, the keys are not free. A device never gets here with
+ * keys it made itself -- they are random -- so this is not something to retry.
+ */
+const keyInUseJson = (c: Context) =>
+  c.json(
+    {
+      error: "the node key or disco key belongs to another device on this server",
+      code: "key_in_use",
+    },
+    409,
+  );
+
+/** The same bound as on the socket, see `ClientMessage` in @wave/proto. */
+const EndpointsBody = z.object({ candidates: z.array(Candidate).max(MAX_CANDIDATES) });
+
+/** How often expired sign-in requests are cleared out, at most. */
+const AUTH_REQUEST_SWEEP_MS = 60 * 1000;
 
 export interface MachineRouteDeps {
   db: Database;
@@ -100,6 +118,23 @@ export function machineRoutes({
       .set({ netmapVersion: sql`${waves.netmapVersion} + 1` })
       .where(eq(waves.id, waveId));
 
+  /**
+   * Deletes sign-in requests whose time is up.
+   *
+   * Anyone can make one -- that is what `wave login` is before anybody has
+   * approved anything -- and nothing ever took them out again, so the table
+   * only grew. An expired request answers `expired` whether its row exists or
+   * not. Done where they are made, and at most once a minute: the delete walks
+   * the table, and it must not become what an unauthenticated request costs.
+   */
+  let authRequestsSweptAt = 0;
+  const sweepAuthRequests = async () => {
+    const now = Date.now();
+    if (now - authRequestsSweptAt < AUTH_REQUEST_SWEEP_MS) return;
+    authRequestsSweptAt = now;
+    await db.delete(authRequests).where(lt(authRequests.expiresAt, new Date(now)));
+  };
+
   app.post("/v1/machine/register", async (c) => {
     const { result, body } = await authenticate(c);
     if (!result.ok) return c.json({ error: result.reason }, 401);
@@ -121,6 +156,26 @@ export function machineRoutes({
     if (!existing.ok && existing.status === 409) return c.json({ error: existing.error }, 409);
     if (existing.ok) {
       const node = existing.node;
+      const sameKeys = node.nodeKey === request.nodeKey && node.discoKey === request.discoKey;
+      // Its own keys again is the ordinary case and needs no question asked.
+      if (!sameKeys && (await keyHeldByAnother(db, request))) return keyInUseJson(c);
+      // Registering again is a netmap for the whole wave (the keys, and the
+      // expiry every peer is told). A device does it when it starts; one that
+      // does it in a loop gets its answer, and the wave is left alone.
+      const withinBudget = hub ? hub.changes.take(node.id) : true;
+      if (!withinBudget) {
+        if (!sameKeys) {
+          c.header("Retry-After", "60");
+          return c.json({ error: "too many key changes, try again in a minute", code: "rate_limited" }, 429);
+        }
+        await db.update(nodes).set({ lastSeenAt: new Date() }).where(eq(nodes.id, node.id));
+        return c.json({
+          status: "authorized",
+          nodeId: node.id,
+          netmap: await withNetmap(node.id),
+          netmapPublicKey: signingKey.publicKey,
+        });
+      }
       await db
         .update(nodes)
         .set({
@@ -143,6 +198,10 @@ export function machineRoutes({
     // A pre-auth key is a human's approval, given in advance and written down.
     // Checked only after the known-machine case above, so a device that is
     // already in the wave never spends one by registering again.
+    // Before a pre-auth key is spent and before a human is asked: keys that
+    // are another device's get neither.
+    if (await keyHeldByAnother(db, request)) return keyInUseJson(c);
+
     if (request.authKey) {
       const target = await authKeyWave(db, request.authKey);
       if (target && (await isSuspended(db, target))) {
@@ -194,6 +253,7 @@ export function machineRoutes({
         // use back. A race for the last place lands here.
         await releaseAuthKey(db, claimed.id);
         if (error instanceof DeviceLimitError) return deviceLimitJson(c, error, config.baseUrl);
+        if (error instanceof KeyInUseError) return keyInUseJson(c);
         throw error;
       }
       // Nobody clicked anything, so the key is the actor's stand-in: whoever
@@ -226,6 +286,7 @@ export function machineRoutes({
       });
     }
 
+    await sweepAuthRequests();
     const pollSecret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
     const requestId = newId("ar");
     await db.insert(authRequests).values({
@@ -370,13 +431,13 @@ export function machineRoutes({
       return c.html(html`<h1>${m.requestExpired}</h1><p>${raw(m.runUpAgainHtml)}</p>`, 410);
     }
 
-    // An open invitation for this account's verified address is taken here, so
-    // the invited person need not have opened its link first (#202). The wave
-    // hint decides between several; the wave itself is then judged like any
-    // other (paused, device limit) at the approval below.
-    await autoAcceptInvite(db, user.id, "device-approval", { wave: wanted });
-
-    const candidates = await waveCandidates(db, user.id);
+    // An open invitation for this account's verified address is *offered*
+    // here, so the invited person need not have opened its link first (#202).
+    // Offered, not taken: this is a GET, and a link anybody can produce --
+    // with a `wave` of their choosing in it -- made a signed-in person a
+    // member of that wave by being followed. Joining is the POST below, like
+    // the approval itself and for the same reason.
+    const candidates = await waveChoices(db, user.id);
     // An account can reach this before it has a network: signing in does not
     // make one any more. The form is where it comes from, and the device link
     // rides along so the approval finishes by itself afterwards.
@@ -397,9 +458,17 @@ export function machineRoutes({
     if (!request) return c.json({ error: "request expired" }, 410);
 
     const picked = String(form.get("wave") ?? "") || undefined;
+    // The invitation the page offered is taken now, with the form that says
+    // so: for the wave that was picked, or -- with nothing picked and no wave
+    // yet -- the one open invitation, which is not a choice. The wave itself
+    // is then judged like any other (paused, device limit) by the approval.
+    const member = await waveCandidates(db, user.id);
+    if (picked ? !member.some((wave) => wave.id === picked) : member.length === 0) {
+      await autoAcceptInvite(db, user.id, "device-approval", { wave: picked });
+    }
     const approved = await approveRequest(db, user.id, request, picked, config.freeDeviceLimit);
     if (approved.kind === "none") return c.redirect(toWaveForm(request.id), 303);
-    if (approved.kind === "choose") return askForWave(c, user, request, approved.waves);
+    if (approved.kind === "choose") return askForWave(c, user, request, await waveChoices(db, user.id));
     if (approved.kind === "suspended") {
       // A page in the plain style, with the web app in front too: this is
       // where the browser lands, and the request stays pending for later.
@@ -412,6 +481,10 @@ export function machineRoutes({
         html`<h1>${m.deviceLimit}</h1><p>${raw(linkUpgrade(Bun.escapeHTML(m.deviceLimitBody(approved.waveName, approved.limit, approved.used))))}</p>`,
         403,
       );
+    }
+    if (approved.kind === "key-in-use") {
+      const m = pageMessages(localeOf(c));
+      return c.html(html`<h1>${m.keyInUse}</h1><p>${m.keyInUseBody}</p>`, 409);
     }
     await audit(db, approved.waveId, userActor(user), {
       action: "device.approve",
@@ -448,16 +521,17 @@ export function machineRoutes({
     const request = await loadPendingRequest(db, c.req.param("id"));
     if (!request) return c.json({ error: "gone" }, 410);
 
-    const membership = await db
-      .select({ id: waves.id, name: waves.name, dnsSuffix: waves.dnsSuffix })
-      .from(waveMembers)
-      .innerJoin(waves, eq(waves.id, waveMembers.waveId))
-      .where(eq(waveMembers.userId, user.id))
-      .orderBy(asc(waveMembers.createdAt), asc(waves.name));
-
+    // The same list the plain page offers: the waves the user is in, then the
+    // ones an open invitation would let them into. Reading it joins nothing.
+    const choices = await waveChoices(db, user.id);
     return c.json({
       request: { id: request.id, hostname: request.hostname, os: request.os },
-      waves: membership,
+      waves: choices.map((wave) => ({
+        id: wave.id,
+        name: wave.name,
+        dnsSuffix: wave.dnsSuffix,
+        ...(wave.invited ? { invited: true } : {}),
+      })),
     });
   });
 
@@ -473,7 +547,7 @@ export function machineRoutes({
     c: Context<{ Variables: Vars }>,
     user: SessionUser,
     request: typeof authRequests.$inferSelect,
-    candidates: { id: string; name: string }[],
+    candidates: { id: string; name: string; invited?: boolean }[],
     preferred?: string,
   ) {
     // A wave the user is not in -- or one that does not exist -- is dropped
@@ -491,7 +565,7 @@ export function machineRoutes({
       : html`${candidates.map(
           (wave) => html`<label>
             <input type="radio" name="wave" value="${wave.id}" required ${wave.id === preselected ? raw("checked") : ""} />
-            ${wave.name}
+            ${wave.name}${wave.invited ? ` ${m.invitedChoice}` : ""}
           </label><br />`,
         )}`;
     const title = only
@@ -537,7 +611,51 @@ export type Approval =
   /** The wave is paused for billing; nobody new comes in until it is live again. */
   | { kind: "suspended"; waveName: string }
   /** The wave's free account holds as many devices as it may, and this one is new to it. */
-  | { kind: "limit"; waveName: string; limit: number; used: number };
+  | { kind: "limit"; waveName: string; limit: number; used: number }
+  /** Another device registered these WireGuard or disco keys since the request was made. */
+  | { kind: "key-in-use" };
+
+/** Thrown where a node would get keys that are another device's. */
+export class KeyInUseError extends Error {
+  constructor() {
+    super("the node key or disco key belongs to another device");
+  }
+}
+
+/**
+ * Whether a different device on this server holds one of these keys.
+ *
+ * A peer is told apart by its WireGuard key and found by its disco key, so a
+ * node that registered somebody else's would sit in the netmaps as them: the
+ * victim's traffic would be offered to the wrong tunnel, and disco packets
+ * are looked up by the sender's key alone. Asked server-wide and not per wave,
+ * because through the shared pier the keys of two waves meet in one netmap.
+ *
+ * "Different" is another machine key. Every enrolment makes its own three
+ * keys (apps/client/src/state.ts), so two waves never legitimately share one;
+ * should a machine key ever sit in two waves with the same node key, that is
+ * one device proving the same identity twice, and nobody is impersonated.
+ *
+ * No unique index stands behind this: two registrations at the same instant
+ * with the same foreign key could both pass. The keys are public, so the one
+ * who could race is the attacker against themselves.
+ */
+async function keyHeldByAnother(
+  db: Pick<Database, "select">,
+  device: { machineKey: string; nodeKey: string; discoKey: string },
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: nodes.id })
+    .from(nodes)
+    .where(
+      and(
+        ne(nodes.machineKey, device.machineKey),
+        or(eq(nodes.nodeKey, device.nodeKey), eq(nodes.discoKey, device.discoKey)),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
 
 /**
  * Creates the node in the wave the user picked and marks the request authorized.
@@ -562,6 +680,35 @@ async function waveCandidates(db: Database, userId: string) {
     .where(eq(waveMembers.userId, userId))
     .orderBy(asc(waveMembers.createdAt), asc(waves.name));
   return membership.map((row) => row.wave);
+}
+
+/**
+ * What the approval page lists: the waves the user is in, and after them the
+ * ones an open invitation for their verified address would let them into.
+ * Only a list -- an invitation is taken when the form names its wave.
+ */
+async function waveChoices(db: Database, userId: string) {
+  const member = await waveCandidates(db, userId);
+  const invited = (await acceptableInvites(db, userId)).filter(
+    (invite) => !member.some((wave) => wave.id === invite.waveId),
+  );
+  if (invited.length === 0) return member.map((wave) => ({ ...wave, invited: false }));
+  const rows = await db
+    .select()
+    .from(waves)
+    .where(
+      inArray(
+        waves.id,
+        invited.map((invite) => invite.waveId),
+      ),
+    );
+  return [
+    ...member.map((wave) => ({ ...wave, invited: false })),
+    ...invited.flatMap((invite) => {
+      const wave = rows.find((row) => row.id === invite.waveId);
+      return wave ? [{ ...wave, invited: true }] : [];
+    }),
+  ];
 }
 
 async function approveRequest(
@@ -597,6 +744,7 @@ async function approveRequest(
   let nodeId: string;
   if (already) {
     nodeId = already.id;
+    if (await keyHeldByAnother(db, request)) return { kind: "key-in-use" };
     await db
       .update(nodes)
       .set({ nodeKey: request.nodeKey, discoKey: request.discoKey, lastSeenAt: new Date() })
@@ -609,6 +757,7 @@ async function approveRequest(
       // later lets the same link finish.
       if (error instanceof DeviceLimitError)
         return { kind: "limit", waveName: wave.name, limit: error.limit, used: error.used };
+      if (error instanceof KeyInUseError) return { kind: "key-in-use" };
       throw error;
     }
   }
@@ -665,6 +814,11 @@ async function createNode(
       machineKey: input.device.machineKey,
       limit: input.deviceLimit,
     });
+
+    // Under the wave lock, so two devices racing into this wave with the same
+    // key cannot both find it free. A browser approval comes by here minutes
+    // after the request was made, and the keys may have been taken since.
+    if (await keyHeldByAnother(tx, input.device)) throw new KeyInUseError();
 
     const siblings = await tx
       .select({ ipv4: nodes.ipv4, hostname: nodes.hostname })

@@ -165,6 +165,7 @@ describe("answering for the names", () => {
 describe("passing connections on", () => {
   let egress: Egress | undefined;
   let upstream: Server | undefined;
+  const lines: string[] = [];
   afterEach(async () => {
     await egress?.close();
     upstream?.close();
@@ -189,7 +190,9 @@ describe("passing connections on", () => {
     table: Map<string, { ipv4: string; local: boolean }>,
     port: number,
     backend = "127.0.0.1",
+    options: { sniffTimeoutMs?: number } = {},
   ) {
+    lines.length = 0;
     egress = await startEgress({
       host: "127.0.0.1",
       tlsPort: 0,
@@ -197,7 +200,8 @@ describe("passing connections on", () => {
       table: () => table,
       backend,
       upstreamPorts: { tls: port, http: port },
-      log: () => {},
+      log: (line) => void lines.push(line),
+      ...options,
     });
     return egress.ports;
   }
@@ -241,6 +245,85 @@ describe("passing connections on", () => {
     // A fatal unrecognized_name alert, not a silent reset.
     expect([...tls]).toEqual([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x70]);
     expect(target.received().length).toBe(0);
+  });
+
+  /** Sends a piece every `everyMs` until the other side closes; resolves with how long that took. */
+  const trickle = (port: number, pieces: Buffer[], everyMs: number) =>
+    new Promise<number>((resolve) => {
+      const started = Date.now();
+      const socket = connect(port, "127.0.0.1");
+      socket.setNoDelay(true);
+      let next = 0;
+      const timer = setInterval(() => {
+        const piece = pieces[next++];
+        if (piece && !socket.destroyed) socket.write(piece);
+      }, everyMs);
+      const done = () => {
+        clearInterval(timer);
+        resolve(Date.now() - started);
+      };
+      socket.on("close", done);
+      socket.on("error", () => {});
+      setTimeout(() => socket.destroy(), 3000);
+    });
+
+  test("a client that trickles its name is cut off at the deadline, not kept while bytes come", async () => {
+    const target = await destination();
+    for (const kind of ["tls", "http"] as const) {
+      const ports = await start(
+        new Map([[NAME, { ipv4: "127.0.0.1", local: false }]]),
+        target.port,
+        "127.0.0.1",
+        {
+          sniffTimeoutMs: 300,
+        },
+      );
+      const whole =
+        kind === "tls" ? await clientHello(NAME) : Buffer.from(`GET / HTTP/1.1\r\nX-Pad: ${"a".repeat(200)}`);
+      // A byte every 40 ms: never idle for long, and never done either.
+      const took = await trickle(
+        ports[kind],
+        [...whole.subarray(0, 60)].map((byte) => Buffer.from([byte])),
+        40,
+      );
+      expect(took).toBeGreaterThanOrEqual(250);
+      expect(took).toBeLessThan(1500);
+      await egress?.close();
+      egress = undefined;
+    }
+    expect(target.received().length).toBe(0);
+  });
+
+  test("a name that arrives in hundreds of pieces is not put together", async () => {
+    const target = await destination();
+    const ports = await start(
+      new Map([[NAME, { ipv4: "127.0.0.1", local: false }]]),
+      target.port,
+      "127.0.0.1",
+      {
+        sniffTimeoutMs: 60_000,
+      },
+    );
+    const hello = await clientHello(NAME);
+    const took = await trickle(
+      ports.tls,
+      [...hello].map((byte) => Buffer.from([byte])),
+      2,
+    );
+    expect(took).toBeLessThan(2500);
+    expect(target.received().length).toBe(0);
+    expect(lines.some((line) => line.includes("too many pieces"))).toBe(true);
+  });
+
+  test("a pod asking for a name again and again writes one line, not one each", async () => {
+    const target = await destination();
+    const ports = await start(new Map(), target.port);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await exchange(ports.http, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n");
+    }
+    const refusals = lines.filter((line) => line.includes("refused"));
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]).toContain("example.com is not a name in this wave");
   });
 
   test("our own services go to the local ingress, not to their wave address", async () => {

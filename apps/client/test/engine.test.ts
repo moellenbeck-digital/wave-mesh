@@ -26,12 +26,24 @@ describe("resolverRecords", () => {
     dnsName: `${hostname}.wave.example.com`,
     ipv4: `10.64.0.${last}`,
     ipv6: `fd7a::${last}`,
+    allowedIps: [`10.64.0.${last}/32`, `fd7a::${last}/128`],
+  });
+  const own = (hostname: string, last: number) => ({
+    ...node(hostname, last),
+    addresses: [`10.64.0.${last}/32`, `fd7a::${last}/128`],
   });
 
   test("answers a pier name with the owner's wave address, the direct way", () => {
     const netmap = {
-      self: node("nas", 1),
-      peers: [node("laptop", 2)],
+      self: own("nas", 1),
+      peers: [
+        {
+          ...node("laptop", 2),
+          allowedIps: ["10.64.0.2/32", "fd7a::2/128", "10.64.1.1/32", "fd7a::1:1/128"],
+        },
+      ],
+      dns: { suffix: "wave.example.com", routes: [] },
+      pier: { nodeId: "n_pier", zone: "pier.wave.example.com" },
       services: [{ dnsName: "grafana.wave.example.com", ipv4: "10.64.1.1", ipv6: "fd7a::1:1" }],
       piers: [
         { name: "app", dnsName: "app.pier.wave.example.com", ipv4: "10.64.0.2", ipv6: "fd7a::2", port: 443 },
@@ -46,7 +58,11 @@ describe("resolverRecords", () => {
   });
 
   test("a netmap without services or piers has only its nodes", () => {
-    const netmap = { self: node("nas", 1), peers: [] } as unknown as Parameters<typeof resolverRecords>[0];
+    const netmap = {
+      self: own("nas", 1),
+      peers: [],
+      dns: { suffix: "wave.example.com", routes: [] },
+    } as unknown as Parameters<typeof resolverRecords>[0];
     expect(resolverRecords(netmap)).toEqual([
       { name: "nas.wave.example.com", ipv4: "10.64.0.1", ipv6: "fd7a::1" },
     ]);
@@ -353,6 +369,7 @@ describe("the system's view of the wave's names", () => {
     dnsName: `${host}.${zone}`,
     ipv4: `10.77.0.${last}`,
     ipv6: `fd7a:1:2::${last}`,
+    allowedIps: [`10.77.0.${last}/32`, `fd7a:1:2::${last}/128`],
   });
   const netmapFor = (zone: string, hosts: string[]) =>
     ({

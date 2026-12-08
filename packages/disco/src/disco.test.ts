@@ -7,6 +7,8 @@ import {
   decodeDisco,
   encodeDisco,
   looksLikeDisco,
+  looksLikeDiscoPlaintext,
+  MAX_CALL_ME_MAYBE_ENDPOINTS,
   newTxid,
 } from "./packet.ts";
 
@@ -143,5 +145,28 @@ describe("packet", () => {
     });
     packet[DISCO_MAGIC.length] = 99;
     expect(decodeDisco(packet, () => bobToAlice)).toBeNull();
+  });
+
+  test("reads only so many endpoints of a call-me-maybe", () => {
+    // Sealed properly by a peer, and still not a list to probe on its word.
+    const endpoints = Array.from({ length: 500 }, (_, index) => ({
+      ip: `198.51.100.${index % 250}`,
+      port: index + 1,
+    }));
+    const packet = encodeDisco({
+      senderDiscoKey: alice.publicKey,
+      sharedKey: aliceToBob,
+      message: { type: "call-me-maybe", endpoints },
+    });
+    const decoded = decodeDisco(packet, () => bobToAlice);
+    if (decoded?.message.type !== "call-me-maybe") throw new Error("not a call-me-maybe");
+    expect(decoded.message.endpoints).toEqual(endpoints.slice(0, MAX_CALL_ME_MAYBE_ENDPOINTS));
+  });
+
+  test("knows the inside of a message from anything else", () => {
+    expect(looksLikeDiscoPlaintext(Uint8Array.from([1, 1, 2, 3, 4, 5, 6, 7, 8]))).toBe(true);
+    expect(
+      looksLikeDiscoPlaintext(new TextEncoder().encode("c29tZSByYW5kb20gdG9rZW4gb2YgYSByZWxheQ==")),
+    ).toBe(false);
   });
 });

@@ -26,4 +26,4 @@ tool (
 // Our fork with the hybrid post-quantum handshake (D17). The same line stands
 // in scripts/wireguard-go/go.mod, which builds the desktop binary;
 // scripts/wireguard-go.test.ts keeps the two equal.
-replace golang.zx2c4.com/wireguard => github.com/moellenbeck-digital/wireguard-go v0.0.0-20261208113114-c17a3768f96b
+replace golang.zx2c4.com/wireguard => github.com/moellenbeck-digital/wireguard-go v0.0.0-20261208171414-770c692939be

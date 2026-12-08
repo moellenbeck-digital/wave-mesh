@@ -26,4 +26,4 @@ require (
 	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446 // indirect
 )
 
-replace golang.zx2c4.com/wireguard => github.com/moellenbeck-digital/wireguard-go v0.0.0-20261208113114-c17a3768f96b
+replace golang.zx2c4.com/wireguard => github.com/moellenbeck-digital/wireguard-go v0.0.0-20261208171414-770c692939be

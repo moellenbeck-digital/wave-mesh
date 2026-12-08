@@ -6,7 +6,8 @@ import { setPolicy, setTags } from "../src/acl/store.ts";
 import { createApp } from "../src/app.ts";
 import { createProviders } from "../src/auth/providers.ts";
 import type { Database } from "../src/db/client.ts";
-import { nodes, users } from "../src/db/schema.ts";
+import { nodes, users, waves } from "../src/db/schema.ts";
+import { NodeChangeLimiter } from "../src/net/node-changes.ts";
 import { addMember } from "../src/waves/members.ts";
 import { removeNode } from "../src/waves/nodes.ts";
 import { CookieJar, createTestDb, createWaveAs, type TestDb, testConfig, testSigningKey } from "./helpers.ts";
@@ -25,11 +26,17 @@ afterEach(async () => {
 });
 
 /** Runs the real app on a real port, because WebSockets need a real server. */
-async function startServer(env: Record<string, string> = {}) {
+async function startServer(env: Record<string, string> = {}, nodeChanges?: NodeChangeLimiter) {
   await testDb.reset();
   const { db } = testDb;
   const config = testConfig(env);
-  const app = createApp({ db, config, providers: createProviders(config), signingKey: testSigningKey() });
+  const app = createApp({
+    db,
+    config,
+    providers: createProviders(config),
+    signingKey: testSigningKey(),
+    nodeChanges,
+  });
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: app.fetch, websocket: app.websocket });
   cleanup.push(() => server.stop(true));
   return { db, base: `http://127.0.0.1:${server.port}`, port: server.port };
@@ -336,6 +343,73 @@ describe("control socket", () => {
   });
 });
 
+describe("what a device may make the server do", () => {
+  test("its version, platform and filter reason are stored without control characters", async () => {
+    const { db, base } = await startServer();
+    const machine = makeMachine("a");
+    await enrol(base, machine, await login(base));
+    const { socket, messages } = connect(base, machine);
+    await waitFor(() => messages.find((m) => m.type === "netmap"));
+
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    cleanup.push(() => {
+      process.off("unhandledRejection", onRejection);
+    });
+
+    const esc = String.fromCharCode(0x1b);
+    const nul = String.fromCharCode(0);
+    // ESC repaints the terminal of whoever runs `wave-admin devices`; NUL is
+    // refused by Postgres, and thrown in the handler that ended the server.
+    socket.send(
+      JSON.stringify({ type: "hello", version: `1.2.3${esc}[2J${nul}`, platform: `linux${nul}-x64` }),
+    );
+    socket.send(JSON.stringify({ type: "filter", enforced: false, reason: `no${esc}[31m nft${nul}\n` }));
+    let row: typeof nodes.$inferSelect | undefined;
+    for (let tries = 0; tries < 100 && row?.filterEnforced !== false; tries++) {
+      [row] = await db.select().from(nodes).where(eq(nodes.hostname, "a"));
+      if (row?.filterEnforced !== false) await Bun.sleep(20);
+    }
+    expect(row?.clientVersion).toBe("1.2.3[2J");
+    expect(row?.clientPlatform).toBe("linux-x64");
+    expect(row?.filterReason).toBe("no[31m nft");
+    expect(rejections).toEqual([]);
+  });
+
+  test("a node holds a few control connections, and the oldest gives way", async () => {
+    const { base } = await startServer();
+    const machine = makeMachine("a");
+    await enrol(base, machine, await login(base));
+
+    const first = connect(base, machine);
+    const closed = Promise.withResolvers<number>();
+    first.socket.addEventListener("close", (event) => closed.resolve(event.code));
+    await waitFor(() => first.messages.find((m) => m.type === "netmap"));
+    const later = [];
+    for (let i = 0; i < 3; i++) {
+      const next = connect(base, machine);
+      await waitFor(() => next.messages.find((m) => m.type === "netmap"));
+      later.push(next);
+    }
+    expect(await closed.promise).toBe(4408);
+    // The newest ones are the ones that stay.
+    for (const next of later) expect(next.socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  test("a frame far larger than anything a node says closes the socket", async () => {
+    const { base } = await startServer();
+    const machine = makeMachine("a");
+    await enrol(base, machine, await login(base));
+    const { socket, messages } = connect(base, machine);
+    await waitFor(() => messages.find((m) => m.type === "netmap"));
+    const closed = Promise.withResolvers<void>();
+    socket.addEventListener("close", () => closed.resolve());
+    socket.send(JSON.stringify({ type: "ping", padding: "x".repeat(1024 * 1024) }));
+    await closed.promise;
+  });
+});
+
 describe("under a policy", () => {
   async function waveOf(base: string, jar: CookieJar): Promise<string> {
     const me = (await (await fetch(`${base}/api/me`, { headers: { cookie: jar.header() } })).json()) as {
@@ -429,8 +503,8 @@ describe("the hybrid handshake (D17)", () => {
     return last?.type === "netmap" ? last.netmap.netmap.peers : [];
   };
 
-  async function pair(env: Record<string, string> = {}) {
-    const { db, base } = await startServer(env);
+  async function pair(env: Record<string, string> = {}, nodeChanges?: NodeChangeLimiter) {
+    const { db, base } = await startServer(env, nodeChanges);
     const jar = await login(base);
     const a = makeMachine("a");
     const b = makeMachine("b");
@@ -483,6 +557,57 @@ describe("the hybrid handshake (D17)", () => {
     say(bob.socket, true);
     await Bun.sleep(200);
     expect(alice.messages.filter((m) => m.type === "netmap").length).toBe(before);
+  });
+
+  test("a change moves the netmap version, so a connection that missed the push is caught up", async () => {
+    const { db, alice, bob } = await pair();
+    const versionOf = async () => (await db.select().from(waves))[0]?.netmapVersion ?? 0;
+    say(alice.socket, true);
+    say(bob.socket, true);
+    await waitFor(() => latestPeers(alice.messages)[0]?.hybrid === true);
+    const before = await versionOf();
+
+    // What a missed broadcast leaves behind: the database says classical, and
+    // alice still holds the netmap that says hybrid. Without a new version
+    // her heartbeat would find nothing to catch up on and the pair would
+    // disagree for good -- one end hybrid, the other not, a tunnel that
+    // stays down.
+    const netmaps = () => alice.messages.filter((m) => m.type === "netmap").length;
+    say(bob.socket, false);
+    await waitFor(() => latestPeers(alice.messages)[0]?.hybrid === undefined);
+    expect(await versionOf()).toBe(before + 1);
+
+    // The same again changes nothing and moves nothing.
+    const settled = netmaps();
+    say(bob.socket, false);
+    await Bun.sleep(150);
+    expect(await versionOf()).toBe(before + 1);
+    alice.socket.send(JSON.stringify({ type: "ping" }));
+    await waitFor(() => alice.messages.filter((m) => m.type === "pong").length > 0);
+    await Bun.sleep(100);
+    expect(netmaps()).toBe(settled);
+  });
+
+  test("a device that flips the flag in a loop does not set the pace, and its last word still holds", async () => {
+    // Two changes per window, and a window short enough to wait for.
+    const { db, alice, bob } = await pair({}, new NodeChangeLimiter(2, 600));
+    const heard = alice.messages.filter((m) => m.type === "netmap").length;
+    say(bob.socket, true);
+    await waitFor(() => alice.messages.filter((m) => m.type === "netmap").length > heard);
+    const before = alice.messages.filter((m) => m.type === "netmap").length;
+
+    for (let i = 0; i < 40; i++) say(alice.socket, i % 2 === 0);
+    say(alice.socket, true);
+    await Bun.sleep(300);
+    // Forty-one messages, and the wave heard at most the budget of them.
+    expect(alice.messages.filter((m) => m.type === "netmap").length - before).toBeLessThanOrEqual(2);
+
+    // Never dropped: once the window is over the pair is what alice said last.
+    await waitFor(() => latestPeers(bob.messages)[0]?.hybrid === true);
+    await waitFor(() => latestPeers(alice.messages)[0]?.hybrid === true);
+    const [row] = await db.select().from(nodes).where(eq(nodes.hostname, "a"));
+    expect(row?.hybridHandshake).toBe(true);
+    expect(alice.messages.filter((m) => m.type === "netmap").length - before).toBeLessThanOrEqual(3);
   });
 
   test("WAVE_PQ_HANDSHAKE=off keeps every pair classical", async () => {
