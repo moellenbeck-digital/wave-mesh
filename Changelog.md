@@ -8,6 +8,18 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.23.0-develop.11 (08.12.2026)
+
+### Neue Funktionen
+
+- **Post-Quanten-sicherer Schlüsseltausch im Tunnel:** Zwei Geräte mit aktuellem wave tauschen ihre Tunnelschlüssel jetzt hybrid aus – zusätzlich zum bisherigen Verfahren mit ML-KEM-768, demselben Handshake, den Tailscale eingeführt hat. Aufgezeichneter Verkehr lässt sich damit auch mit einem künftigen Quantenrechner nicht nachträglich entschlüsseln. Der Server schaltet das je Gerätepaar ein, sobald beide es können; Geräte mit älterem wave bleiben wie bisher erreichbar. `wave status`, das Tray-Fenster und die Geräteliste im Browser zeigen „Post-Quanten“, wo es gilt. Betreiber können es mit `WAVE_PQ_HANDSHAKE=off` abschalten.
+
+### Hinweise
+
+- Die Release-Archive, Container-Images und Apps bringen dafür eine eigene Fassung von wireguard-go mit. Wer wireguard-go selbst installiert (etwa aus der Distribution), behält den bisherigen Schlüsseltausch; `scripts/install-wireguard-go.sh` baut die passende Fassung.
+
+---
+
 ## 🔬 Development v0.23.0-develop.10 (07.12.2026)
 
 ### Fehlerbehebungen
