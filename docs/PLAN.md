@@ -1419,6 +1419,123 @@ die Wave- und Gerätegrenze auf und setzt die Personen auf die gebuchten Plätze
 Anwender-Doku: [`GRATIS-TARIF.md`](GRATIS-TARIF.md) / [`FREE-PLAN.md`](FREE-PLAN.md); Vertrag und Betrieb:
 [`ACCOUNT-SUBSCRIPTIONS.md`](ACCOUNT-SUBSCRIPTIONS.md) / [`.en.md`](ACCOUNT-SUBSCRIPTIONS.en.md).
 
+### D17 — Post-Quanten-Schlüsseltausch im Tunnel (hybrid, wie Tailscale)
+
+**Wer heute mitschneidet, kann morgen entschlüsseln.** WireGuard leitet die Sitzungsschlüssel allein aus
+X25519 ab. Ein Angreifer, der heute Tunnelverkehr aufzeichnet und später einen Quantenrechner hat, kann ihn
+dann lesen („harvest now, decrypt later“). Gegen diesen Fall hilft nur ein Schlüsseltausch, der auch gegen
+einen Quantenrechner hält — und zwar **ab sofort**, nicht erst, wenn es den Rechner gibt. Signaturen trifft
+das nicht in derselben Weise: eine Fälschung braucht den Rechner *während* sie gebraucht wird.
+
+**Wir übernehmen Tailscales Handshake, nicht nur die Idee.** Tailscale hat am 03.12.2026 mit v1.106 einen
+hybriden WireGuard-Handshake ausgerollt ([Blog](https://tailscale.com/blog/pqc-key-exchange),
+[tailscale/wireguard-go#98](https://github.com/tailscale/wireguard-go/pull/98), geprüft von Deirdre Connolly):
+
+- Muster `Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s`. Der Initiator erzeugt **je Handshake** ein
+  flüchtiges ML-KEM-768-Schlüsselpaar (FIPS 203) und schickt den öffentlichen Schlüssel in der Initiation mit,
+  der Responder antwortet mit dem Ciphertext. Das Ergebnis geht zusätzlich zu X25519 in die Schlüssel ein: sie
+  halten, solange **eines von beiden** hält. Forward Secrecy gilt damit auch gegen einen Quantenrechner, alle
+  zwei Minuten neu, wie das Rekeying von WireGuard.
+- Die **Authentifizierung bleibt klassisch** (`es`, `ss`, `se` mit den statischen X25519-Schlüsseln). Das ist
+  Absicht: gegen das Mitschneiden hilft sie nicht, und ein Angreifer mit Quantenrechner, der sich *aktiv* als
+  Peer ausgibt, ist ein späteres Problem als einer, der heute aufzeichnet.
+- Die Initiation wächst von 148 auf **1348 Byte**, die Antwort von 92 auf **1196 Byte**. Der PSK-Platz
+  (`psk2`) bleibt frei.
+- **Es gibt keinen Rückfall im Protokoll.** Beide Seiten müssen vorher wissen, welchen Handshake sie sprechen;
+  wireguard-go nimmt ihn je Peer über die UAPI entgegen (`hybrid=true|false`).
+
+Ein eigenes Verfahren — etwa ein PSK, der wie bei Rosenpass außerhalb von WireGuard über Disco ausgehandelt
+und per `preshared_key=` eingespielt wird — ginge ohne Änderung an wireguard-go. Es bräuchte aber eine eigene
+Synchronisation des Schlüsselwechsels (ein PSK, der auf einer Seite schon gewechselt hat, ist ein toter
+Tunnel), hätte keinen geprüften Entwurf hinter sich und wäre ein zweiter Standard neben dem, den Tailscale
+gerade setzt. Abgewogen und verworfen.
+
+Was daran festliegt:
+
+- **Eine eigene wireguard-go-Fassung: Upstream plus genau dieser Patch.** #98 steht nur in Tailscales Fork;
+  im Upstream-Repository von WireGuard gibt es dazu weder einen Pull Request noch eine Ankündigung (Stand
+  08.12.2026). Tailscales Fork trägt daneben eigene Änderungen, unter anderem an `conn.Bind` — genau der
+  Schnittstelle, die der Go-Kern implementiert (D10). Wir nehmen deshalb unseren gepinnten Upstream-Stand
+  (`ecfc5a8d5446`) und übernehmen nur #98 (MIT-Lizenz): Fork
+  [`moellenbeck-digital/wireguard-go`](https://github.com/moellenbeck-digital/wireguard-go), Branch
+  `wave/hybrid-handshake`, ein Commit, beschrieben in dessen `WAVE.md`. Die Kryptografie ist mit Tailscales
+  Datei verglichen und bis auf API und Sperren gleich; das Wire-Format ist damit dasselbe, das geprüft wurde.
+  Der Quelltext liegt **nicht** in diesem Repository. Gepinnt wird er an genau zwei Stellen, beide als
+  `replace` auf dieselbe Pseudoversion: `scripts/wireguard-go/go.mod` für alles, was ein wireguard-go-Binary
+  baut (Release-Archive über `build-clients.sh`, die Dockerfiles von Connector, Pier und Synology, die
+  Workflows, die E2E-Container — alle über `scripts/install-wireguard-go.sh` bzw. dieses Modul), und
+  `mobile/core/go.mod` für den Go-Kern. `scripts/wireguard-go.test.ts` hält fest, dass beide gleich sind und
+  niemand mehr `golang.zx2c4.com/wireguard@…` direkt holt. `crypto/mlkem` steht in der Go-Standardbibliothek
+  (ab 1.24), es kommt keine Abhängigkeit dazu. Wer den Upstream-Stand anhebt, setzt den Branch neu auf, fährt
+  dessen Tests (`go test ./device`, darin ein Ping zweier Devices mit `hybrid=true`) und hebt beide Pins.
+- **Der Server entscheidet je Paar, und die Netzkarte trägt die Entscheidung.** Ein Gerät meldet über
+  `/v1/control` `{ type: "capabilities", hybridHandshake }` — nach jedem (Neu-)Verbinden, wie den Stand des
+  Portfilters —, und der Server legt es als `nodes.hybrid_handshake` ab (Migration `0033`, `null` = hat nie
+  etwas gesagt). Ändert sich der Wert, schiebt er dem Wave neue Netzkarten, ohne `netmapVersion` zu zählen;
+  derselbe Wert noch einmal schiebt nichts.
+  `buildNetmap()` setzt am Peer `hybrid: true` nur, wenn **beide** Seiten es gemeldet haben. Das Feld ist
+  optional, `looseObject`, **ohne `.default()`** — dieselbe Regel wie für alles unterhalb von `Netmap`, und ein
+  Server ohne D17 lässt es weg. Weil die Netzkarte signiert ist, kann niemand unterwegs ein Paar auf den
+  klassischen Handshake herabstufen; das kann nur der Control-Server, und der kann ohnehin Peers unterschieben.
+- **Gemeldet wird, was das laufende Binary kann, nicht was die Version verspricht.** Auf dem Desktop ist
+  wireguard-go ein eigener Prozess, und welcher, entscheiden `WAVE_WIREGUARD_GO`, das Archiv oder der PATH. Ein
+  ungepatchtes wireguard-go lehnt den unbekannten UAPI-Schlüssel ab — und damit das ganze `set` für den Peer:
+  der Tunnel wäre tot statt klassisch. Der Daemon fragt deshalb beim Start des Interfaces, ob das Device
+  `hybrid=false` annimmt (`WgControl.probeHybrid()`: ein `set` auf den **eigenen** öffentlichen Schlüssel mit
+  `update_only`, den wireguard-go als Platzhalter behandelt — es kann nichts anlegen; Fork antwortet errno 0,
+  Upstream −22), und meldet die Fähigkeit nur dann. Ohne sie schreibt der Client nie `hybrid=`. `reconcile.ts` schreibt `hybrid=` danach **immer
+  ausdrücklich**, auch `false`: ein `set` ändert nur, was es nennt (derselbe Grund wie bei
+  `persistent_keepalive_interval=0`). Im Go-Kern ist die Frage trivial, er bringt seine Fassung mit.
+- **Einmal hybrid, bleibt hybrid.** Die Fähigkeit eines Knotens ändert sich nur mit einem Update. Beim
+  Einschalten erreicht die Netzkarte beide Seiten nicht im selben Augenblick; dazwischen scheitern ein oder
+  zwei Handshakes, WireGuard versucht es alle fünf Sekunden neu. Das ist der Preis, und er fällt je Paar
+  einmal an.
+- **Ein Notschalter am Server** (`WAVE_PQ_HANDSHAKE=off`, auch `false`/`0`): dann lässt `buildNetmap()`
+  `hybrid` überall weg. Gelesen wird er beim Start; der Neustart trennt jedes Gerät, und jedes bekommt beim
+  Wiederverbinden die Netzkarte ohne das Feld. Er ist für einen Fehler im Patch da, nicht für Bequemlichkeit — Tailscale
+  hat denselben (`disable-hybrid-handshakes`) ausdrücklich als vorübergehend.
+- **Die Pfad-MTU wird zur Frage, ob ein Peer überhaupt erreichbar ist.** Die Initiation ist als
+  UDP-Datagramm 1376 Byte groß (IPv4), 1396 Byte (IPv6). Auf Pfaden um 1280 Byte — verschachtelte Tunnel,
+  manche Mobilnetze — kommen die kleinen Disco-Pings durch und die Handshakes nicht; der Pfad sähe gut aus und
+  trüge nichts, und ohne Rückfall gäbe es nichts, worauf auszuweichen wäre. Geplant ist deshalb, Disco-Probes
+  eines Peers mit `hybrid` gelegentlich auf Handshake-Größe aufzufüllen; ein Pfad, auf dem die große Probe nie
+  ankommt, wäre für diesen Peer kein Pfad. **Noch nicht gebaut.** Gemessen ist bisher nur, dass IPv4 auf einer
+  Leitung mit MTU 1280 fragmentiert und trägt (`WAVE_E2E_LINK_MTU=1280 ./test/e2e/two-nodes.sh`); was das nicht
+  zeigt, ist ein Pfad, der Fragmente verwirft. Das Relay ist davon nicht betroffen (`MAX_PAYLOAD` 64 KiB,
+  darunter TCP).
+- **Sichtbar wird es dort, wo man den Pfad schon sieht.** `handshake` (`hybrid` | `classic`, erst nach einem
+  Handshake) je Peer im IPC-Status und im Status des Go-Kerns, abgelesen am WireGuard-Device (`hybrid=true` in
+  `get`); `wave status` und die Tray-Karte schreiben „post-quantum“/„Post-Quanten“ neben den Pfad, die
+  Geräteliste im Browser „Post-Quanten-Handshake“ unter der Version — dort ist es die gemeldete Fähigkeit des
+  Geräts, nicht der Zustand eines Tunnels. Ein klassischer Tunnel bekommt nirgends ein Wort: er ist der alte
+  Normalfall, und eine Markierung läse sich als Warnung. Die Wörter liegen in `@wave/ipc` (`words.ts`); Logs
+  bleiben englisch. In den Apps (iOS, Android) ist das Statusfeld da, gezeichnet wird es noch nicht.
+- **Gegen Tailscale-Geräte gibt es nichts zu verhandeln**: es sind getrennte Netze. Dass das Wire-Format
+  dasselbe ist, zählt für die Prüfung des Entwurfs, nicht für Interoperabilität.
+
+**Was klassisch bleibt, und in welcher Reihenfolge es folgt:**
+
+1. **TLS zu Control-Server und Relay.** Möglicherweise schon hybrid: Go-Server (Traefik) handeln
+   `X25519MLKEM768` seit Go 1.24 von sich aus an, der Go-Kern ebenso; ob Bun (BoringSSL) es als Client
+   anbietet, ist nicht gemessen. Gemessen wird mit `openssl s_client -groups X25519MLKEM768` gegen den
+   Ingress und mit einem Mitschnitt des ClientHello des Bun-Clients, bevor hier etwas behauptet wird. Über
+   diese Verbindung laufen Sitzungen, Netzkarten und Pre-Auth-Keys, kein Nutzverkehr.
+2. **Die Release-Signatur (D13).** Sie ist der langlebigste Vertrauensanker: jedes Gerät pinnt
+   `RELEASE_PUBLIC_KEYS` über Jahre und führt als root aus, was damit signiert ist. Das Manifest bekommt
+   zusätzlich eine ML-DSA-65-Signatur (FIPS 204), und ein Client, der den neuen Schlüssel kennt, verlangt
+   **beide**. Früh zu bauen, weil der Schlüssel erst bei den Geräten ankommen muss, bevor er gebraucht wird.
+3. **Die Netzkarten-Signatur** (Ed25519, gepinnt je Anmeldung) folgt demselben Muster, mit weniger Eile: ein
+   Gerät meldet sich bei einem Schlüsselwechsel ohnehin neu an.
+4. **Disco** bleibt X25519. Darin stehen Endpunkte, kein Nutzverkehr.
+
+**Stand der Prüfung (08.12.2026).** Geprüft: der Patch mit seinen eigenen Tests auf unserem Upstream-Stand;
+die Probe an echten Prozessen (Upstream → nicht fähig, Fork → fähig, in beiden Fällen kein Peer angelegt);
+`two-nodes.sh` mit dem Fork (beide Devices halten den Peer mit `hybrid=true`, `wave status` sagt es) und mit
+Upstream (klassisch, Tunnel trägt); `mobile-core.sh` — Go-Kern gegen Bun-Client, hybrid über die `conn.Bind`
+des Kerns; `nat-traversal.sh` und `relay-fallback.sh` mit den großen Handshakes; MTU 1280 mit Fragmentierung.
+Offen: ein gemischtes Paar alt/neu in einem Skript statt nacheinander, die aufgefüllten Disco-Probes und ein
+Pfad, der Fragmente verwirft; die Anzeige in den Apps; ein echtes Telefon.
+
 ## 4. Repo-Struktur
 
 ```
@@ -1548,6 +1665,9 @@ Damit ist ein Neustart oder ein verpasstes Delta unkritisch.
 ## 8. Sicherheit
 
 - Netmap signiert (Ed25519) → ein kompromittierter Transport kann keine Peer-Keys unterschieben.
+- Schlüsseltausch im Tunnel hybrid X25519 + ML-KEM-768 (D17), sobald beide Peers es können → aufgezeichneter
+  Verkehr bleibt auch gegen einen späteren Quantenrechner vertraulich. Authentifizierung und Signaturen bleiben
+  vorerst klassisch.
 - Node-Key-Ablauf (Default 180 Tage), erzwungenes Re-Auth; Device-Approval optional pro Wave.
 - ACLs (HuJSON-ähnlich, JSON in v1): `src`/`dst`/`ports`. Durchsetzung **zweistufig**:
   Control gibt einem Node nur die Peers in die Netmap, die er sehen darf (Hauptschutz),
@@ -1581,6 +1701,7 @@ Damit ist ein Neustart oder ein verpasstes Delta unkritisch.
 | **M15** | Zwischenablage | `Peer.clipboard` nur in Netzkarten desselben Menschen, Meldung `{ type: "clipboard", receive }` und `nodes.clipboard_receive`, Freigabe des Ports im `packetFilter`, Listener auf der Wave-Adresse im Daemon und im Go-Kern, IPC zum Tray, Plattformweiche `clipboard.ts` (Wayland, NSPasteboard, Win32), Share Extension/App Intent und Benachrichtigung auf den Telefonen (D15) | Text, der auf dem Notebook kopiert wird, lässt sich auf einem zweiten Notebook desselben Menschen sofort einfügen, auf dessen iPhone nach einem Tippen auf die Benachrichtigung, und in die Gegenrichtung über „Teilen → wave“ — ein Gerät eines anderen Mitglieds bekommt nichts, und was ein Passwort-Manager als vertraulich markiert, verlässt das Gerät nicht |
 | **M16** | Home Assistant | App mit `host_network`, `wave daemon` im Vordergrund, Zustand in `/data`, Pre-Auth-Key, Auto-Update aus, HTTPS per TLS-Listener auf der Wave-Adresse, später Ingress-Seite aus `dsm-ui` und Resolver als Opt-in für das DNS-Plugin — Plan in [`HOME-ASSISTANT.md`](HOME-ASSISTANT.md) | eine Integration in Home Assistant erreicht ein Gerät im Wave, und Home Assistant ist aus dem Wave unter seinem Namen per HTTPS erreichbar, ohne dass sich im LAN etwas ändert |
 | **M17** | Geteilter Pier | D12a: ein Pier im Hosting-Wave für alle Waves ohne eigenen, Zufallszone unter `WAVE_SHARED_PIER_DOMAIN` oder `pier.<eigene-domain>`, Filter auf dem Gerät, Freigabe durch Owner/Admin | `test/e2e/shared-pier.sh`: zwei Waves, ein Pier, jeder Name erreicht sein Gerät per SNI, der Pier nur den beanspruchten Port |
+| **M18** | Post-Quanten-Handshake | D17: eigene wireguard-go-Fassung (Upstream + tailscale/wireguard-go#98), Fähigkeit `pq-handshake-v1` am Knoten (geprüft am laufenden Binary), `Peer.hybrid` in der Netzkarte, `hybrid=` in der UAPI, Notschalter `WAVE_PQ_HANDSHAKE`, aufgefüllte Disco-Probes, `PeerStatus.handshake` in CLI/Tray/App/Web; danach hybride Release-Signatur (Ed25519 + ML-DSA-65) | zwei aktuelle Geräte verbinden sich direkt und über das Relay mit `hybrid`, ein Gerät mit altem Client oder ungepatchtem wireguard-go bleibt klassisch erreichbar, und auf einer Leitung mit MTU 1280 bleibt kein Peer ohne Pfad |
 
 **Erledigt: M0, M1, M2, M3, M4, M5, M6, M11; M10 bis auf den Lauf auf echter Hardware; M13 bis auf den ersten echten Release.** M5 ist mit M6 zusammen fertig
 geworden, weil beide dieselbe Arbeit brauchten: Der Server schreibt jetzt über
@@ -1761,6 +1882,8 @@ er hat kaum Abhängigkeiten zu M1–M4.
 | Root-Rechte für TUN/DNS/Routen | Angriffsfläche | Prozesstrennung, `SO_PEERCRED`, minimale Capabilities (`CAP_NET_ADMIN`) |
 | MTU/Fragmentierung über Relay | sporadische Hänger | 1280 Default, PMTU-Probing in M9 |
 | Relay-Betriebskosten | Bandbreite | Quoten pro Node, Self-Host-Relay dokumentieren |
+| **Hybrider Handshake über enge Pfade** (D17) | 1348-Byte-Initiation erreicht den Peer nicht, kein Rückfall im Protokoll | aufgefüllte Disco-Probes werten solche Pfade ab, Relay trägt immer; Notschalter `WAVE_PQ_HANDSHAKE=off` |
+| **Patch in wireguard-go läuft auseinander** | eigene Fassung veraltet gegenüber Upstream | nur ein Patch auf Upstream, beim Anheben des Pins neu übernommen und getestet |
 
 ## 11. Offene Fragen
 

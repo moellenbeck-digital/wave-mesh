@@ -36,10 +36,11 @@ TARGETS=(
 # looks beside the unpacked binary first, which is what these end up as.
 #
 # Both are pinned rather than tracked: a release has to be the same bytes when
-# it is rebuilt, and "@latest" is not a version. To bump, put the new one here
-# -- `go list -m -versions golang.zx2c4.com/wireguard` and wintun.net say what
-# is on offer.
-WIREGUARD_GO_VERSION="v0.0.0-20260522210424-ecfc5a8d5446"
+# it is rebuilt, and "@latest" is not a version. wireguard-go is our fork with
+# the hybrid post-quantum handshake (D17), and its pin lives in
+# scripts/wireguard-go/go.mod -- the one place every build of it reads. Wintun
+# is pinned here; wintun.net says what is on offer.
+WIREGUARD_GO_MODULE="$root/scripts/wireguard-go"
 WINTUN_VERSION="0.14.1"
 # From wintun.net; checked before the zip is opened, because this is the one
 # file here that is downloaded prebuilt rather than compiled from source.
@@ -82,32 +83,20 @@ vendor="$out/vendor"
 # A throwaway module, because `go build <module path>` needs one and
 # `go install pkg@version` refuses to cross-compile with GOBIN set. Set up
 # once; the module cache makes the six builds after it cheap.
-prepare_wireguard_go() {
-  [[ -f "$vendor/wgsrc/go.sum" ]] && return 0
-  mkdir -p "$vendor/wgsrc"
-  cat > "$vendor/wgsrc/go.mod" <<EOF
-module wave-mesh/wireguard-go-build
-
-go 1.23
-EOF
-  (cd "$vendor/wgsrc" && GOFLAGS=-mod=mod go get "golang.zx2c4.com/wireguard@$WIREGUARD_GO_VERSION")
-}
-
 build_wireguard_go() { # <goos> <goarch> <outfile>
   local goos="$1" goarch="$2" outfile="$3"
-  prepare_wireguard_go
   # CGO off on purpose: it is what lets one runner produce all six, and
   # wireguard-go needs no C on any of them.
-  (cd "$vendor/wgsrc" && GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
+  (cd "$WIREGUARD_GO_MODULE" && GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
     go build -trimpath -o "$outfile" golang.zx2c4.com/wireguard)
 }
 
-# Prepares the module itself rather than assuming someone already built: the
-# licence lives in the module cache, and on a fresh runner nothing has put it
-# there yet. Getting this order wrong only fails on a cold machine.
+# Asks the module rather than assuming a path: the licence lives in the module
+# cache under the fork's name, and on a fresh runner nothing has put it there
+# yet -- `go list` downloads it. Getting this order wrong only fails on a cold
+# machine.
 wireguard_go_license() {
-  prepare_wireguard_go >&2
-  echo "$(go env GOMODCACHE)/golang.zx2c4.com/wireguard@$WIREGUARD_GO_VERSION/LICENSE"
+  echo "$(cd "$WIREGUARD_GO_MODULE" && go list -m -f '{{.Dir}}' golang.zx2c4.com/wireguard)/LICENSE"
 }
 
 # Wintun ships as signed prebuilt DLLs and says so: they are "the only

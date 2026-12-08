@@ -17,8 +17,8 @@ ARG BUN_VERSION=1.4.2
 RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
     && ln -s /root/.bun/bin/bun /usr/local/bin/bun
 
-# wireguard-go for the desktop peers the tests run against the phone core.
-RUN GOBIN=/usr/local/bin go install golang.zx2c4.com/wireguard@latest \
-    && mv /usr/local/bin/wireguard /usr/local/bin/wireguard-go
+# wireguard-go for the desktop peers is not part of the image: its pin is
+# repository content (scripts/wireguard-go/go.mod, D17), and run.sh builds it
+# from the mounted tree before every test.
 
 WORKDIR /repo

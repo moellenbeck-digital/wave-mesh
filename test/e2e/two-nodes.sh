@@ -26,8 +26,15 @@ ip link set veth-a up
 ip netns exec nodeb ip addr add 10.99.0.2/24 dev veth-b
 ip netns exec nodeb ip link set veth-b up
 ip netns exec nodeb ip link set lo up
+# A narrower link on request. The hybrid handshake's initiation is 1348 bytes
+# (D17) and does not fit a 1280 link in one datagram: run with
+# WAVE_E2E_LINK_MTU=1280 to see it fragment and still carry.
+if [[ -n "${WAVE_E2E_LINK_MTU:-}" ]]; then
+  ip link set veth-a mtu "$WAVE_E2E_LINK_MTU"
+  ip netns exec nodeb ip link set veth-b mtu "$WAVE_E2E_LINK_MTU"
+fi
 ip netns exec nodeb ping -c1 -W2 10.99.0.1 >/dev/null || fail "veth link is down"
-ok "node A 10.99.0.1 <-> node B 10.99.0.2"
+ok "node A 10.99.0.1 <-> node B 10.99.0.2${WAVE_E2E_LINK_MTU:+ (MTU $WAVE_E2E_LINK_MTU)}"
 
 step "control server"
 WAVE_PORT=8080 WAVE_BASE_URL="$CONTROL" WAVE_HOST=0.0.0.0 \
@@ -64,6 +71,19 @@ ping -c3 -W5 -I wave0 "$B_IP" >/dev/null || { dump_logs; fail "A could not reach
 ok "A ($A_IP) -> B ($B_IP)"
 ip netns exec nodeb ping -c3 -W5 -I wave1 "$A_IP" >/dev/null || fail "B could not reach A over the tunnel"
 ok "B ($B_IP) -> A ($A_IP)"
+
+step "the handshake is post-quantum (D17)"
+# Both ends run the fork of wireguard-go, so both say they can, and the server
+# pairs them. Read off WireGuard itself: a client that only believed it had
+# set the key would pass a status check and still shake hands classically.
+for side in "wave0" "wave1"; do
+  bun "$REPO/test/e2e/wgget.ts" "/run/wireguard/$side.sock" | grep -q '^hybrid=true$' \
+    || { dump_logs; fail "$side holds its peer without hybrid=true -- is $WG_BIN our fork? (scripts/install-wireguard-go.sh)"; }
+done
+ok "WireGuard holds the peer as hybrid on both ends"
+bun "$REPO/apps/client/src/cli.ts" status --once --daemon "$WORK/a.waved.sock" 2>&1 | grep -q 'post-quantum' \
+  || fail "wave status does not call the tunnel post-quantum"
+ok "wave status says post-quantum"
 
 step "the wave's own names resolve"
 # systemd-resolved is not running in this sandbox, so ask the node's resolver

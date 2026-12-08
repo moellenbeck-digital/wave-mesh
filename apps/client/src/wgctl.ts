@@ -21,6 +21,12 @@ export interface WgPeerState {
   lastHandshakeSeconds: number;
   rxBytes: number;
   txBytes: number;
+  /**
+   * Whether the handshake with this peer is the hybrid post-quantum one (D17).
+   * Our wireguard-go prints `hybrid=true` only when it is on; anything else --
+   * off, or a wireguard-go without it -- reads as false.
+   */
+  hybrid: boolean;
 }
 
 export interface WgDeviceState {
@@ -35,6 +41,13 @@ export interface DesiredPeer {
   endpoint?: string | undefined;
   allowedIps: string[];
   persistentKeepalive: number;
+  /**
+   * `hybrid=` for this peer (D17), or undefined to write no such line. Only a
+   * wireguard-go that took the key in {@link WgControl.probeHybrid} is ever
+   * told: an upstream one rejects the whole set over it, and the tunnel would
+   * be dead rather than classical.
+   */
+  hybrid?: boolean | undefined;
 }
 
 /**
@@ -140,6 +153,7 @@ export function parseDeviceState(response: string): WgDeviceState {
           lastHandshakeSeconds: 0,
           rxBytes: 0,
           txBytes: 0,
+          hybrid: false,
         };
         device.peers.push(peer);
         break;
@@ -160,6 +174,9 @@ export function parseDeviceState(response: string): WgDeviceState {
         break;
       case "tx_bytes":
         if (peer) peer.txBytes = Number(value);
+        break;
+      case "hybrid":
+        if (peer) peer.hybrid = value === "true";
         break;
       default:
         break;
@@ -189,6 +206,9 @@ export function buildSetRequest(request: SetDeviceRequest): string {
     lines.push(`public_key=${keyToHex(peer.publicKey)}`);
     if (peer.endpoint) lines.push(`endpoint=${peer.endpoint}`);
     lines.push(`persistent_keepalive_interval=${peer.persistentKeepalive}`);
+    // Always said outright once it is said at all: a set changes only what it
+    // names, and a peer that was hybrid would otherwise stay hybrid.
+    if (peer.hybrid !== undefined) lines.push(`hybrid=${peer.hybrid}`);
     // Replace rather than append: allowed IPs are authoritative in the netmap,
     // and appending would leave stale routes behind after a renumbering.
     lines.push("replace_allowed_ips=true");
@@ -202,8 +222,41 @@ export function parseErrno(response: string): number {
   return match?.[1] ? Number(match[1]) : -1;
 }
 
+/**
+ * The request {@link WgControl.probeHybrid} sends. It names this device's own
+ * public key, which wireguard-go turns into a placeholder that is never a peer,
+ * and `update_only` keeps it from creating one should the private key not be
+ * set yet. So the one thing it can do is answer whether `hybrid` is a key it
+ * knows: errno 0 from our fork, -22 (EINVAL) from upstream.
+ */
+export const hybridProbeRequest = (ownPublicKey: string): string =>
+  `set=1\npublic_key=${keyToHex(ownPublicKey)}\nupdate_only=true\nhybrid=false\n\n`;
+
 export class WgControl {
+  /**
+   * Whether this wireguard-go takes `hybrid=` (D17), once
+   * {@link probeHybrid} has asked. False until then: nothing is written that
+   * the process might refuse.
+   */
+  hybridCapable = false;
+
   constructor(private readonly socketPath: string) {}
+
+  /**
+   * Asks the running process -- not the build -- whether it has the hybrid
+   * handshake. On a desktop wireguard-go is a process of its own, found beside
+   * the binary, on the PATH or through WAVE_WIREGUARD_GO, and only the one that
+   * runs can say. Never throws: a probe that cannot be answered is "no".
+   */
+  async probeHybrid(ownPublicKey: string): Promise<boolean> {
+    try {
+      const response = await uapiExchange(this.socketPath, hybridProbeRequest(ownPublicKey));
+      this.hybridCapable = parseErrno(response) === 0;
+    } catch {
+      this.hybridCapable = false;
+    }
+    return this.hybridCapable;
+  }
 
   async getDevice(): Promise<WgDeviceState> {
     const response = await uapiExchange(this.socketPath, "get=1\n\n");

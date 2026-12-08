@@ -205,7 +205,7 @@ export function createApp({
     passwordRoutes({ db, config, throttle, codeThrottle, passwordReset: passwordResetOffered(mailer) }),
   );
 
-  const hub = new NetmapHub(db, signingKey, config.relays, config.sharedPier?.domain);
+  const hub = new NetmapHub(db, signingKey, config.relays, config.sharedPier?.domain, config.pqHandshake);
   app.route("/", accountRoutes({ db, hub, config, dnsFetch }));
   // The same events, told to the other audience: nodes get a signed netmap,
   // browsers get the device list they are rendering.

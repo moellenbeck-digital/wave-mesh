@@ -1,5 +1,5 @@
 import { intlTag } from "@wave/i18n";
-import { type ProfileStatus, pathWords, readNotice, type Status, waveLabel } from "@wave/ipc";
+import { type ProfileStatus, pathWords, readNotice, type Status, tunnelWords, waveLabel } from "@wave/ipc";
 import { locale, t } from "./messages.ts";
 
 /**
@@ -106,7 +106,10 @@ export function renderProfile(snapshot: ProfileStatus, events: string[] = snapsh
     for (const peer of snapshot.peers) {
       lines.push(
         `${pad(peer.hostname, nameWidth)}  ${pad(peer.ipv4, addressWidth)}  ` +
-          `${padVisible(describePath(peer), 34)}  ${describeHandshake(peer.lastHandshakeSecondsAgo)}`,
+          `${padVisible(describePath(peer), 34)}  ${describeHandshake(peer.lastHandshakeSecondsAgo)}` +
+          // Said only where it holds (D17); a classical tunnel is the old
+          // normal and gets no word, so nothing reads as a warning.
+          (peer.handshake === "hybrid" ? `  ${green(tunnelWords(locale()).postQuantum)}` : ""),
       );
       for (const service of peer.services) lines.push(describeService(service));
     }

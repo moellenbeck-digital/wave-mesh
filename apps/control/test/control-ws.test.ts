@@ -25,10 +25,10 @@ afterEach(async () => {
 });
 
 /** Runs the real app on a real port, because WebSockets need a real server. */
-async function startServer() {
+async function startServer(env: Record<string, string> = {}) {
   await testDb.reset();
   const { db } = testDb;
-  const config = testConfig();
+  const config = testConfig(env);
   const app = createApp({ db, config, providers: createProviders(config), signingKey: testSigningKey() });
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: app.fetch, websocket: app.websocket });
   cleanup.push(() => server.stop(true));
@@ -419,5 +419,83 @@ describe("under a policy", () => {
     // Given the same moment to arrive, which it had for alice.
     await Bun.sleep(200);
     expect(carol.messages.some((m) => m.type === "disco-hint")).toBe(false);
+  });
+});
+
+describe("the hybrid handshake (D17)", () => {
+  /** The newest netmap a socket was pushed, as the peers it names. */
+  const latestPeers = (messages: ServerMessage[]) => {
+    const last = messages.filter((m) => m.type === "netmap").at(-1);
+    return last?.type === "netmap" ? last.netmap.netmap.peers : [];
+  };
+
+  async function pair(env: Record<string, string> = {}) {
+    const { db, base } = await startServer(env);
+    const jar = await login(base);
+    const a = makeMachine("a");
+    const b = makeMachine("b");
+    await enrol(base, a, jar);
+    await enrol(base, b, jar);
+    const alice = connect(base, a);
+    const bob = connect(base, b);
+    await waitFor(() => alice.messages.find((m) => m.type === "netmap"));
+    await waitFor(() => bob.messages.find((m) => m.type === "netmap"));
+    return { db, alice, bob };
+  }
+
+  const say = (socket: WebSocket, hybridHandshake: boolean) =>
+    socket.send(JSON.stringify({ type: "capabilities", hybridHandshake }));
+
+  test("a pair gets it once both ends said their tunnel takes it, and both hear of it", async () => {
+    const { db, alice, bob } = await pair();
+    // Nobody has said anything: classical, and the field is not even there.
+    const first = latestPeers(alice.messages)[0];
+    expect(first?.hostname).toBe("b");
+    expect(first && "hybrid" in first).toBe(false);
+
+    say(alice.socket, true);
+    let row: typeof nodes.$inferSelect | undefined;
+    for (let tries = 0; tries < 100 && row?.hybridHandshake !== true; tries++) {
+      [row] = await db.select().from(nodes).where(eq(nodes.hostname, "a"));
+      if (row?.hybridHandshake !== true) await Bun.sleep(20);
+    }
+    expect(row?.hybridHandshake).toBe(true);
+    // One end alone is no pair: a hybrid initiation to a classical responder
+    // is dropped, and there is no fallback.
+    expect(latestPeers(bob.messages)[0]?.hybrid).toBeUndefined();
+
+    say(bob.socket, true);
+    await waitFor(() => latestPeers(alice.messages)[0]?.hybrid === true);
+    await waitFor(() => latestPeers(bob.messages)[0]?.hybrid === true);
+
+    // And back: an end that can no longer do it takes the pair with it.
+    say(bob.socket, false);
+    await waitFor(() => latestPeers(alice.messages)[0]?.hybrid === undefined);
+    await waitFor(() => latestPeers(bob.messages)[0]?.hybrid === undefined);
+  });
+
+  test("saying the same again pushes nothing", async () => {
+    const { alice, bob } = await pair();
+    say(alice.socket, true);
+    say(bob.socket, true);
+    await waitFor(() => latestPeers(alice.messages)[0]?.hybrid === true);
+    const before = alice.messages.filter((m) => m.type === "netmap").length;
+    say(bob.socket, true);
+    await Bun.sleep(200);
+    expect(alice.messages.filter((m) => m.type === "netmap").length).toBe(before);
+  });
+
+  test("WAVE_PQ_HANDSHAKE=off keeps every pair classical", async () => {
+    const { db, alice, bob } = await pair({ WAVE_PQ_HANDSHAKE: "off" });
+    say(alice.socket, true);
+    say(bob.socket, true);
+    for (let tries = 0; tries < 100; tries++) {
+      const rows = await db.select().from(nodes);
+      if (rows.every((row) => row.hybridHandshake === true)) break;
+      await Bun.sleep(20);
+    }
+    await Bun.sleep(100);
+    expect(latestPeers(alice.messages)[0]?.hybrid).toBeUndefined();
+    expect(latestPeers(bob.messages)[0]?.hybrid).toBeUndefined();
   });
 });

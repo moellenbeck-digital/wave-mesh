@@ -30,6 +30,9 @@ type PeerView struct {
 	// Seconds since the last WireGuard handshake with this peer, or -1 for
 	// none yet. Online in the netmap is the server's view; this is ours.
 	LastHandshakeSeconds int `json:"lastHandshakeSeconds"`
+	// Which key exchange the tunnel uses (D17): "hybrid" (ML-KEM-768 with
+	// X25519) or "classic", and empty before any handshake.
+	Handshake string `json:"handshake,omitempty"`
 	// What WireGuard sent to and got from this peer: the one place that
 	// tells "nothing left this phone" from "nothing came back".
 	TxBytes int64 `json:"txBytes"`
@@ -212,6 +215,14 @@ func (e *Engine) Status() Status {
 				if hexKey, err := wavecrypto.KeyToHex(peer.NodeKey); err == nil {
 					if device, known := devicePeers[hexKey]; known {
 						peerView.LastHandshakeSeconds = device.handshakeAge
+						// No fallback between the two (D17): a handshake
+						// that completed on a hybrid peer was a hybrid one.
+						if device.handshakeAge >= 0 {
+							peerView.Handshake = "classic"
+							if device.hybrid {
+								peerView.Handshake = "hybrid"
+							}
+						}
 						peerView.TxBytes, peerView.RxBytes = device.txBytes, device.rxBytes
 					}
 				}
@@ -262,6 +273,7 @@ func (e *Engine) StatusJSON() string {
 // keyed by its public key in hex.
 type wireguardPeer struct {
 	handshakeAge int // seconds, -1 for none yet
+	hybrid       bool
 	txBytes      int64
 	rxBytes      int64
 }
@@ -291,6 +303,9 @@ func wireguardPeers(entry *wave) map[string]wireguardPeer {
 			if value, err := strconv.ParseInt(seconds, 10, 64); err == nil && value > 0 {
 				view.handshakeAge = int(max(0, now-value))
 			}
+		}
+		if line == "hybrid=true" {
+			view.hybrid = true
 		}
 		if bytes, found := strings.CutPrefix(line, "tx_bytes="); found {
 			view.txBytes, _ = strconv.ParseInt(bytes, 10, 64)

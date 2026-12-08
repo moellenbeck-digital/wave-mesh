@@ -59,6 +59,7 @@ export class ControlSocket {
   private socket?: WebSocket;
   private lastEndpoints?: Candidate[];
   private lastFilter?: { enforced: boolean; reason?: string };
+  private lastCapabilities?: { hybridHandshake: boolean };
   private heartbeat?: ReturnType<typeof setInterval>;
   private awaitingPong = false;
   private closed = false;
@@ -117,6 +118,8 @@ export class ControlSocket {
       // The server keeps it per device, but a reconnect may be to a server
       // that restarted from a dump, or to one that just learned the field.
       if (this.lastFilter) this.send({ type: "filter", ...this.lastFilter });
+      // What the tunnel can do (D17); the server pairs hybrid handshakes on it.
+      if (this.lastCapabilities) this.send({ type: "capabilities", ...this.lastCapabilities });
       this.startHeartbeat();
       this.options.onConnected?.();
     });
@@ -226,6 +229,12 @@ export class ControlSocket {
 
   send(message: ClientMessage): void {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  /** Says what this device's tunnel can do (D17); kept for a reconnect. */
+  reportCapabilities(capabilities: { hybridHandshake: boolean }): void {
+    this.lastCapabilities = capabilities;
+    this.send({ type: "capabilities", ...capabilities });
   }
 
   /** Says whether this device enforces its wave's ports; kept for a reconnect. */

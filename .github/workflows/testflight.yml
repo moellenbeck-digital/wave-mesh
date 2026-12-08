@@ -79,10 +79,7 @@ jobs:
           go-version-file: mobile/core/go.mod
           cache-dependency-path: mobile/core/go.sum
       - name: Build wireguard-go
-        run: |
-          set -euo pipefail
-          version="$(grep -oP '^WIREGUARD_GO_VERSION="\K[^"]+' scripts/build-clients.sh)"
-          go install "golang.zx2c4.com/wireguard@$version"
+        run: scripts/install-wireguard-go.sh
       - name: Warm the module cache for the mobile core
         run: cd mobile/core && go mod download
       - run: bun install --frozen-lockfile

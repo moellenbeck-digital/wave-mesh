@@ -20,14 +20,14 @@
 # The toolchain tracks mobile/core/go.mod, because its standard library ends up
 # inside this binary: an unsupported Go ships known stdlib holes in a process
 # that runs with NET_ADMIN. Reproducibility rests on -trimpath and the module
-# pseudo-version above, not on the compiler's number.
+# pinned pseudo-version, not on the compiler's number.
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS wireguard
 ARG TARGETARCH
-ARG WIREGUARD_GO_VERSION=v0.0.0-20260522210424-ecfc5a8d5446
+# The pin lives in scripts/wireguard-go/go.mod: our fork with the hybrid
+# post-quantum handshake (D17), the same bytes the release archives carry.
 WORKDIR /src
+COPY scripts/wireguard-go/go.mod scripts/wireguard-go/go.sum ./
 RUN apk add --no-cache git \
-  && go mod init wgbuild \
-  && GOFLAGS=-mod=mod go get "golang.zx2c4.com/wireguard@${WIREGUARD_GO_VERSION}" \
   && CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath -o /out/wireguard-go golang.zx2c4.com/wireguard
 
 FROM --platform=$BUILDPLATFORM oven/bun:1.4.2-alpine AS deps

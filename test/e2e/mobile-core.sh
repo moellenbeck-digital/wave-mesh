@@ -317,4 +317,13 @@ VIA=$(phone_field via "$ONE")
 [[ "$VIA" != "idle" ]] || { dump_logs; fail "B counts as idle although the phone was just sending to it"; }
 ok "path to the first wave's peer: $VIA"
 
+step "the handshake across the implementations is post-quantum (D17)"
+# The core links the fork and always says so; the Bun peer says so when its
+# wireguard-go is the fork. Both, and the server pairs them -- and the pings
+# above went through a hybrid handshake made over the core's own conn.Bind.
+HANDSHAKE=$(phone_field handshake "$ONE" || true)
+[[ "$HANDSHAKE" == "hybrid" ]] \
+  || { dump_logs; fail "the handshake with B is '${HANDSHAKE:-none}', not hybrid -- is $WG_BIN our fork? (scripts/install-wireguard-go.sh)"; }
+ok "phone <-> B: hybrid"
+
 printf '\n\033[32mPASS: the mobile core carried two waves over one interface, reached a peer in each and answered both zones\033[0m\n'

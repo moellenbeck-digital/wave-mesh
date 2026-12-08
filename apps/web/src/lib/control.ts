@@ -249,6 +249,8 @@ export interface Node {
   userId: string;
   /** Whether it may put names out through the pier (D12); absent from an older server. */
   pierAllowed?: boolean;
+  /** Whether its tunnel can do the post-quantum handshake (D17); absent from an older server. */
+  hybridHandshake?: boolean | null;
   /** What this node answers for besides itself -- a connector's services. */
   services: Service[];
 }

@@ -62,6 +62,8 @@ export class NetmapHub {
     private readonly relays: Relay[] = [],
     /** WAVE_SHARED_PIER_DOMAIN: the zone of waves that use the shared pier. */
     private readonly sharedDomain?: string,
+    /** WAVE_PQ_HANDSHAKE (D17): off takes `hybrid` away from every pair. */
+    private readonly pqHandshake = true,
   ) {}
 
   /**
@@ -131,7 +133,13 @@ export class NetmapHub {
   }
 
   async sendNetmap(connection: Connection): Promise<void> {
-    const netmap = await buildNetmap(this.db, connection.nodeId, this.relays, this.sharedDomain);
+    const netmap = await buildNetmap(
+      this.db,
+      connection.nodeId,
+      this.relays,
+      this.sharedDomain,
+      this.pqHandshake,
+    );
     if (!netmap) return;
     const shared = await findSharedPier(this.db);
     if (shared?.node.id === connection.nodeId) {
@@ -399,6 +407,24 @@ export function controlWebsocket({ db, hub, nonces, releases }: ControlWsDeps) {
           }
           if (parsed.data.type === "endpoints") {
             await publishEndpoints(db, hub, node, parsed.data.candidates);
+          }
+          if (parsed.data.type === "capabilities") {
+            // Said by the tunnel itself, after its wireguard-go took (or
+            // refused) `hybrid=`. A change moves this device's pairs between
+            // handshake types, and both ends of a pair have to hear of it:
+            // one end hybrid and the other not is a tunnel that never comes
+            // up. No version bump -- the netmap is rebuilt, and nothing on a
+            // device gates on the version.
+            const before = await db
+              .select({ hybrid: nodes.hybridHandshake })
+              .from(nodes)
+              .where(eq(nodes.id, node.id))
+              .limit(1);
+            const hybrid = parsed.data.hybridHandshake;
+            if (before[0]?.hybrid === hybrid) return;
+            await db.update(nodes).set({ hybridHandshake: hybrid }).where(eq(nodes.id, node.id));
+            await hub.broadcast(node.waveId);
+            return;
           }
           if (parsed.data.type === "filter") {
             // What the device says about itself, and nothing more: the server

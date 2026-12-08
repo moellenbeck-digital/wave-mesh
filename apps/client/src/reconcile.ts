@@ -40,12 +40,23 @@ export type EndpointResolver = (peer: Peer) => string | undefined;
 
 export const directEndpoint: EndpointResolver = (peer) => pickEndpoint(peer);
 
-export function desiredPeers(netmap: Netmap, resolve: EndpointResolver = directEndpoint): DesiredPeer[] {
+/**
+ * The peers WireGuard should have. `hybridCapable` is whether the running
+ * wireguard-go took `hybrid=` (D17): only then is the line written, and then
+ * for every peer -- `false` included, because the server decides per pair and
+ * a pair it takes back must not stay hybrid on this end.
+ */
+export function desiredPeers(
+  netmap: Netmap,
+  resolve: EndpointResolver = directEndpoint,
+  hybridCapable = false,
+): DesiredPeer[] {
   return netmap.peers.map((peer) => ({
     publicKey: peer.nodeKey,
     endpoint: resolve(peer),
     allowedIps: peer.allowedIps,
     persistentKeepalive: KEEPALIVE_SECONDS,
+    ...(hybridCapable ? { hybrid: peer.hybrid === true } : {}),
   }));
 }
 
@@ -62,6 +73,7 @@ const peerNeedsUpdate = (
   if (!current) return true;
   if (desired.endpoint && current.endpoint !== desired.endpoint) return true;
   if (current.persistentKeepalive !== desired.persistentKeepalive) return true;
+  if (desired.hybrid !== undefined && current.hybrid !== desired.hybrid) return true;
   return !sameAllowedIps(current.allowedIps, desired.allowedIps);
 };
 
@@ -76,8 +88,9 @@ export function planDeviceUpdate(
   netmap: Netmap,
   local: { privateKey: string; listenPort: number },
   resolve: EndpointResolver = directEndpoint,
+  hybridCapable = false,
 ): SetDeviceRequest {
-  const desired = desiredPeers(netmap, resolve);
+  const desired = desiredPeers(netmap, resolve, hybridCapable);
   const byKey = new Map(current.peers.map((peer) => [peer.publicKey, peer]));
 
   const request: SetDeviceRequest = {

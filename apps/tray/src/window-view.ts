@@ -123,8 +123,11 @@ export const labelsOf = (view: WindowView): WindowLabels => view.labels ?? t().w
 /** The words for the path, and the RTT behind them only where there is a path to time. */
 const describePath = (peer: ProfileStatus["peers"][number]): string => {
   const { kind, text } = pathWords(peer, locale());
-  if (kind === "loose" || kind === "idle" || kind === "none") return text;
-  return peer.rttMs === null ? text : `${text} · ${Math.round(peer.rttMs)} ms`;
+  // The key exchange (D17), only where it is post-quantum -- the same rule as
+  // `wave status`: a classical tunnel gets no word.
+  const pq = peer.handshake === "hybrid" ? ` · ${tunnelWords(locale()).postQuantum}` : "";
+  if (kind === "loose" || kind === "idle" || kind === "none") return `${text}${pq}`;
+  return peer.rttMs === null ? `${text}${pq}` : `${text} · ${Math.round(peer.rttMs)} ms${pq}`;
 };
 
 export function wireguardMeasurementsStale(profile: ProfileStatus, now = Date.now()): boolean {

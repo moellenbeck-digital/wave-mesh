@@ -41,6 +41,12 @@ export interface DeviceView {
   userId: string;
   /** Whether it may put names into the open network through the pier (D12). */
   pierAllowed: boolean;
+  /**
+   * Whether its tunnel can do the hybrid post-quantum handshake (D17), as it
+   * last said; null for a client from before. A pair is hybrid only where both
+   * ends can, so this is what the device brings, not what every tunnel is.
+   */
+  hybridHandshake: boolean | null;
   services: { name: string; ipv4: string; ipv6: string; url: string }[];
 }
 
@@ -73,6 +79,7 @@ export async function listDevices(
       clientPlatform: nodes.clientPlatform,
       userId: nodes.userId,
       pierAllowed: nodes.pierAllowed,
+      hybridHandshake: nodes.hybridHandshake,
     })
     .from(nodes)
     .where(eq(nodes.waveId, waveId))

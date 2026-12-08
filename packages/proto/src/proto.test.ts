@@ -88,6 +88,16 @@ describe("netmap", () => {
     expect(Object.keys(parsed).sort()).toEqual(Object.keys(sent).sort());
   });
 
+  // D17: absent is the classical handshake, and it must stay absent -- a
+  // `false` invented on the way in would change what was signed.
+  test("invents no hybrid flag on a peer, and keeps one that was sent", () => {
+    const parsed = Netmap.parse(netmap);
+    expect(parsed.peers[0] && "hybrid" in parsed.peers[0]).toBe(false);
+    const hybrid = Netmap.parse({ ...netmap, peers: [{ ...peer, hybrid: true }] });
+    expect(hybrid.peers[0]?.hybrid).toBe(true);
+    expect(Netmap.safeParse({ ...netmap, peers: [{ ...peer, hybrid: "yes" }] }).success).toBe(false);
+  });
+
   const pier = {
     name: "app",
     dnsName: "app.pier.wave.example.com",
@@ -157,6 +167,14 @@ describe("control messages", () => {
     // but not free text: a typo must not reach the server as a wish.
     expect(ClientMessage.safeParse({ ...msg, channel: undefined }).success).toBe(true);
     expect(ClientMessage.safeParse({ ...msg, channel: "beta" }).success).toBe(false);
+  });
+
+  test("parses what a device says its tunnel can do", () => {
+    expect(ClientMessage.parse({ type: "capabilities", hybridHandshake: true })).toEqual({
+      type: "capabilities",
+      hybridHandshake: true,
+    });
+    expect(ClientMessage.safeParse({ type: "capabilities" }).success).toBe(false);
   });
 
   test("rejects an unknown message type", () => {

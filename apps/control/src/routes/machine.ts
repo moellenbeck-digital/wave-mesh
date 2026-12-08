@@ -83,7 +83,13 @@ export function machineRoutes({
   const authenticate = (c: Context) => authenticateMachine(c, nonceStore);
 
   const withNetmap = async (nodeId: string) => {
-    const netmap = await buildNetmap(db, nodeId, config.relays, config.sharedPier?.domain);
+    const netmap = await buildNetmap(
+      db,
+      nodeId,
+      config.relays,
+      config.sharedPier?.domain,
+      config.pqHandshake,
+    );
     if (!netmap) throw new Error(`node ${nodeId} vanished while building its netmap`);
     return signNetmap(netmap, signingKey);
   };

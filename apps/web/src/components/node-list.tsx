@@ -226,6 +226,9 @@ function NodeRow({
             ? `v${node.clientVersion}${node.updateChannel ? ` · ${node.updateChannel}` : ""}`
             : t.versionUnknown}
         </div>
+        {/* Nur wo es stimmt (D17); ein klassischer Tunnel ist der alte
+            Normalfall und bekommt kein Wort, sonst läse es sich als Warnung. */}
+        {node.hybridHandshake === true ? <div title={t.postQuantumHint}>{t.postQuantum}</div> : null}
       </div>
 
       <div className="min-w-0 font-mono text-caption text-slate">

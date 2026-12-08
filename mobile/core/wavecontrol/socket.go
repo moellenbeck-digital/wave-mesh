@@ -51,6 +51,7 @@ type Socket struct {
 	socket        *websocket.Conn
 	lastEndpoints []waveproto.Candidate
 	lastFilter    *waveproto.ClientMessage
+	lastCaps      *waveproto.ClientMessage
 	awaitingPong  bool
 	// When anything last arrived from the server; see Check.
 	lastHeard time.Time
@@ -187,6 +188,7 @@ func (s *Socket) session(ctx context.Context) (connected bool, err error) {
 	s.awaitingPong = false
 	endpoints := s.lastEndpoints
 	filter := s.lastFilter
+	caps := s.lastCaps
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -205,6 +207,9 @@ func (s *Socket) session(ctx context.Context) (connected bool, err error) {
 	}
 	if filter != nil {
 		s.send(ctx, *filter)
+	}
+	if caps != nil {
+		s.send(ctx, *caps)
 	}
 
 	sessionCtx, stopHeartbeat := context.WithCancel(ctx)
@@ -327,6 +332,17 @@ func (s *Socket) ReportFilter(enforced bool, reason string) {
 	message := waveproto.ClientMessage{Type: "filter", Enforced: &enforced, Reason: reason}
 	s.mu.Lock()
 	s.lastFilter = &message
+	s.mu.Unlock()
+	s.send(context.Background(), message)
+}
+
+// ReportCapabilities says what this device's tunnel can do (D17), and
+// remembers it for the next reconnect. The server pairs hybrid handshakes on
+// it: a pair is hybrid only where both ends said they can.
+func (s *Socket) ReportCapabilities(hybridHandshake bool) {
+	message := waveproto.ClientMessage{Type: "capabilities", HybridHandshake: &hybridHandshake}
+	s.mu.Lock()
+	s.lastCaps = &message
 	s.mu.Unlock()
 	s.send(context.Background(), message)
 }

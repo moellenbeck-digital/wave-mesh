@@ -327,6 +327,14 @@ export const nodes = pgTable(
     filterEnforced: boolean("filter_enforced"),
     filterReason: text("filter_reason"),
     /**
+     * Whether the wireguard-go this device actually runs takes the hybrid
+     * post-quantum handshake (D17): true if it said so, false if it said it
+     * cannot, null if it never said -- a client from before D17. Only a pair
+     * of two `true`s gets `hybrid` in its netmaps, because there is no
+     * fallback between handshake types.
+     */
+    hybridHandshake: boolean("hybrid_handshake"),
+    /**
      * What the device said about itself in its last `hello` (D13): which
      * build, for which machine, and the update channel it was assigned. Null
      * for a client from before self-updates, which never says -- the same

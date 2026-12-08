@@ -595,6 +595,12 @@ export interface TunnelSnapshot {
     via?: string;
     rttMs?: number;
     lastHandshakeSecondsAgo?: number;
+    /**
+     * Which key exchange the tunnel to this peer uses (D17): "hybrid" adds
+     * ML-KEM-768 to X25519. Only said once there was a handshake -- before
+     * that nothing was exchanged at all.
+     */
+    handshake?: "hybrid" | "classic";
     /** What this peer answers for besides itself -- a connector's names (D11). */
     services: Array<{ name: string; dnsName: string; ipv4: string; url: string }>;
   }>;
@@ -692,6 +698,8 @@ function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
 export class Tunnel {
   private wireguardUpdatedAt: number | null = null;
   private handshakes = new Map<string, number>();
+  /** Peers WireGuard holds with `hybrid=true` (D17), from the same read. */
+  private hybridPeers = new Set<string>();
   private stunTimer?: ReturnType<typeof setInterval>;
   private published = "";
   /** What the last policy line said; starts as "no policy", which is not news. */
@@ -1154,6 +1162,7 @@ export class Tunnel {
                     const endpoint = this.magic.endpointForWireguard(peer.nodeKey);
                     return endpoint ? formatEndpoint(endpoint) : undefined;
                   },
+                  this.wg.hybridCapable,
                 );
           if (takeawayOnly && update.upsert.length === 0 && update.remove.length === 0) return update;
           try {
@@ -1502,6 +1511,7 @@ export class Tunnel {
     const device = await this.wg.getDevice().catch(() => undefined);
     if (device) {
       this.handshakes = new Map(device.peers.map((peer) => [peer.publicKey, peer.lastHandshakeSeconds]));
+      this.hybridPeers = new Set(device.peers.filter((peer) => peer.hybrid).map((peer) => peer.publicKey));
       this.wireguardUpdatedAt = Date.now();
     }
 
@@ -1558,6 +1568,9 @@ export class Tunnel {
           lastHandshakeSecondsAgo: handshake
             ? Math.max(0, Math.round(Date.now() / 1000 - handshake))
             : undefined,
+          // There is no fallback between the two (D17): a handshake that
+          // completed on a peer set hybrid was a hybrid one.
+          handshake: handshake ? (this.hybridPeers.has(peer.nodeKey) ? "hybrid" : "classic") : undefined,
         };
       }),
     };
@@ -2059,6 +2072,15 @@ async function start(
   const wg = new WgControl(wireguard.socketPath);
   await wg.setDevice({ privateKey: state.nodeKey.privateKey, listenPort: 0, upsert: [], remove: [] });
   const wireguardPort = (await wg.getDevice()).listenPort;
+  // Asked of the process that runs, before the first peer is written: an
+  // upstream wireguard-go refuses the whole set over a `hybrid=` it does not
+  // know (D17). The server hears the answer once control is up.
+  const hybrid = await wg.probeHybrid(state.nodeKey.publicKey);
+  log(
+    hybrid
+      ? `${wireguard.interfaceName}: wireguard-go takes the hybrid post-quantum handshake`
+      : `${wireguard.interfaceName}: wireguard-go has no hybrid handshake; peers stay classical`,
+  );
 
   const magic = new MagicSock({
     listenPort: state.listenPort,
@@ -2105,6 +2127,7 @@ async function start(
       `${netmap.peers.length} peer(s)`,
   );
 
+  control.reportCapabilities({ hybridHandshake: hybrid });
   control.connect();
   await tunnel.refreshCandidates();
   tunnel.startCandidateRefresh();

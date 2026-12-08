@@ -6,8 +6,9 @@
 # Privileged, because the tests create network namespaces, TUN devices and
 # nftables rules -- inside the container only; the host is not touched. The
 # node_modules of the host are not used: the container installs its own, for
-# Linux, into a volume of its own. Go modules are fetched before the test,
-# because the test builds inside network namespaces that have no internet.
+# Linux, into a volume of its own. Go modules are fetched and wireguard-go is
+# built before the test, because the test builds inside network namespaces
+# that have no internet.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
@@ -31,4 +32,4 @@ docker run --rm --privileged ${WAVE_E2E_CPUS:+--cpus "$WAVE_E2E_CPUS"} \
   "${volumes[@]}" \
   -v wave-e2e-go-cache:/root/go/pkg/mod \
   -e WAVE_E2E_KEEP="${WAVE_E2E_KEEP:-0}" \
-  wave-e2e bash -c "bun install --frozen-lockfile >/dev/null && (cd mobile/core && go mod download) && ./test/e2e/$script $*"
+  wave-e2e bash -c "bun install --frozen-lockfile >/dev/null && (cd mobile/core && go mod download) && scripts/install-wireguard-go.sh /usr/local/bin/wireguard-go >/dev/null && ./test/e2e/$script $*"

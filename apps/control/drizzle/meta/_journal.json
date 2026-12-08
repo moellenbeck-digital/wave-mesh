@@ -232,6 +232,13 @@
       "when": 1796659200000,
       "tag": "0032_server-api",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796745600000,
+      "tag": "0033_pq-handshake",
+      "breakpoints": true
     }
   ]
 }

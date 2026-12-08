@@ -221,6 +221,18 @@ export const ClientMessage = z.discriminatedUnion("type", [
     enforced: z.boolean(),
     reason: z.string().max(300).optional(),
   }),
+  /**
+   * What the tunnel this device runs can do (D17). `hybridHandshake` is the
+   * answer of the wireguard-go process itself -- whether it took `hybrid=` --
+   * not of the build: on a desktop the binary may come from the PATH or
+   * WAVE_WIREGUARD_GO. Sent once the device is up and again after a
+   * reconnect. A server that predates it drops the message, and a device that
+   * never sends it is classical.
+   */
+  z.object({
+    type: z.literal("capabilities"),
+    hybridHandshake: z.boolean(),
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessage>;
 

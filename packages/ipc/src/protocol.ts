@@ -286,6 +286,11 @@ export const ProfileStatus = z.object({
         rttMs: z.number().nullable().default(null),
         lastHandshakeSecondsAgo: z.number().nullable().default(null),
         /**
+         * Which key exchange the tunnel uses (D17): "hybrid" is post-quantum,
+         * null before any handshake and from an older daemon.
+         */
+        handshake: z.enum(["hybrid", "classic"]).nullable().default(null),
+        /**
          * What this peer answers for besides itself (D11).
          *
          * Under the peer and nowhere else: a service has no keys and no tunnel
@@ -546,6 +551,7 @@ export interface SnapshotLike {
     via?: string;
     rttMs?: number;
     lastHandshakeSecondsAgo?: number;
+    handshake?: "hybrid" | "classic";
     /** The names this peer fronts, already sorted, each with its address. */
     services?: Array<{ name: string; dnsName: string; ipv4: string; url: string }>;
   }>;
@@ -598,6 +604,7 @@ export function profileStatusFromSnapshot(
       via: peer.via ?? null,
       rttMs: peer.rttMs ?? null,
       lastHandshakeSecondsAgo: peer.lastHandshakeSecondsAgo ?? null,
+      handshake: peer.handshake ?? null,
       services: peer.services ?? [],
     })),
   });

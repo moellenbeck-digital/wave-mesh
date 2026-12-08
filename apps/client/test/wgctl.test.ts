@@ -7,9 +7,11 @@ import { keyToHex } from "@wave/crypto";
 import {
   buildSetRequest,
   defaultSocketPath,
+  hybridProbeRequest,
   parseDeviceState,
   parseErrno,
   uapiExchange,
+  WgControl,
 } from "../src/wgctl.ts";
 
 const KEY = "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=";
@@ -49,6 +51,12 @@ describe("parseDeviceState", () => {
 
   test("treats an all-zero private key as unset", () => {
     expect(parseDeviceState(`private_key=${"0".repeat(64)}\nerrno=0\n\n`).privateKey).toBeUndefined();
+  });
+
+  test("reads a hybrid handshake (D17), and anything but true as classical", () => {
+    expect(parseDeviceState(response).peers[0]?.hybrid).toBe(false);
+    const hybrid = response.replace("rx_bytes", "hybrid=true\nrx_bytes");
+    expect(parseDeviceState(hybrid).peers[0]?.hybrid).toBe(true);
   });
 
   test("handles a device without peers", () => {
@@ -93,6 +101,15 @@ describe("buildSetRequest", () => {
       remove: [],
     });
     expect(request).toContain("replace_allowed_ips=true");
+  });
+
+  // An upstream wireguard-go refuses the whole set over a key it does not
+  // know; no line unless the caller asked for one.
+  test("writes hybrid only when it is said, false included", () => {
+    const base = { publicKey: KEY, allowedIps: ["100.64.0.2/32"], persistentKeepalive: 0 };
+    expect(buildSetRequest({ upsert: [base], remove: [] })).not.toContain("hybrid");
+    expect(buildSetRequest({ upsert: [{ ...base, hybrid: true }], remove: [] })).toContain("hybrid=true\n");
+    expect(buildSetRequest({ upsert: [{ ...base, hybrid: false }], remove: [] })).toContain("hybrid=false\n");
   });
 
   test("emits removals", () => {
@@ -154,6 +171,50 @@ describe("@t172 uapiExchange", () => {
       clearTimeout(watchdog);
       for (const socket of open) socket.destroy();
       server.close();
+    }
+  });
+});
+
+describe("probeHybrid", () => {
+  test("asks with the own key and update_only, so it can create nothing", () => {
+    expect(hybridProbeRequest(KEY)).toBe(
+      `set=1\npublic_key=${keyToHex(KEY)}\nupdate_only=true\nhybrid=false\n\n`,
+    );
+  });
+
+  // A stand-in for wireguard-go that answers every request with one errno.
+  const answering = async (errno: number) => {
+    const path =
+      process.platform === "win32"
+        ? `\\\\.\\pipe\\wave-uapi-probe-${errno}`
+        : join(await mkdtemp(join(tmpdir(), "wave-uapi-")), "wg.sock");
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.on("data", () => socket.end(`errno=${errno}\n\n`));
+    });
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    return { path, close: () => server.close() };
+  };
+
+  test("is capable where the fork answers errno 0", async () => {
+    const uapi = await answering(0);
+    try {
+      const wg = new WgControl(uapi.path);
+      expect(await wg.probeHybrid(KEY)).toBe(true);
+      expect(wg.hybridCapable).toBe(true);
+    } finally {
+      uapi.close();
+    }
+  });
+
+  test("is not where upstream refuses the key", async () => {
+    const uapi = await answering(-22);
+    try {
+      const wg = new WgControl(uapi.path);
+      expect(await wg.probeHybrid(KEY)).toBe(false);
+      expect(wg.hybridCapable).toBe(false);
+    } finally {
+      uapi.close();
     }
   });
 });

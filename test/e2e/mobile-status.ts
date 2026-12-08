@@ -7,7 +7,7 @@
  *
  * Deliberately free of workspace imports: it runs from outside any package.
  *
- *   mobile-status.ts <status.json> <ipv4|dnsName|via|suffix|relay|resolver|port> <control-url>
+ *   mobile-status.ts <status.json> <ipv4|dnsName|via|handshake|suffix|relay|resolver|port> <control-url>
  *
  * Exits non-zero when the wave is not there yet or the field is empty, so a
  * script can spin on it.
@@ -45,13 +45,14 @@ const waves = (status as { waves?: Array<Record<string, unknown>> }).waves ?? []
 const wave = waves.find((entry) => entry.controlUrl === controlUrl);
 if (!wave) process.exit(1);
 
-if (field === "via") {
-  // The path to the first peer, which is what says discovery finished. Empty
-  // means traffic is being sprayed at every candidate instead.
+if (field === "via" || field === "handshake") {
+  // Of the first peer that has one. A path says discovery finished, empty
+  // means traffic is being sprayed at every candidate instead; the handshake
+  // says which key exchange WireGuard did (D17), empty before there was one.
   const peers = (wave.peers ?? []) as Array<Record<string, unknown>>;
-  const via = peers.map((peer) => peer.via).find((value) => typeof value === "string" && value !== "");
-  if (!via) process.exit(1);
-  console.log(via);
+  const value = peers.map((peer) => peer[field]).find((value) => typeof value === "string" && value !== "");
+  if (!value) process.exit(1);
+  console.log(value);
   process.exit(0);
 }
 

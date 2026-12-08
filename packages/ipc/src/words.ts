@@ -17,6 +17,8 @@ const en = {
   idle: "idle",
   connecting: "connecting…",
   waitingInBrowser: "waiting for approval in the browser",
+  // The key exchange of the tunnel (D17); short, it sits beside the handshake age.
+  postQuantum: "post-quantum",
 } satisfies Messages;
 
 const de: typeof en = {
@@ -26,6 +28,7 @@ const de: typeof en = {
   idle: "ruht",
   connecting: "verbinde…",
   waitingInBrowser: "wartet auf Freigabe im Browser",
+  postQuantum: "Post-Quanten",
 };
 
 export const tunnelWords = (locale: Locale = "en") => messagesFor({ en, de }, locale);

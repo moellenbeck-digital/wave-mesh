@@ -18,7 +18,7 @@ zu „wave-mesh“/„Wave Mesh“ und Navy/Petrol als Wortmarke. Bestehende tec
 Kennungen (Domains, Repository-/Paketnamen, CLI) bleiben unverändert.
 
 Selbst hostbares Mesh-VPN auf WireGuard-Basis. Architektur und Meilensteine
-stehen in [`docs/PLAN.md`](docs/PLAN.md) (Entscheidungen D1–D15, Roadmap M0–M15).
+stehen in [`docs/PLAN.md`](docs/PLAN.md) (Entscheidungen D1–D17, Roadmap M0–M18).
 Erledigt: M0–M6 sowie M11, M10 (bis auf den Lauf auf echter Hardware, siehe
 „Telefone") und M13 (bis auf den ersten echten Release, siehe
 „Selbstaktualisierung"). M5 und M6 sind zusammen fertig geworden, weil beide dieselbe
@@ -72,14 +72,19 @@ cd apps/web && bun run typecheck   # eigener Lauf: DOM und JSX, nicht Bun
 ./mobile/build.sh android    # wavemobile.aar (braucht ANDROID_HOME mit NDK)
 cd mobile/fixtures && bun run generate   # Vergleichsdaten für die Go-Tests
 
+scripts/install-wireguard-go.sh          # unser wireguard-go (D17) nach ~/go/bin/wireguard
+
 bun scripts/release-key.ts               # neues Release-Schlüsselpaar (D13)
 WAVE_RELEASE_SIGNING_KEY=… bun scripts/release-manifest.ts dist   # signiertes manifest.json
 ```
 
 Die E2E-Tests brauchen **kein root**: sie starten sich in einem unprivilegierten
 User-Namespace neu und legen dort Netns, veth, NAT und TUN an. Voraussetzungen:
-`wireguard-go` (`go install golang.zx2c4.com/wireguard@latest` → `~/go/bin/wireguard`),
-`nftables`, `tc`.
+`wireguard-go` in **unserer Fassung** (`scripts/install-wireguard-go.sh` →
+`~/go/bin/wireguard`, siehe „Post-Quanten-Handshake“), `nftables`, `tc`. Liegt ein
+anderes `wireguard-go` auf dem PATH, nimmt `lib.sh` das — dann
+`WAVE_WIREGUARD_GO=~/go/bin/wireguard` setzen, sonst scheitern die D17-Schritte
+in `two-nodes.sh` und `mobile-core.sh`.
 
 ## Aufbau
 
@@ -1147,6 +1152,42 @@ erreichbare Zone nötig wäre.
   nicht im Wave ist 404.
 - **Ohne `WAVE_DNS_SECRET` bietet die Seite nur `manual` an**, statt nach dem
   Tippen abzulehnen.
+
+## Post-Quanten-Handshake (D17, M18)
+
+**Der Tunnel tauscht Schlüssel hybrid: X25519 plus ML-KEM-768**, derselbe
+Handshake wie bei Tailscale (`Noise_IKhfs+psk2_25519+MLKEM768_ChaChaPoly_BLAKE2s`,
+tailscale/wireguard-go#98) — gegen „heute mitschneiden, später entschlüsseln“.
+Entwurf und Abwägung stehen in `docs/PLAN.md` (D17); hier, was man wissen muss,
+bevor man es anfasst.
+
+- **wireguard-go ist unser Fork, und sein Quelltext liegt nicht hier.**
+  `moellenbeck-digital/wireguard-go`, Branch `wave/hybrid-handshake`: Upstream
+  plus genau #98. Gepinnt an zwei Stellen mit demselben `replace`:
+  `scripts/wireguard-go/go.mod` (Archive, Dockerfiles, Workflows, E2E — gebaut
+  über `scripts/install-wireguard-go.sh` bzw. `go build … golang.zx2c4.com/wireguard`
+  in diesem Modul) und `mobile/core/go.mod`. `scripts/wireguard-go.test.ts` hält
+  beide gleich und verbietet ein direktes `go install golang.zx2c4.com/wireguard@…`.
+- **Es gibt keinen Rückfall im Protokoll**: beide Enden müssen vorher wissen, ob
+  hybrid. Das sagt der Server je Paar in der signierten Netzkarte
+  (`Peer.hybrid`, optional, nur `true` wird gesendet, kein `.default()`), und
+  nur, wenn beide Geräte `{ type: "capabilities", hybridHandshake: true }`
+  gemeldet haben (`nodes.hybrid_handshake`). Notschalter: `WAVE_PQ_HANDSHAKE=off`.
+- **Gemeldet wird, was der laufende Prozess kann.** Ein Upstream-wireguard-go
+  lehnt `hybrid=` ab und damit das ganze `set` — der Tunnel wäre tot statt
+  klassisch. `WgControl.probeHybrid()` fragt deshalb beim Start (`set` auf den
+  eigenen Schlüssel mit `update_only`, legt nichts an), und nur bei Erfolg
+  schreibt `reconcile.ts` `hybrid=`, dann aber immer, auch `false`. Der Go-Kern
+  bringt den Fork mit und meldet immer `true`.
+- **Angezeigt wird nur, was gilt**: `handshake: "hybrid" | "classic"` je Peer im
+  Status (abgelesen am Device), „post-quantum“ in `wave status` und der
+  Tray-Karte, „Post-Quanten-Handshake“ als Fähigkeit in der Geräteliste. Ein
+  klassischer Tunnel bekommt kein Wort.
+- **Die Initiation ist 1348 Byte.** Auf engen Pfaden wird sie fragmentiert;
+  aufgefüllte Disco-Probes, die solche Pfade abwerten, sind geplant, nicht gebaut.
+- **Geprüft:** `two-nodes.sh` (beide Devices `hybrid=true`), `mobile-core.sh`
+  (Go-Kern gegen Bun-Client), NAT, Relay und `WAVE_E2E_LINK_MTU=1280`. Offen:
+  Anzeige in den Apps, echtes Telefon.
 
 ## Selbstaktualisierung
 

@@ -42,7 +42,16 @@ const addressesOf = (node: NodeRow, services: ServiceRow[]): string[] => [
     .flatMap((service) => [`${service.ipv4}/32`, `${service.ipv6}/128`]),
 ];
 
-const toPeer = (node: NodeRow, wave: WaveRow, services: ServiceRow[] = []): Peer => ({
+/**
+ * Whether two nodes get the hybrid post-quantum handshake with each other
+ * (D17): only when both said their wireguard-go takes it. There is no fallback
+ * between handshake types, so a guess here is a pair that never connects --
+ * and a node that never said (null, a client from before D17) is classical.
+ */
+const hybridPair = (a: NodeRow, b: NodeRow, enabled: boolean): boolean =>
+  enabled && a.hybridHandshake === true && b.hybridHandshake === true;
+
+const toPeer = (node: NodeRow, wave: WaveRow, services: ServiceRow[] = [], hybrid = false): Peer => ({
   id: node.id as Peer["id"],
   nodeKey: node.nodeKey as Peer["nodeKey"],
   discoKey: node.discoKey as Peer["discoKey"],
@@ -56,6 +65,9 @@ const toPeer = (node: NodeRow, wave: WaveRow, services: ServiceRow[] = []): Peer
   candidates: boundCandidates(node.candidates),
   online: node.lastSeenAt !== null && Date.now() - node.lastSeenAt.getTime() < 120_000,
   keyExpiresAt: node.keyExpiresAt?.toISOString() ?? null,
+  // Only when true: absent is classical, and a wave of older clients keeps
+  // signing exactly the netmap it did before D17.
+  ...(hybrid ? { hybrid: true } : {}),
 });
 
 /** The view of the wave as one node is allowed to see it. */
@@ -64,6 +76,8 @@ export async function buildNetmap(
   nodeId: string,
   relays: Relay[] = [],
   sharedDomain?: string,
+  /** WAVE_PQ_HANDSHAKE: off takes `hybrid` away from every pair. */
+  pqHandshake = true,
 ): Promise<Netmap | null> {
   const rows = await db
     .select({ node: nodes, wave: waves })
@@ -159,9 +173,18 @@ export async function buildNetmap(
   // device of every wave on it, and their names under their own zones.
   const sharedPeer =
     viaShared && !suspended && ownPiers.length > 0 && self.node.filterEnforced === true
-      ? toPeer(shared.node, await waveOf(db, shared.waveId))
+      ? toPeer(
+          shared.node,
+          await waveOf(db, shared.waveId),
+          [],
+          hybridPair(self.node, shared.node, pqHandshake),
+        )
       : null;
-  const linked = self.node.sharedPier ? await linkedDevices(db, self.wave.id, sharedDomain) : null;
+  const linked = self.node.sharedPier
+    ? await linkedDevices(db, self.wave.id, sharedDomain, (device) =>
+        hybridPair(self.node, device, pqHandshake),
+      )
+    : null;
   const version =
     self.wave.netmapVersion +
     (linked ? linked.versions : 0) +
@@ -211,7 +234,7 @@ export async function buildNetmap(
       addresses: addressesOf(self.node, allServices),
     },
     peers: [
-      ...peerRows.map((peer) => toPeer(peer, self.wave, services)),
+      ...peerRows.map((peer) => toPeer(peer, self.wave, services, hybridPair(self.node, peer, pqHandshake))),
       ...(sharedPeer ? [sharedPeer] : []),
       ...(linked?.peers ?? []),
     ],
@@ -274,6 +297,7 @@ async function linkedDevices(
   db: Database,
   hostingWaveId: string,
   sharedDomain: string | undefined,
+  hybridWith: (device: NodeRow) => boolean,
 ): Promise<{ peers: Peer[]; piers: Pier[]; versions: number }> {
   const peers: Peer[] = [];
   const piers: Pier[] = [];
@@ -294,7 +318,7 @@ async function linkedDevices(
       if (!node.approved || !node.pierAllowed || node.filterEnforced !== true) continue;
       if (!seen.has(node.id)) {
         seen.add(node.id);
-        peers.push(toPeer(node, wave));
+        peers.push(toPeer(node, wave, [], hybridWith(node)));
       }
       piers.push({
         name: pier.name,

@@ -191,6 +191,16 @@ const EnvSchema = z.object({
    */
   WAVE_SIGNUP_ENABLED: z.string().optional().transform(parseFlag),
   /**
+   * The kill switch of the hybrid post-quantum handshake (D17). On by default:
+   * two devices that can both do it get `hybrid: true` on each other in their
+   * netmaps. `off`, `false` or `0` (any case) turns it off for every pair, which
+   * is there for a fault in the handshake, not for convenience.
+   */
+  WAVE_PQ_HANDSHAKE: z
+    .string()
+    .optional()
+    .transform((value) => !["off", "false", "0"].includes((value ?? "").trim().toLowerCase())),
+  /**
    * The outgoing mail server, as a URL: `smtp://user:pass@host:587` (STARTTLS
    * when the server offers it) or `smtps://host:465`. Without it the server
    * sends no mail, and the password registration on `/signup` (ticket #150) is
@@ -325,6 +335,8 @@ export type Config = {
   freeMaxWaves: number;
   /** Whether `/signup` is served and offered on the login page; see WAVE_SIGNUP_ENABLED. */
   signupEnabled: boolean;
+  /** Whether pairs that can both do it get the hybrid handshake (D17); see WAVE_PQ_HANDSHAKE. */
+  pqHandshake: boolean;
   /** Where mail goes out (WAVE_SMTP_URL, WAVE_MAIL_FROM); undefined sends none. */
   smtp?: SmtpConfig;
   /** Lowercased domains that cannot start a free account. */
@@ -458,6 +470,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     },
     freeMaxWaves: raw.WAVE_FREE_MAX_WAVES,
     signupEnabled: raw.WAVE_SIGNUP_ENABLED,
+    pqHandshake: raw.WAVE_PQ_HANDSHAKE,
     smtp: parseSmtp(raw),
     freeBlockedEmailDomains: parseBlockedDomains(raw.WAVE_FREE_BLOCKED_EMAIL_DOMAINS),
     freeIpv4PrefixLength: raw.WAVE_FREE_IPV4_PREFIX_LENGTH,

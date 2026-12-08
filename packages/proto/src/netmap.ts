@@ -33,6 +33,18 @@ export const Peer = z.looseObject({
   homeRelayId: z.string().optional(),
   online: z.boolean(),
   keyExpiresAt: Timestamp.nullable(),
+  /**
+   * Whether the handshake with this peer is the hybrid post-quantum one (D17):
+   * X25519 plus an ephemeral ML-KEM-768 per handshake. The server sets it only
+   * when both ends said their wireguard-go takes it, because there is no
+   * fallback between handshake types -- one side hybrid and the other not is
+   * a tunnel that never comes up.
+   *
+   * Optional and **without a default**, and the server leaves it out unless it
+   * is true: a wave of older clients signs exactly the netmap it always did.
+   * Absent means the classical handshake.
+   */
+  hybrid: z.boolean().optional(),
 });
 export type Peer = z.infer<typeof Peer>;
 

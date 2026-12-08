@@ -60,6 +60,9 @@ type Peer struct {
 	HomeRelayID  string      `json:"homeRelayId,omitempty"`
 	Online       bool        `json:"online"`
 	KeyExpiresAt *string     `json:"keyExpiresAt"`
+	// Whether the handshake with this peer is the hybrid post-quantum one
+	// (D17). The server sends it only when true; absent means classical.
+	Hybrid bool `json:"hybrid,omitempty"`
 }
 
 type SelfNode struct {

@@ -279,6 +279,9 @@ const en = {
   services: (n: number) => (n === 1 ? "1 service" : `${n} services`),
   updateChannel: (channel: string) => `Update channel: ${channel}`,
   versionUnknown: "Version unknown",
+  postQuantum: "Post-quantum handshake",
+  postQuantumHint:
+    "This device can exchange keys post-quantum (ML-KEM-768 with X25519). A tunnel is post-quantum where both ends can.",
   online: "connected",
   noDevices: "No device has signed in to this wave yet.",
   removeDeviceHint:
@@ -548,6 +551,9 @@ const de: typeof en = {
   services: (n) => (n === 1 ? "1 Dienst" : `${n} Dienste`),
   updateChannel: (channel) => `Update-Kanal: ${channel}`,
   versionUnknown: "Version unbekannt",
+  postQuantum: "Post-Quanten-Handshake",
+  postQuantumHint:
+    "Dieses Gerät kann Schlüssel post-quanten-sicher tauschen (ML-KEM-768 mit X25519). Ein Tunnel ist es, wo beide Enden es können.",
   online: "verbunden",
   noDevices: "In diesem Wave ist noch kein Gerät angemeldet.",
   removeDeviceHint:

@@ -53,6 +53,9 @@ type ClientMessage struct {
 	// so false is sent and not dropped by omitempty.
 	Enforced *bool  `json:"enforced,omitempty"`
 	Reason   string `json:"reason,omitempty"`
+	// For "capabilities": whether this tunnel can do the hybrid post-quantum
+	// handshake (D17). A pointer for the same reason as Enforced.
+	HybridHandshake *bool `json:"hybridHandshake,omitempty"`
 }
 
 // PeerChange is one entry of a netmap delta.

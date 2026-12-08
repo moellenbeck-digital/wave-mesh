@@ -135,6 +135,17 @@ describe("status view", () => {
     expect(plain(renderStatus(snapshot({ peers: [peer()] })))).toContain("—");
   });
 
+  test("says post-quantum where the handshake is hybrid (D17), and nothing where it is classical", () => {
+    const hybrid = plain(
+      renderStatus(snapshot({ peers: [peer({ lastHandshakeSecondsAgo: 5, handshake: "hybrid" })] })),
+    );
+    expect(hybrid).toContain("5s ago  post-quantum");
+    const classic = plain(
+      renderStatus(snapshot({ peers: [peer({ lastHandshakeSecondsAgo: 5, handshake: "classic" })] })),
+    );
+    expect(classic).not.toContain("quantum");
+  });
+
   test("shows the relay connection", () => {
     const connected = plain(renderStatus(snapshot({ relay: { url: "ws://r/relay", connected: true } })));
     expect(connected).toContain("relay connected");

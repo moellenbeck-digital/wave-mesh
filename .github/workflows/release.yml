@@ -153,17 +153,12 @@ jobs:
       - name: Build wireguard-go
         # Lands in $HOME/go/bin/wireguard, which the test script looks for.
         #
-        # The version comes out of the build script rather than being @latest:
-        # the same tag ships that pin inside every archive, so the tunnel this
-        # job proves works has to be the tunnel people get. Reading it here
-        # keeps one number in one place -- @latest would let the two drift
-        # apart silently, and the difference would only show as a tunnel that
-        # works in the release and not on a laptop.
-        run: |
-          set -euo pipefail
-          version="$(grep -oP '^WIREGUARD_GO_VERSION="\K[^"]+' scripts/build-clients.sh)"
-          echo "wireguard-go $version"
-          go install "golang.zx2c4.com/wireguard@$version"
+        # Built from scripts/wireguard-go/go.mod, the same pin the archives
+        # carry (our fork with the hybrid handshake, D17), so the tunnel this
+        # job proves works is the tunnel people get. A `go install …@latest`
+        # would fetch plain upstream: no `hybrid=` key, and the two would
+        # drift apart silently.
+        run: scripts/install-wireguard-go.sh
       - name: Warm the module cache for the mobile core
         # The mobile scripts build the core *inside* their own network
         # namespace, which has no way out -- so every module has to be on disk

@@ -23,11 +23,19 @@ LAN". Nichts davon berührt das Host-Netzwerk.
 Der Control-Server läuft dabei gegen ein eingebettetes Postgres (PGlite), ist
 sonst aber die echte Anwendung mit denselben Routen und derselben Middleware.
 
-Installation von wireguard-go, falls nicht vorhanden:
+Installation von wireguard-go — unsere Fassung mit dem hybriden
+Post-Quanten-Handshake (D17), aus `scripts/wireguard-go/go.mod`:
 
 ```bash
-go install golang.zx2c4.com/wireguard@latest   # landet als ~/go/bin/wireguard
+scripts/install-wireguard-go.sh   # landet als ~/go/bin/wireguard
 ```
+
+`lib.sh` nimmt ein `wireguard-go` auf dem PATH vor `~/go/bin/wireguard`. Ist das
+eine Distributionsfassung, läuft der Tunnel klassisch, und die D17-Schritte in
+`two-nodes.sh` und `mobile-core.sh` scheitern mit einem Hinweis darauf; dann
+`WAVE_WIREGUARD_GO=~/go/bin/wireguard` setzen. `WAVE_E2E_LINK_MTU=1280
+./test/e2e/two-nodes.sh` fährt dasselbe auf einer engen Leitung (die hybride
+Initiation ist 1348 Byte und wird fragmentiert).
 
 ## `nat-traversal.sh` — M3
 

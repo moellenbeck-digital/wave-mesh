@@ -49,6 +49,7 @@ const configured = (over: Partial<WgDeviceState["peers"][number]> = {}): WgDevic
       lastHandshakeSeconds: 0,
       rxBytes: 0,
       txBytes: 0,
+      hybrid: false,
       ...over,
     },
   ],
@@ -67,6 +68,26 @@ describe("planDeviceUpdate", () => {
   test("is a no-op when the device already matches", () => {
     const plan = planDeviceUpdate(configured(), netmap([peer()]), local);
     expect(plan).toEqual({ upsert: [], remove: [] });
+  });
+
+  describe("the hybrid handshake (D17)", () => {
+    test("is never written to a wireguard-go that has not taken it", () => {
+      const plan = planDeviceUpdate(empty, netmap([peer({ hybrid: true })]), local);
+      expect(plan.upsert[0]?.hybrid).toBeUndefined();
+    });
+
+    test("follows the server's word, and says false where it is silent", () => {
+      const on = planDeviceUpdate(empty, netmap([peer({ hybrid: true })]), local, undefined, true);
+      expect(on.upsert[0]?.hybrid).toBe(true);
+      const off = planDeviceUpdate(empty, netmap([peer()]), local, undefined, true);
+      expect(off.upsert[0]?.hybrid).toBe(false);
+    });
+
+    test("updates a peer whose pairing changed, and only then", () => {
+      expect(planDeviceUpdate(configured(), netmap([peer()]), local, undefined, true).upsert).toEqual([]);
+      const plan = planDeviceUpdate(configured(), netmap([peer({ hybrid: true })]), local, undefined, true);
+      expect(plan.upsert[0]?.hybrid).toBe(true);
+    });
   });
 
   test("updates a peer whose endpoint moved", () => {

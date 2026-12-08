@@ -590,6 +590,10 @@ func (e *Engine) bringUp(profile Profile) error {
 		}
 	}
 
+	// This core links the fork of wireguard-go that has the hybrid handshake
+	// (D17, the replace in go.mod), so it can always do it -- unlike the
+	// desktop, which asks the process it happens to run.
+	entry.socket.ReportCapabilities(true)
 	entry.socket.Connect()
 	e.clearFailure(profile.Key())
 	go func() {
@@ -1243,6 +1247,9 @@ func uapiConfig(netmap waveproto.Netmap, configured []string) string {
 		// so this line never changes when the path does.
 		out.WriteString("endpoint=" + wavemagic.FormatEndpoint(peer.NodeKey) + "\n")
 		out.WriteString(fmt.Sprintf("persistent_keepalive_interval=%d\n", keepaliveSeconds))
+		// Always said, false included: the server decides per pair, and a
+		// pair it takes back must not stay hybrid on this end (D17).
+		out.WriteString(fmt.Sprintf("hybrid=%t\n", peer.Hybrid))
 		out.WriteString("replace_allowed_ips=true\n")
 		for _, allowed := range peer.AllowedIPs {
 			out.WriteString("allowed_ip=" + allowed + "\n")

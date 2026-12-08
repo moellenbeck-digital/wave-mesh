@@ -510,3 +510,18 @@ func TestAReservedResolverIsRoutedNotAssigned(t *testing.T) {
 		t.Fatalf("the resolver address is not routed: %+v", settings.Routes)
 	}
 }
+
+// The server decides per pair (D17), and a pair it takes back must not stay
+// hybrid here: the line is always written, false included. This core links the
+// fork that knows the key, so writing it never fails the whole set.
+func TestTheUAPIConfigSaysHybridAsTheServerSaysIt(t *testing.T) {
+	classic := waveproto.Peer{NodeKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", AllowedIPs: []string{"10.77.0.2/32"}}
+	hybrid := classic
+	hybrid.Hybrid = true
+	if config := uapiConfig(waveproto.Netmap{Peers: []waveproto.Peer{classic}}, nil); !strings.Contains(config, "hybrid=false\n") {
+		t.Fatalf("config:\n%s", config)
+	}
+	if config := uapiConfig(waveproto.Netmap{Peers: []waveproto.Peer{hybrid}}, nil); !strings.Contains(config, "hybrid=true\n") {
+		t.Fatalf("config:\n%s", config)
+	}
+}
