@@ -27,8 +27,43 @@ final class WaveUITests: XCTestCase {
 
     private func selectTab(_ label: String) {
         let tab = app.tabBars.buttons[label]
-        if tab.waitForExistence(timeout: 3) { tab.tap() }
-        else if app.buttons[label].firstMatch.exists { app.buttons[label].firstMatch.tap() }
+        if tab.waitForExistence(timeout: 3) {
+            // The tab bar lies under the keyboard while one is open: a tap
+            // there lands on a key and types into the field instead.
+            if tab.isSelected { return }
+            dismissKeyboard()
+            tab.tap()
+        } else if app.buttons[label].firstMatch.exists { app.buttons[label].firstMatch.tap() }
+    }
+
+    /// The top edge of the keyboard, or nil while none is on screen.
+    private func keyboardTop() -> CGFloat? {
+        let keyboard = app.keyboards.firstMatch
+        return keyboard.exists ? keyboard.frame.minY : nil
+    }
+
+    /// Closes the keyboard through its own return key, so nothing but the
+    /// keyboard is touched. Does nothing when none is open.
+    private func dismissKeyboard() {
+        guard app.keyboards.firstMatch.exists else { return }
+        let names = ["Return", "return", "Fertig", "Done", "Go", "Los", "Suchen", "Search"]
+        let key = app.keyboards.buttons.matching(NSPredicate(format: "label IN %@", names)).firstMatch
+        if key.exists { key.tap() }
+        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 2)
+    }
+
+    /// The part of the screen an element may be tapped in: below the floating
+    /// navigation bar, above the tab bar and above the keyboard, whichever of
+    /// them are there. An element under the keyboard can still report itself
+    /// hittable, and a tap on it lands on a key.
+    private func clearBand() -> (top: CGFloat?, bottom: CGFloat?) {
+        let navigation = app.navigationBars.firstMatch
+        let tabs = app.tabBars.firstMatch
+        let top = navigation.exists ? navigation.frame.maxY + 12 : nil
+        let candidates: [CGFloat?] = [tabs.exists ? tabs.frame.minY : nil, keyboardTop()]
+        let edges = candidates.compactMap { $0 }
+        let bottom = edges.min().map { $0 - 12 }
+        return (top, bottom)
     }
 
     /// The element with this identifier, by the type it really is. SwiftUI
@@ -56,7 +91,7 @@ final class WaveUITests: XCTestCase {
     }
 
     /// Scrolls until the element exists, is hittable and sits clear of the
-    /// floating navigation bar and the tab bar, or fails. The direction comes
+    /// floating navigation bar, the tab bar and the keyboard, or fails. The direction comes
     /// from where the element is: one that is half under the navigation bar
     /// is in the tree but not hittable, and swiping up then pushes it out of
     /// the lazily built list for good. One that has left the tree after a swipe
@@ -72,19 +107,18 @@ final class WaveUITests: XCTestCase {
         while Date() < deadline {
             if target.exists {
                 seen = true
-                let navigation = app.navigationBars.firstMatch
-                let tabs = app.tabBars.firstMatch
-                let top = navigation.exists ? navigation.frame.maxY + 12 : nil
-                let bottom = tabs.exists ? tabs.frame.minY - 12 : nil
+                let (top, bottom) = clearBand()
                 let middle = target.frame.midY
                 let tooHigh = top.map { middle < $0 } ?? false
                 let tooLow = bottom.map { middle > $0 } ?? false
                 if target.isHittable && !tooHigh && !tooLow { return target }
                 // A short drag, not a full swipe: a row is easily thrown past
                 // the clear part of a screen that is only a few rows high.
+                // Both ends stay above the keyboard: a press on it types.
                 let towardsTop = tooHigh
-                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardsTop ? 0.4 : 0.65))
-                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardsTop ? 0.65 : 0.4))
+                let (low, high) = dragRows()
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardsTop ? high : low))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardsTop ? low : high))
                 start.press(forDuration: 0.05, thenDragTo: end)
             } else {
                 _ = target.waitForExistence(timeout: 0.5)
@@ -93,6 +127,14 @@ final class WaveUITests: XCTestCase {
         }
         XCTFail("\(identifier) never appeared", file: file, line: line)
         return target
+    }
+
+    /// The two heights (as screen fractions) a short drag runs between: the
+    /// usual 0.4 and 0.65, pulled up above the keyboard when one is open.
+    private func dragRows() -> (low: CGFloat, high: CGFloat) {
+        let ceiling = keyboardTop().map { ($0 - app.frame.minY) / app.frame.height - 0.05 } ?? 1
+        let low = min(0.65, ceiling)
+        return (low, min(0.4, low - 0.2))
     }
 
     /// Scrolls back up until the element is there: the list only builds the
@@ -126,10 +168,9 @@ final class WaveUITests: XCTestCase {
             let inner = row.switches.firstMatch
             let hasInnerSwitch = inner.exists
             let target = hasInnerSwitch ? inner : row
-            let navigation = app.navigationBars.firstMatch
-            let tabs = app.tabBars.firstMatch
-            let top = navigation.exists ? navigation.frame.maxY + 12 : app.frame.minY + 60
-            let bottom = tabs.exists ? tabs.frame.minY - 12 : app.frame.maxY - 40
+            let band = clearBand()
+            let top = band.top ?? app.frame.minY + 60
+            let bottom = band.bottom ?? app.frame.maxY - 40
             let frame = target.frame
             // A partly covered SwiftUI switch can be "hittable" while its
             // tap lands on the floating Disconnect button in the navigation bar.
@@ -138,8 +179,9 @@ final class WaveUITests: XCTestCase {
                 return
             }
             let down = frame.minY < top
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.4 : 0.65))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.65 : 0.4))
+            let (low, high) = dragRows()
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? high : low))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? low : high))
             start.press(forDuration: 0.05, thenDragTo: end)
         }
         XCTFail("\(identifier) is covered by navigation or the tab bar")
