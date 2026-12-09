@@ -6,6 +6,8 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+- iOS-Bedienungstest (#227): Auch „Welle hinzufügen“ wird erst getippt, wenn die Schaltfläche vollständig zwischen Navigations- und Tab-Leiste liegt. Sonst traf der Test je nach Bildschirmgröße des Simulators „Trennen“ statt „Hinzufügen“, und die zweite Welle erschien nie. Die Prüfungen der beiden Tests bleiben unverändert.
+
 ---
 
 ## ✅ Stable v0.23.0 (08.12.2026)
