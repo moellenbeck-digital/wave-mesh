@@ -6,7 +6,7 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
-- iOS-Bedienungstest (#227): Die beiden Tests mit einer zweiten Welle am selben Server scheiterten, weil der Testhelfer `reveal` ein Element, das halb unter der schwebenden Navigationsleiste lag, immer nur nach oben aus dem Bild schob. Er scrollt jetzt nach der Lage des Elements in die passende Richtung. Außerdem beachtet der Helfer jetzt die offene Tastatur: Ein Feld oder eine Schaltfläche unter der Tastatur gilt nicht mehr als erreichbar, es wird nur oberhalb der Tastatur gescrollt, und der Tab-Wechsel tippt nicht mehr blind auf die Tastatur (betraf `testTheDeviceNameIsShownAsTheWaveWillCallIt`). Die Prüfungen der Tests bleiben unverändert; die App ist nicht betroffen.
+- iOS-Bedienungstest (#227): Die beiden Tests mit einer zweiten Welle am selben Server scheiterten, weil der Testhelfer `reveal` ein Element, das halb unter der schwebenden Navigationsleiste lag, immer nur nach oben aus dem Bild schob. Er scrollt jetzt nach der Lage des Elements in die passende Richtung. Außerdem beachtet der Helfer jetzt die offene Tastatur: Ein Feld oder eine Schaltfläche unter der Tastatur gilt nicht mehr als erreichbar, es wird nur oberhalb der Tastatur gescrollt, und der Tab-Wechsel tippt nicht mehr blind auf die Tastatur. Der Test `testTheDeviceNameIsShownAsTheWaveWillCallIt` liest die Vorschau des Gerätenamens jetzt nur noch, statt sie in den sichtbaren Bereich zu scrollen (sie lag unter der Tastatur und wurde nie als erreichbar anerkannt), und leert das Feld mit der Löschtaste statt über das Bearbeitungsmenü. Die Prüfungen der Tests bleiben unverändert; die App ist nicht betroffen.
 
 ---
 
