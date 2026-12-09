@@ -96,21 +96,32 @@ final class WaveUITests: XCTestCase {
     /// Taps the switch itself, not its label: a tap on the row's text does
     /// not toggle it.
     private func tapSwitch(_ identifier: String) {
-        _ = reveal(identifier)
+        tapClear(identifier, switchRow: true)
+    }
+
+    /// Taps an element only while it sits between the navigation bar and the
+    /// tab bar, scrolling until it does. `reveal` stops at "hittable", and a
+    /// control partly under the floating navigation bar is still hittable --
+    /// its tap then lands on the Disconnect button there, the tunnel stops and
+    /// nothing the test asked for happens. Which row ends up there depends on
+    /// the screen of the simulator the runner picks.
+    private func tapClear(_ identifier: String, switchRow: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        _ = reveal(identifier, file: file, line: line)
         for _ in 0 ..< 6 {
             let row = element(identifier)
             let inner = row.switches.firstMatch
-            let hasInnerSwitch = inner.exists
+            let hasInnerSwitch = switchRow && inner.exists
             let target = hasInnerSwitch ? inner : row
             let navigation = app.navigationBars.firstMatch
             let tabs = app.tabBars.firstMatch
             let top = navigation.exists ? navigation.frame.maxY + 12 : app.frame.minY + 60
             let bottom = tabs.exists ? tabs.frame.minY - 12 : app.frame.maxY - 40
             let frame = target.frame
-            // A partly covered SwiftUI switch can be "hittable" while its
+            // A partly covered SwiftUI control can be "hittable" while its
             // tap lands on the floating Disconnect button in the navigation bar.
             if frame.minY >= top && frame.maxY <= bottom && target.isHittable {
-                target.coordinate(withNormalizedOffset: CGVector(dx: hasInnerSwitch ? 0.5 : 0.9, dy: 0.5)).tap()
+                let dx: CGFloat = hasInnerSwitch ? 0.5 : (switchRow ? 0.9 : 0.5)
+                target.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).tap()
                 return
             }
             let down = frame.minY < top
@@ -118,7 +129,7 @@ final class WaveUITests: XCTestCase {
             let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.65 : 0.4))
             start.press(forDuration: 0.05, thenDragTo: end)
         }
-        XCTFail("\(identifier) is covered by navigation or the tab bar")
+        XCTFail("\(identifier) is covered by navigation or the tab bar", file: file, line: line)
     }
 
     private func snapshot(_ name: String) {
@@ -388,7 +399,7 @@ final class WaveUITests: XCTestCase {
         launch()
         join("wave.example.org")
         XCTAssertNotNil(appear("wave.relay.ops.example.org"), "the first wave does not show its relay")
-        reveal("wave.add.ops.example.org").tap()
+        tapClear("wave.add.ops.example.org")
         XCTAssertTrue(reveal("wave.self.project-b.example.org", timeout: 12).exists, "the second wave did not appear")
         reveal("wave.leave.project-b.example.org")
         XCTAssertTrue(element("wave.noRelay.project-b.example.org").exists, "a wave without a relay does not say so")
@@ -399,7 +410,7 @@ final class WaveUITests: XCTestCase {
         launch()
         join("wave.example.org")
         XCTAssertNotNil(appear("wave.self.ops.example.org"))
-        reveal("wave.add.ops.example.org").tap()
+        tapClear("wave.add.ops.example.org")
         XCTAssertTrue(reveal("wave.self.project-b.example.org", timeout: 12).exists, "the second wave did not appear")
         snapshot("13 two waves at one server")
         // Paused while it is on screen: the list builds only what is visible,
