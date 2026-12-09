@@ -187,6 +187,31 @@ final class WaveUITests: XCTestCase {
         XCTFail("\(identifier) is covered by navigation or the tab bar")
     }
 
+    /// Empties a text field with the keyboard's own delete key, as many times
+    /// as it holds characters, so it does not depend on the language of the
+    /// edit menu ("Select All" / "Alles auswählen"). The tap goes to the right
+    /// edge: the delete key only removes what lies before the caret.
+    private func clear(_ field: XCUIElement) {
+        for _ in 0 ..< 3 {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+            let text = field.value as? String ?? ""
+            if text.isEmpty || text == field.placeholderValue { return }
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count))
+        }
+    }
+
+    /// Waits until the label of the element contains the text. Reads the
+    /// label only: no scrolling, no hit test, so an element under the keyboard
+    /// or the navigation bar counts as long as it is in the tree.
+    private func labelContains(_ identifier: String, _ text: String, timeout: TimeInterval = 8) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element(identifier).label.contains(text) { return true }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return element(identifier).label.contains(text)
+    }
+
     private func snapshot(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
@@ -271,12 +296,12 @@ final class WaveUITests: XCTestCase {
     func testTheDeviceNameIsShownAsTheWaveWillCallIt() {
         launch()
         let field = reveal("device.name")
-        field.tap()
-        field.press(forDuration: 1.2)
-        if app.menuItems["Alles auswählen"].waitForExistence(timeout: 2) { app.menuItems["Alles auswählen"].tap() }
-        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        clear(field)
         field.typeText("Möllenbeck Büro")
-        XCTAssertTrue(reveal("device.preview").label.contains("moellenbeck-buero"), element("device.preview").label)
+        // The preview is only read, so it need not be on screen. It is a footer
+        // that can lie under the open keyboard: it is in the tree with the
+        // right label, but never passes the clear-band check of `reveal`.
+        XCTAssertTrue(labelContains("device.preview", "moellenbeck-buero"), element("device.preview").label)
         app.swipeDown()
         join("wave.example.org")
         XCTAssertTrue((appear("wave.self.ops.example.org", timeout: 8) != nil))
