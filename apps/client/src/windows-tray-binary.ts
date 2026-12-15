@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { posix, win32 } from "node:path";
 
 /**
  * The tray's own copy of wave.exe, which opens no console window.
@@ -17,8 +17,17 @@ import { dirname, join } from "node:path";
  */
 export const WINDOWS_TRAY_BINARY = "wave-tray.exe";
 
-/** Beside the binary it is a copy of. */
-export const windowsTrayBinary = (binary: string): string => join(dirname(binary), WINDOWS_TRAY_BINARY);
+/**
+ * Beside the binary it is a copy of.
+ *
+ * By the path's own separators, not the host's: the install plan for Windows
+ * is also built (and tested) on Linux and macOS, where node:path takes
+ * `C:\\Program Files\\wave\\wave.exe` for one name without a directory.
+ */
+export function windowsTrayBinary(binary: string): string {
+  const path = binary.includes("\\") ? win32 : posix;
+  return path.join(path.dirname(binary), WINDOWS_TRAY_BINARY);
+}
 
 const SUBSYSTEM_GUI = 2;
 const SUBSYSTEM_CONSOLE = 3;
