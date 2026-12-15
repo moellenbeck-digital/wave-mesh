@@ -8,6 +8,19 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.24.2 (15.12.2026)
+
+### Fehlerbehebungen (gegenüber v0.24.1)
+
+- **Windows: Administratoren können Updates wieder anstoßen.** `wave update` mit Installation, Kanal oder Auto-Update wurde unter Windows für jeden abgelehnt, auch aus einer erhöhten Eingabeaufforderung, weil der Dienst den Aufrufer nicht bestimmen konnte. Das geht jetzt für SYSTEM und erhöhte Administratoren; Standardkonten bleiben ausgeschlossen.
+- **Windows: `wave install` ersetzt `wave.exe`, auch wenn sie noch läuft.** Hielt ein übrig gebliebenes Tray-Symbol die Datei offen, endete die Installation mit einem Zugriffsfehler, nachdem der Dienst schon gestoppt war. Die laufende Datei wird jetzt zur Seite geschoben und zurückgeholt, falls die neue ihren Platz nicht einnehmen kann.
+
+### Performance
+
+- **Windows: Der Tunnel kommt deutlich schneller hoch.** Adressen, Routen und DNS-Regeln werden gebündelt gesetzt statt einzeln. Gemessen an einem Wave mit neun Geräten: 17 s statt 61 s.
+
+---
+
 ## ✅ Stable v0.24.1 (15.12.2026)
 
 ### Fehlerbehebungen (gegenüber v0.24.0)
