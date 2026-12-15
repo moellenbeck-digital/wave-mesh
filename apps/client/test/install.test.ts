@@ -245,11 +245,12 @@ describe("the Windows tray starts with the daemon, as it does on the other two",
     expect(tray).toContain("<LogonType>InteractiveToken</LogonType>");
     expect(tray).toContain("<RunLevel>LeastPrivilege</RunLevel>");
     expect(tray).toContain("<Arguments>tray</Arguments>");
-    expect(tray).toContain(`<Command>${WIN_BINARY}</Command>`);
+    // Its own copy: wave.exe is a console program and would open a window.
+    expect(tray).toContain("<Command>C:\\Program Files\\wave\\wave-tray.exe</Command>");
   });
 
   test("goes down before the binary is replaced, like the daemon", () => {
-    // It runs the same wave.exe and holds the file open just as firmly.
+    // It holds its copy open just as firmly, and an older task wave.exe itself.
     expect(forUser().before).toContainEqual(["schtasks.exe", "/end", "/tn", "wave tray"]);
   });
 

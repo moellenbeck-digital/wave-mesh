@@ -79,6 +79,8 @@ export const DT = {
 } as const;
 /** SM_CXSMICON: the width Windows wants a notification-area icon to be. */
 export const SM_CXSMICON = 49;
+/** SM_CXICON: the same for the large one, which the taskbar and Alt+Tab show. */
+export const SM_CXICON = 11;
 
 /** sizeof(NOTIFYICONDATAW) on 64-bit Windows; it doubles as the version tag. */
 export const NOTIFY_ICON_SIZE = 976;

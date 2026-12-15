@@ -221,7 +221,10 @@ export function windowsDialog(): string[] {
     "  $f.Controls.AddRange(@($yes, $no))",
     "  $f.AcceptButton = $yes; $f.CancelButton = $no",
     "  $f.ClientSize = New-Object System.Drawing.Size(444, ($y + 48))",
-    "  $f.Add_Shown({ $f.Activate() })",
+    // The process is started hidden so that it opens no console, and Windows
+    // applies that to its first window as well: the form would be there and not
+    // on the screen. Minimising and restoring it is what shows it.
+    "  $f.Add_Shown({ $f.WindowState = 'Minimized'; $f.WindowState = 'Normal'; $f.Activate() })",
     "  $f.ShowDialog()",
     "} catch {",
     "  [System.Windows.Forms.MessageBox]::Show($env:WAVE_PROMPT_BODY, $env:WAVE_PROMPT_TITLE, " +
@@ -263,6 +266,8 @@ class ProcessPrompt implements UpdatePrompt {
       const proc = Bun.spawn(this.command(icon), {
         stdout: "pipe",
         stderr: "ignore",
+        // The tray has no console on Windows, so PowerShell would open its own.
+        windowsHide: true,
         env: { ...process.env, ...promptEnv(text, icon) },
       });
       const [stdout] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);

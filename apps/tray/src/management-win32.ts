@@ -2,6 +2,7 @@ import { JSCallback, type Pointer, ptr, toArrayBuffer } from "bun:ffi";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BRAND_COLOUR, markPixmap } from "./icon.ts";
 import type { ManagementController } from "./management.ts";
 import { type DesktopControl, DesktopManagement, SIDEBAR } from "./management-desktop.ts";
 import { type ButtonLook, type Frame, ManagementTheme } from "./management-win32-theme.ts";
@@ -11,13 +12,22 @@ import {
   dwmapi,
   gdi32,
   type Handle,
+  iconFromPixmap,
   kernel32,
   messageFilters,
   user32,
   uxtheme,
   WND_PROC_SIGNATURE,
 } from "./win32.ts";
-import { CF_UNICODETEXT, GMEM_MOVEABLE, IDC_ARROW, wide, windowClass } from "./win32-layout.ts";
+import {
+  CF_UNICODETEXT,
+  GMEM_MOVEABLE,
+  IDC_ARROW,
+  SM_CXICON,
+  SM_CXSMICON,
+  wide,
+  windowClass,
+} from "./win32-layout.ts";
 
 const CHILD = 0x40000000,
   VISIBLE = 0x10000000,
@@ -67,7 +77,8 @@ function enableVisualStyles(): boolean {
 const WM_COMMAND = 0x111,
   WM_SIZE = 5,
   WM_CLOSE = 0x10,
-  WM_SETFONT = 0x30;
+  WM_SETFONT = 0x30,
+  WM_SETICON = 0x80;
 const CB = { add: 0x143, reset: 0x14b, selected: 0x147, select: 0x14e };
 const LB = { add: 0x180, reset: 0x184, selected: 0x188, select: 0x186, top: 0x18e, setTop: 0x197 };
 /** What an owner-drawn BUTTON stands for, from its id: the presentation is
@@ -107,6 +118,7 @@ export class WindowsManagementWindow implements ManagementWindow {
   private readonly presentation: DesktopManagement;
   private font: Handle = null;
   private headingFont: Handle = null;
+  private readonly icons: Handle[] = [];
   private frames: Frame[] = [];
   private framesSignature = "";
   private scale = 1;
@@ -281,6 +293,19 @@ export class WindowsManagementWindow implements ManagementWindow {
     this.font = font(15, 400);
     this.headingFont = font(21, 600);
     this.applyDarkMode();
+    // The taskbar shows the window's icon, not the one of the .exe, and a
+    // window without one gets a blank sheet. In the brand colour: this is the
+    // application, the tunnel's state is the tray icon's to show.
+    for (const [kind, metric, fallback] of [
+      [0, SM_CXSMICON, 16],
+      [1, SM_CXICON, 32],
+    ] as const) {
+      const size = user32.symbols.GetSystemMetrics(metric) || fallback;
+      const icon = iconFromPixmap(markPixmap(BRAND_COLOUR, size));
+      if (!icon) continue;
+      this.icons.push(icon);
+      user32.symbols.SendMessageW(this.hwnd, WM_SETICON, kind, BigInt(icon));
+    }
     // WM_CHANGEUISTATE / UIS_INITIALIZE: focus rings follow the last input,
     // shown after Tab and hidden after a click, as in GTK and AppKit.
     user32.symbols.SendMessageW(this.hwnd, 0x127, 0x10003n, 0);
@@ -613,6 +638,7 @@ export class WindowsManagementWindow implements ManagementWindow {
     this.numbers.clear();
     if (this.font) gdi32.symbols.DeleteObject(this.font);
     if (this.headingFont) gdi32.symbols.DeleteObject(this.headingFont);
+    for (const icon of this.icons) user32.symbols.DestroyIcon(icon);
     user32.symbols.UnregisterClassW(ptr(this.className), this.instance);
     this.callback.close();
     this.theme.destroy();

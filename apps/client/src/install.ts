@@ -15,6 +15,7 @@ import { windowsInstallDir } from "./link-windows.ts";
 import { t } from "./messages.ts";
 import { defaultStatePath, updateUpdateSettings } from "./state.ts";
 import { addToMachinePath, pathEntryFor, removeFromMachinePath } from "./windows-path.ts";
+import { windowsTrayBinary, writeTrayBinary } from "./windows-tray-binary.ts";
 import {
   findWintun,
   findWireguardGo,
@@ -438,6 +439,9 @@ export function windowsTaskXml(binary: string, group?: string): string {
  * `InteractiveToken` is also what lets the task be registered without their
  * password -- the same trade `/it` makes on the command line, except that a
  * file can carry the two settings a flag cannot.
+ *
+ * It starts the tray's own copy of the binary: wave.exe would open a console
+ * window (see windows-tray-binary.ts).
  */
 export function windowsTrayTaskXml(binary: string, user: string): string {
   return windowsTask({
@@ -449,7 +453,7 @@ export function windowsTrayTaskXml(binary: string, user: string): string {
     principal: `      <UserId>${xmlText(user)}</UserId>
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>LeastPrivilege</RunLevel>`,
-    binary,
+    binary: windowsTrayBinary(binary),
     args: "tray",
   });
 }
@@ -817,9 +821,9 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
       before: [
         [binary, "down"],
         ["schtasks.exe", "/end", "/tn", WINDOWS_DAEMON_TASK],
-        // The tray runs the same wave.exe, so it holds the file open just as
-        // firmly as the daemon does. It goes down with everything else and
-        // comes back with everything else.
+        // The tray holds its own copy open just as firmly -- and wave.exe
+        // itself, where an earlier install's task still starts that one. It
+        // goes down with everything else and comes back with everything else.
         //
         // Also under --no-tray, on purpose: a tray left over from an earlier
         // install keeps wave.exe open, and the binary swap -- which is the
@@ -1148,6 +1152,19 @@ async function execute(
     // it is the binary. Saying so beats a silent no-op that looks like an
     // upgrade: the service restarts, and the old version comes back up.
     log(t().runningCopy(binary));
+  }
+
+  // Also under --no-tray where an earlier install left one: its task is
+  // started again below, and must not come back as the old version. Said, not
+  // counted, like everything about the tray.
+  if (platform === "win32" && (plan.tray || existsSync(windowsTrayBinary(binary)))) {
+    const trayBinary = windowsTrayBinary(binary);
+    try {
+      writeTrayBinary(binary);
+      log(t().installed(trayBinary));
+    } catch (error) {
+      log(t().stepFailed(trayBinary, error instanceof Error ? error.message : String(error)));
+    }
   }
 
   for (const file of plan.files) {

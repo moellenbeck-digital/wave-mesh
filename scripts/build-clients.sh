@@ -76,6 +76,13 @@ build() { # <bun target, empty for the host> <outfile>
   bun build --compile --external x11 ${target:+--target="$target"} \
     --define "WAVE_BUILD_VERSION=\"$version\"" \
     "$root/apps/client/src/cli.ts" --outfile "$outfile"
+  # Our mark instead of Bun's. Not --windows-icon: that flag ends the build
+  # anywhere but on Windows, and releases are built on a Mac.
+  if [[ "$target" == *windows* ]]; then
+    bun "$root/scripts/windows-icon.ts" "$outfile"
+  elif [[ -z "$target" && "${OS:-}" == Windows_NT ]]; then
+    bun "$root/scripts/windows-icon.ts" "${outfile%.exe}.exe"
+  fi
 }
 
 vendor="$out/vendor"

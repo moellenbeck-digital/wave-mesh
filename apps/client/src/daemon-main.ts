@@ -7,7 +7,8 @@ import { DEFAULT_SOCKET_PATH } from "@wave/ipc";
 import { Daemon } from "./daemon.ts";
 import { DEFAULT_MTU } from "./engine.ts";
 import { defaultStatePath, findProfile, loadProfiles } from "./state.ts";
-import { Updater } from "./update.ts";
+import { isCompiledBinary, Updater } from "./update.ts";
+import { refreshTrayBinary } from "./windows-tray-binary.ts";
 
 export interface DaemonArgs {
   state: string;
@@ -85,6 +86,9 @@ export async function runDaemon(values: DaemonArgs): Promise<void> {
   // Before any tunnel: a build on trial that has run out of time goes back
   // here, and a build that keeps failing comes back here on every restart.
   await updater.init();
+  // After a rollback had its chance, and before the socket the tray reads the
+  // version from.
+  if (process.platform === "win32" && isCompiledBinary()) refreshTrayBinary(process.execPath, console.log);
 
   daemon = new Daemon({
     statePath,

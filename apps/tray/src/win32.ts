@@ -1,4 +1,5 @@
-import { dlopen, FFIType } from "bun:ffi";
+import { dlopen, FFIType, ptr } from "bun:ffi";
+import { andMaskFromPixmap, bgraFromPixmap, iconInfo } from "./win32-layout.ts";
 
 /**
  * Just enough Win32 to put an icon in the notification area.
@@ -163,3 +164,31 @@ export const WND_PROC_SIGNATURE = {
 
 export const defWindowProc = (hwnd: Handle, message: number, wParam: bigint, lParam: bigint): bigint =>
   BigInt(user32.symbols.DefWindowProcW(hwnd, message, wParam, lParam) ?? 0);
+
+/**
+ * An icon from two bitmaps.
+ *
+ * CreateIconIndirect copies both, so they have to be deleted afterwards --
+ * otherwise every status push that changes the colour leaks two GDI objects,
+ * and a process only gets ten thousand of them.
+ */
+export function iconFromPixmap(pixmap: { width: number; height: number; data: Uint8Array }): Handle {
+  const colour = gdi32.symbols.CreateBitmap(
+    pixmap.width,
+    pixmap.height,
+    1,
+    32,
+    ptr(bgraFromPixmap(pixmap.data)),
+  );
+  const mask = gdi32.symbols.CreateBitmap(
+    pixmap.width,
+    pixmap.height,
+    1,
+    1,
+    ptr(andMaskFromPixmap(pixmap.data, pixmap.width, pixmap.height)),
+  );
+  const icon = user32.symbols.CreateIconIndirect(ptr(iconInfo(mask ?? 0, colour ?? 0)));
+  gdi32.symbols.DeleteObject(colour);
+  gdi32.symbols.DeleteObject(mask);
+  return icon;
+}

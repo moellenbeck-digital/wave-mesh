@@ -4,8 +4,8 @@ import { type IconState, iconPixmap } from "./icon.ts";
 import type { MenuEntry } from "./menu.ts";
 import {
   defWindowProc,
-  gdi32,
   type Handle,
+  iconFromPixmap,
   kernel32,
   messageFilters,
   shell32,
@@ -13,10 +13,7 @@ import {
   WND_PROC_SIGNATURE,
 } from "./win32.ts";
 import {
-  andMaskFromPixmap,
-  bgraFromPixmap,
   iconAction,
-  iconInfo,
   MESSAGE_SIZE,
   menuFlags,
   NIF,
@@ -186,33 +183,8 @@ export class WindowsTray implements TrayBackend {
     if (chosen !== MENU_CANCELLED) this.options.onActivate(chosen);
   }
 
-  /**
-   * An icon from two bitmaps.
-   *
-   * CreateIconIndirect copies both, so they have to be deleted afterwards --
-   * otherwise every status push that changes the colour leaks two GDI objects,
-   * and a process only gets ten thousand of them.
-   */
   private makeIcon(state: IconState): Handle {
-    const pixmap = iconPixmap(state, this.size);
-    const colour = gdi32.symbols.CreateBitmap(
-      pixmap.width,
-      pixmap.height,
-      1,
-      32,
-      ptr(bgraFromPixmap(pixmap.data)),
-    );
-    const mask = gdi32.symbols.CreateBitmap(
-      pixmap.width,
-      pixmap.height,
-      1,
-      1,
-      ptr(andMaskFromPixmap(pixmap.data, pixmap.width, pixmap.height)),
-    );
-    const icon = user32.symbols.CreateIconIndirect(ptr(iconInfo(mask ?? 0, colour ?? 0)));
-    gdi32.symbols.DeleteObject(colour);
-    gdi32.symbols.DeleteObject(mask);
-    return icon;
+    return iconFromPixmap(iconPixmap(state, this.size));
   }
 
   update(input: { state: IconState; tooltip: string; entries: MenuEntry[] }): void {

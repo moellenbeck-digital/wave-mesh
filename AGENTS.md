@@ -476,7 +476,8 @@ Nachgesehen wird deshalb mit `schtasks /query /tn "wave daemon"`, nicht in
 - **Eine laufende `.exe` lässt sich nicht ersetzen.** Der Daemon *ist* diese
   Datei, also muss er weg sein, bevor irgendetwas geschrieben wird — dafür gibt
   es `InstallPlan.before`, das vor dem Binary läuft. Das Tray gehört dort
-  dazu: es ist dieselbe `wave.exe` und hält sie genauso fest. Unter Unix
+  dazu: es hält seine Kopie `wave-tray.exe` genauso fest (und der Task einer
+  älteren Installation `wave.exe` selbst). Unter Unix
   braucht es das nicht: über eine laufende Datei umzubenennen ist genau das,
   worauf `replaceFile()` baut.
 - **Das Tray ist ein zweiter Task, und aus denselben Gründen eine XML-Datei.**
@@ -491,6 +492,17 @@ Nachgesehen wird deshalb mit `schtasks /query /tn "wave daemon"`, nicht in
   beiden tun, aber als *optionalen* Schritt: ein erhöhter Prompt eines anderen
   Kontos kann keine fremde Sitzung bespielen, und ein Tray, das nicht startet,
   ist kein Tunnel, der gescheitert ist.
+- **Das Tray startet aus `wave-tray.exe`, damit kein Konsolenfenster aufgeht.**
+  Ob ein Prozess eine Konsole bekommt, entscheidet das Subsystem-Feld im
+  PE-Header, bevor eigener Code läuft; `wave.exe` braucht sie für die CLI. Die
+  Kopie unterscheidet sich nur in diesem Feld (`windows-tray-binary.ts`). Sie
+  steckt in keinem Archiv: `wave install` schreibt sie, und der Daemon gleicht
+  sie **bei jedem Start vor dem Steuersocket** ab — sonst sähe das Tray nach
+  einem Update eine fremde Version und startete sich endlos neu.
+  `conhost.exe --headless` ist kein Ersatz (gemessen am 15.12.2026): der
+  Exit-Status wird immer 0, und `schtasks /end` lässt `wave.exe` laufen.
+  Kindprozesse des Trays brauchen seither `windowsHide`, und das versteckt
+  auch deren erstes Fenster — deshalb der Umweg in `windowsDialog()`.
 
 **`InstallPlan.before` ist Best effort und schweigt.** Bei einer
 Erstinstallation gibt es nichts zu stoppen, und das Binary, das diese Schritte
@@ -3976,7 +3988,7 @@ Größe, die die Plattform verlangt (22 und 44 px für StatusNotifierItem,
 `SM_CXSMICON` unter Windows, 36 px für die 18 Punkte der macOS-Menüleiste);
 `bun run icon` schreibt aus denselben Zahlen `icon.svg` und `favicon.ico` des
 Frontends, und `apps/tray/test/icon.test.ts` schlägt fehl, wenn die
-eingecheckten Dateien nicht mehr dazu passen. Zwei Dinge daran:
+eingecheckten Dateien nicht mehr dazu passen. Drei Dinge daran:
 
 - **Klein wird es kräftiger gezeichnet.** Bis 32 px sind Striche und Knoten
   dicker und die Welle flacher (`detailFor()`); in den Proportionen, die bei
@@ -3987,6 +3999,12 @@ eingecheckten Dateien nicht mehr dazu passen. Zwei Dinge daran:
   Icon als PNG an `-[NSImage initWithData:]` (`png.ts`), weil ein
   `NSBitmapImageRep` aus Rohpixeln einen Initialisierer mit elf Argumenten über
   die FFI-Grenze bräuchte. **Auf einem Mac gelaufen ist das noch nicht.**
+- **`wave.exe` trägt es als Ressource, und `--windows-icon` geht dafür nicht.**
+  Das Flag bricht den Build überall außer unter Windows ab, und Releases
+  entstehen auf einem Mac. `scripts/windows-icon.ts` schreibt deshalb die
+  Ressourcensektion um: Buns Icon ist 270 kB groß, unseres passt an dieselbe
+  Stelle. `wave-tray.exe` erbt es als Kopie. Die **Taskleiste** zeigt dagegen
+  das Icon des Fensters — das setzt `management-win32.ts` per `WM_SETICON`.
 
 Das Tray-Binary wird **ohne `--minify` und ohne `--sourcemap`** gebaut: mit
 einem von beiden startet es, registriert nichts und hängt still. dbus-next
