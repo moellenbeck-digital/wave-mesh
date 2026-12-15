@@ -300,6 +300,54 @@ describe("replacing files", () => {
     replaceFile(source, join(dir, "target"));
     expect(existsSync(join(dir, "target.new"))).toBe(false);
   });
+
+  test.skipIf(process.platform !== "win32")("replaces an .exe that is running on Windows", async () => {
+    const { replaceFile } = await import("../src/install.ts");
+    const { copyFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+
+    const dir = mkdtempSync(join(tmpdir(), "wave-replace-"));
+    const target = join(dir, "wave.exe");
+    const source = join(dir, "source");
+    copyFileSync(process.execPath, target);
+    const running = Bun.spawn([target, "-e", "console.log('up'); await Bun.sleep(60000)"], {
+      stdout: "pipe",
+    });
+    try {
+      await running.stdout.getReader().read();
+      writeFileSync(source, "new");
+      replaceFile(source, target);
+      expect(readFileSync(target, "utf8")).toBe("new");
+      expect(running.exitCode).toBeNull();
+    } finally {
+      running.kill();
+      await running.exited;
+    }
+
+    // What had to stay while it ran goes with the next install.
+    replaceFile(source, target);
+    expect(readdirSync(dir).sort()).toEqual(["source", "wave.exe"]);
+  });
+
+  test("puts the old file back when the new one cannot take its place", async () => {
+    const { replaceFile } = await import("../src/install.ts");
+    const { mkdtempSync, readFileSync, renameSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+
+    const dir = mkdtempSync(join(tmpdir(), "wave-replace-"));
+    const target = join(dir, "wave.exe");
+    writeFileSync(target, "old");
+    writeFileSync(join(dir, "source"), "new");
+    const refuse = (from: string, to: string): void => {
+      if (from.endsWith(".new")) throw Object.assign(new Error("in use"), { code: "EPERM" });
+      renameSync(from, to);
+    };
+
+    expect(() => replaceFile(join(dir, "source"), target, refuse)).toThrow("in use");
+    expect(readFileSync(target, "utf8")).toBe("old");
+  });
 });
 
 describe("running it", () => {

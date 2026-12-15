@@ -3,6 +3,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -902,13 +903,55 @@ export function planInstall(options: InstallOptions = {}): InstallPlan {
  * case when upgrading, because the service is that executable. Renaming over it
  * replaces the directory entry and leaves the running process on its old inode
  * until it restarts.
+ *
+ * Windows refuses that rename while the target is running, but lets a running
+ * .exe be renamed itself. So there the old file steps aside first -- ending the
+ * tasks is not enough: a tray can outlive its task and keep wave.exe open. Not
+ * as `.old`, which is what the updater rolls back from, and under a name of its
+ * own each time, because the one from the last install may be running still.
  */
-export function replaceFile(source: string, target: string): void {
+export function replaceFile(
+  source: string,
+  target: string,
+  rename: (from: string, to: string) => void = renameSync,
+): void {
   mkdirSync(dirname(target), { recursive: true });
+  dropReplaced(target);
   const staged = `${target}.new`;
   copyFileSync(source, staged);
   chmodSync(staged, 0o755);
-  renameSync(staged, target);
+  try {
+    rename(staged, target);
+    return;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    if (!["EPERM", "EACCES", "EBUSY"].includes(code) || !existsSync(target)) throw error;
+  }
+  const aside = `${target}${REPLACED}${Date.now()}`;
+  rename(target, aside);
+  try {
+    rename(staged, target);
+  } catch (error) {
+    // Better the old version than none at all.
+    rename(aside, target);
+    throw error;
+  }
+  dropReplaced(target);
+}
+
+const REPLACED = ".replaced-";
+
+/** Removes what {@link replaceFile} moved aside. What still runs stays until the next install. */
+function dropReplaced(target: string): void {
+  const dir = dirname(target);
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith(`${basename(target)}${REPLACED}`)) continue;
+    try {
+      rmSync(join(dir, name), { force: true });
+    } catch {
+      // Still running.
+    }
+  }
 }
 
 export const defaultBinaryPath = (platform: NodeJS.Platform = process.platform): string =>
