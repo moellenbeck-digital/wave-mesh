@@ -4347,6 +4347,26 @@ Die Mac-Navigation bleibt erhalten. Die zuvor eingefrorenen Farben wurden am
 für macOS, Windows, iOS und Android ersetzt. Die Veröffentlichungsprüfung
 liegt gemeinsam im `ManagementController` und bindet Profil und Eingaben.
 
+**Gestaltung wie GTK/macOS (15.12.2026, auf Windows 11 angesehen).** Windows
+platziert jedes Steuerelement selbst, deshalb trägt `management-desktop.ts` ein
+festes Raster (`SIDEBAR`, Rand 28, Zeilen 34, Abstand 12, Seitenüberschrift
+`heading`). GTK nimmt daraus nur Reihenfolge und Zeilen und wählt Kopf und Titel
+nach IDs (`HEADER`), nicht nach `y`. Unter Windows:
+- **Common Controls 6 per Aktivierungskontext.** bun.exe hat kein Manifest. Ohne
+  den Kontext gibt es die Windows-95-Steuerelemente, die kein dunkles Thema
+  erreicht. Danach gelten `DarkMode_CFD`/`DarkMode_Explorer` für Combo,
+  Listen und Scrollbalken sowie die dunkle Titelleiste per DWM-Attribut 20.
+  Bei hohem Kontrast entfällt alles davon, und alle Farben kommen vom System.
+- **Buttons, Navigation, Segmente und Checkboxen sind owner-drawn**, die Liste
+  ist `LBS_OWNERDRAWFIXED` mit zwei Zeilen. Felder sitzen randlos in einem Rahmen,
+  den der Fensterhintergrund malt. Preis: Narrator hört bei Navigation, Segmenten
+  und Checkboxen keinen „aktiviert“-Zustand mehr, nur den Namen.
+- Steuerelemente entstehen an ihrer endgültigen Stelle. Werden sie 1×1 erzeugt und
+  dann verschoben, nehmen sie ein weißes Pixel mit.
+- **Aufnahmen per `PrintWindow` sind unzuverlässig.** Das Tray pumpt in Intervallen,
+  daher zeigt eine einzelne Aufnahme zufällig weiße oder fehlende Flächen. Mehrere
+  Aufnahmen machen und die saubere nehmen; das echte Fenster ist davon nicht betroffen.
+
 Mobil gibt es Dienste, Geräte, Diagnose und Einstellungen mit adaptiver Navigation.
 `WaveNavigation.kt` hält die Android-Navigation, SwiftUI bleibt in `WaveView.swift`.
 Großschrift/Dunkelmodus und offene Hardwareprüfungen sind in

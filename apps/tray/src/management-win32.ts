@@ -1,15 +1,20 @@
 import { JSCallback, type Pointer, ptr, toArrayBuffer } from "bun:ffi";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ManagementController } from "./management.ts";
-import { type DesktopControl, DesktopManagement } from "./management-desktop.ts";
-import { ManagementTheme } from "./management-win32-theme.ts";
+import { type DesktopControl, DesktopManagement, SIDEBAR } from "./management-desktop.ts";
+import { type ButtonLook, type Frame, ManagementTheme } from "./management-win32-theme.ts";
 import type { ManagementWindow } from "./management-window.ts";
 import {
   defWindowProc,
+  dwmapi,
   gdi32,
   type Handle,
   kernel32,
   messageFilters,
   user32,
+  uxtheme,
   WND_PROC_SIGNATURE,
 } from "./win32.ts";
 import { CF_UNICODETEXT, GMEM_MOVEABLE, IDC_ARROW, wide, windowClass } from "./win32-layout.ts";
@@ -17,15 +22,77 @@ import { CF_UNICODETEXT, GMEM_MOVEABLE, IDC_ARROW, wide, windowClass } from "./w
 const CHILD = 0x40000000,
   VISIBLE = 0x10000000,
   TABSTOP = 0x10000,
-  BORDER = 0x800000;
+  VSCROLL = 0x200000;
+/** Fields get a frame painted by the parent and sit borderless inside it. */
+const FRAMED = new Set(["edit", "text", "list"]);
+const PRIMARY = new Set(["publish", "join", "save-private", "certificate-request", "save-update", "open"]);
+const MUTED = (id: string) => id.endsWith("help") || id === "scope" || id === "diag-scope";
+const HEADING = new Set(["heading", "settings-title"]);
+/** Height of a directory row: name and, below it, state and host. */
+const LIST_ROW = 54;
+
+const MANIFEST = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly>
+<assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+</dependentAssembly></dependency></assembly>`;
+let visualStyles: boolean | undefined;
+/**
+ * Common Controls 6, without a manifest in the executable. bun.exe carries
+ * none, so CreateWindowEx hands out the Windows 95 controls: sunken frames,
+ * a grey arrow box on the combo box, light scroll bars that no dark theme
+ * reaches. An activation context made from a manifest file and left active on
+ * this — the only — UI thread makes the same class names resolve to version 6,
+ * which is what SetWindowTheme's dark themes need. Failing that, the window
+ * still works with the old controls.
+ */
+function enableVisualStyles(): boolean {
+  if (visualStyles !== undefined) return visualStyles;
+  try {
+    const file = join(tmpdir(), "wavemesh-common-controls.manifest");
+    writeFileSync(file, MANIFEST);
+    const source = wide(file);
+    const context = new Uint8Array(56); // ACTCTXW
+    const data = new DataView(context.buffer);
+    data.setUint32(0, 56, true);
+    data.setBigUint64(8, BigInt(ptr(source)), true);
+    const handle = kernel32.symbols.CreateActCtxW(ptr(context));
+    // A failed context is INVALID_HANDLE_VALUE, which ActivateActCtx refuses.
+    const cookie = new BigUint64Array(1);
+    visualStyles = !!handle && !!kernel32.symbols.ActivateActCtx(handle, ptr(cookie));
+  } catch {
+    visualStyles = false;
+  }
+  return visualStyles;
+}
 const WM_COMMAND = 0x111,
   WM_SIZE = 5,
   WM_CLOSE = 0x10,
   WM_SETFONT = 0x30;
 const CB = { add: 0x143, reset: 0x14b, selected: 0x147, select: 0x14e };
 const LB = { add: 0x180, reset: 0x184, selected: 0x188, select: 0x186, top: 0x18e, setTop: 0x197 };
+/** What an owner-drawn BUTTON stands for, from its id: the presentation is
+ * shared with GTK and names controls, not styles. */
+function look(spec: DesktopControl): ButtonLook {
+  if (spec.x < SIDEBAR) return spec.kind === "check" ? "nav" : "nav-action";
+  if (spec.kind === "check") return /^(mode-|share:)/.test(spec.id) ? "segment" : "toggle";
+  if (PRIMARY.has(spec.id)) return "primary";
+  if (spec.id === "remove" || spec.id === "leave") return "danger";
+  return "action";
+}
+
+/** Where the native control sits inside its row: fields leave room for the
+ * frame the window paints around them, and text for its padding. */
+function inset(spec: DesktopControl): { x: number; y: number; w: number; h: number } {
+  const { x, y, w, h } = spec;
+  // A 15-point Segoe UI line is about 20 points tall.
+  if (spec.kind === "edit") return { x: x + 10, y: y + (h - 20) / 2, w: w - 20, h: 20 };
+  if (spec.kind === "text") return { x: x + 10, y: y + 7, w: w - 14, h: h - 14 };
+  if (spec.kind === "list") return { x: x + 4, y: y + 4, w: w - 8, h: h - 8 };
+  return spec;
+}
+
 let nextWindow = 0;
-type Widget = { hwnd: Handle; number: number; spec: DesktopControl; items: string };
+type Widget = { hwnd: Handle; number: number; spec: DesktopControl; items: string; scrollBar?: boolean };
 
 /** Standard Win32 controls own text entry, selection, scrolling and accessibility.
  * Closing hides this window; only destroy tears down its native resources. */
@@ -39,6 +106,9 @@ export class WindowsManagementWindow implements ManagementWindow {
   private nextControl = 100;
   private readonly presentation: DesktopManagement;
   private font: Handle = null;
+  private headingFont: Handle = null;
+  private frames: Frame[] = [];
+  private framesSignature = "";
   private scale = 1;
   private rendering = false;
   private destroyed = false;
@@ -50,15 +120,27 @@ export class WindowsManagementWindow implements ManagementWindow {
   constructor(model: ManagementController, openUrl: (url: string) => void) {
     this.presentation = new DesktopManagement(model, openUrl, (text) => this.copy(text));
     user32.symbols.SetProcessDPIAware();
+    enableVisualStyles();
     this.callback = new JSCallback((hwnd: Handle, message: number, wp: bigint, lp: bigint) => {
       if (message === 0x1a || message === 0x15 || message === 0x31a) {
         this.theme.refresh();
+        // Not on WM_THEMECHANGED (0x31a): SetWindowTheme sends exactly that.
+        if (message !== 0x31a) this.applyDarkMode();
         user32.symbols.InvalidateRect(hwnd, null, true);
         for (const widget of this.widgets.values()) user32.symbols.InvalidateRect(widget.hwnd, null, true);
       }
       if (message === 0x14) {
-        this.theme.background(hwnd, Number(wp) as Pointer, this.scale);
+        this.theme.background(hwnd, Number(wp) as Pointer, this.scale, this.frames);
         return 1n;
+      }
+      if (message === 0x2c && lp) {
+        // WM_MEASUREITEM arrives inside CreateWindowEx, before the list is in
+        // `widgets`; the only owner-drawn fixed-height control is the list.
+        const measure = new DataView(toArrayBuffer(Number(lp) as Pointer, 0, 24));
+        if (measure.getUint32(0, true) === 2) {
+          measure.setUint32(16, Math.round(LIST_ROW * this.scale), true);
+          return 1n;
+        }
       }
       if (message === 0x2b && lp) {
         const id = this.numbers.get(Number(wp));
@@ -67,19 +149,31 @@ export class WindowsManagementWindow implements ManagementWindow {
           this.theme.wordmark(lp, this.font);
           return 1n;
         }
-        if (widget?.spec.kind === "button") {
-          this.theme.button(lp, widget.spec.text, this.font, this.scale);
+        if (widget?.spec.kind === "button" || widget?.spec.kind === "check") {
+          this.theme.button(
+            lp,
+            look(widget.spec),
+            widget.spec.text,
+            widget.spec.value === "true",
+            this.font,
+            this.scale,
+          );
+          return 1n;
+        }
+        if (widget?.spec.kind === "list") {
+          this.theme.listItem(lp, widget.spec.items ?? [], this.font, this.scale);
           return 1n;
         }
       }
-      if (message >= 0x133 && message <= 0x138 && !this.theme.highContrast) {
+      if (message >= 0x133 && message <= 0x138) {
         const widget = [...this.widgets.values()].find((w) => w.hwnd === Number(lp));
-        // Push-like checkboxes, combo selection and list selection keep native
-        // state rendering. Their text remains available to assistive technology.
+        const kind = widget?.spec.kind ?? "";
+        // 0x134 without a widget is the drop-down list of a combo box.
+        const field = FRAMED.has(kind) || kind === "choice" || message === 0x134;
         return this.theme.control(
           Number(wp) as Pointer,
-          (widget?.spec.x ?? 240) < 240,
-          ["edit", "text", "choice", "list"].includes(widget?.spec.kind ?? "") || message === 0x134,
+          field ? "field" : (widget?.spec.x ?? SIDEBAR) < SIDEBAR ? "sidebar" : "background",
+          !!widget && MUTED(widget.spec.id),
           widget?.spec.enabled === false,
         );
       }
@@ -167,22 +261,29 @@ export class WindowsManagementWindow implements ManagementWindow {
       throw new Error("Could not create Wave management window");
     }
     this.scale = (user32.symbols.GetDpiForWindow(this.hwnd) || 96) / 96;
-    this.font = gdi32.symbols.CreateFontW(
-      -Math.round(15 * this.scale),
-      0,
-      0,
-      0,
-      400,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      5,
-      0,
-      ptr(wide("Segoe UI")),
-    );
+    const font = (size: number, weight: number) =>
+      gdi32.symbols.CreateFontW(
+        -Math.round(size * this.scale),
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        5,
+        0,
+        ptr(wide("Segoe UI")),
+      );
+    this.font = font(15, 400);
+    this.headingFont = font(21, 600);
+    this.applyDarkMode();
+    // WM_CHANGEUISTATE / UIS_INITIALIZE: focus rings follow the last input,
+    // shown after Tab and hidden after a click, as in GTK and AppKit.
+    user32.symbols.SendMessageW(this.hwnd, 0x127, 0x10003n, 0);
     user32.symbols.SetWindowPos(
       this.hwnd,
       null,
@@ -193,6 +294,49 @@ export class WindowsManagementWindow implements ManagementWindow {
       0x16,
     );
     messageFilters.add(this.filter);
+  }
+
+  /** Dark title bar and dark native parts (scroll bars, combo box), unless
+   * high contrast asks for the system's own colours. */
+  private applyDarkMode(): void {
+    if (!this.hwnd) return;
+    const dark = !this.theme.highContrast;
+    // DWMWA_USE_IMMERSIVE_DARK_MODE (20, Windows 10 20H1 and later).
+    dwmapi.symbols.DwmSetWindowAttribute(this.hwnd, 20, ptr(new Uint32Array([dark ? 1 : 0])), 4);
+    this.setTheme(this.hwnd, "DarkMode_Explorer");
+    for (const widget of this.widgets.values()) this.themeWidget(widget);
+  }
+  private setTheme(hwnd: Handle, name: string): void {
+    // A null theme name restores the default; the dark ones exist from 1809 on.
+    uxtheme.symbols.SetWindowTheme(hwnd, this.theme.highContrast ? null : ptr(wide(name)), null);
+  }
+  private themeWidget(widget: Widget): void {
+    if (widget.spec.kind === "choice") this.setTheme(widget.hwnd, "DarkMode_CFD");
+    else if (widget.spec.kind === "list" || widget.spec.kind === "text")
+      this.setTheme(widget.hwnd, "DarkMode_Explorer");
+  }
+
+  /** Device-pixel rectangle of a control, inset into its row. */
+  private place(spec: DesktopControl): [number, number, number, number] {
+    const inner = inset(spec);
+    return [
+      Math.round(inner.x * this.scale),
+      Math.round(inner.y * this.scale),
+      Math.round(inner.w * this.scale),
+      // A combo box's height includes its closed drop-down list.
+      Math.round((spec.kind === "choice" ? inner.h + 220 : inner.h) * this.scale),
+    ];
+  }
+
+  /** A scroll bar only where the text is longer than its box: the dark one
+   * still shows its arrows when there is nothing to scroll. */
+  private fitScrollBar(widget: Widget): void {
+    const lines = Number(user32.symbols.SendMessageW(widget.hwnd, 0xba, 0, 0)); // EM_GETLINECOUNT
+    const visible = Math.floor((inset(widget.spec).h * this.scale) / (20 * this.scale));
+    const needed = lines > visible;
+    if (needed === widget.scrollBar) return;
+    widget.scrollBar = needed;
+    user32.symbols.ShowScrollBar(widget.hwnd, 1, needed);
   }
 
   private readonly filter = (message: Uint8Array): boolean => {
@@ -319,44 +463,69 @@ export class WindowsManagementWindow implements ManagementWindow {
             (kind === "label" ? 0 : TABSTOP) |
             (spec.id === "brand"
               ? 0xd // SS_OWNERDRAW; native static text retains its accessible name.
-              : kind === "button"
-                ? 0xb // BS_OWNERDRAW: retain a native accessible BUTTON.
-                : kind === "check"
-                  ? /^(nav:|mode-)/.test(spec.id)
-                    ? 0x1002
-                    : 3
+              : kind === "label"
+                ? // SS_NOPREFIX: "Geräte & Dienste" is not a mnemonic. One-line
+                  // labels are centred vertically on the row and end in an ellipsis.
+                  0x80 | (spec.h <= 34 ? 0x200 | 0x4000 : 0)
+                : kind === "button" || kind === "check"
+                  ? // BS_OWNERDRAW, checkboxes and segments included: the
+                    // native ones keep the system's light colours on a dark
+                    // window. The BUTTON keeps keyboard, click and its name.
+                    0xb
                   : kind === "edit"
-                    ? BORDER | 0x80
+                    ? 0x80 // ES_AUTOHSCROLL
                     : kind === "text"
-                      ? BORDER | 0x200000 | 0x804 | 0x40
+                      ? VSCROLL | 0x804 | 0x40 // read-only, multi-line, auto-vscroll
                       : kind === "choice"
-                        ? 0x200003
+                        ? 0x200003 // drop-down list
                         : kind === "list"
-                          ? BORDER | 0x200001 | 0x100000
+                          ? // LBS_NOTIFY | OWNERDRAWFIXED | HASSTRINGS | NOINTEGRALHEIGHT
+                            VSCROLL | 0x1 | 0x10 | 0x40 | 0x100
                           : 0);
           const number = this.nextControl++;
+          // Created where it belongs: a control made small and moved there
+          // takes its first painted pixel along, a white dot at each label.
+          const [left, top, width, height] = this.place(spec);
           const hwnd = user32.symbols.CreateWindowExW(
             0,
             ptr(wide(className)),
-            ptr(wide(spec.text)),
+            ptr(wide(spec.text.replace(/(?<!\r)\n/g, "\r\n"))),
             style >>> 0,
-            0,
-            0,
-            1,
-            1,
+            left,
+            top,
+            width,
+            height,
             this.hwnd,
             number as Pointer,
             this.instance,
             null,
           );
           if (!hwnd) throw new Error(`Could not create native control: ${spec.id}`);
-          user32.symbols.SendMessageW(hwnd, WM_SETFONT, this.font ?? 0, 1);
+          const font = HEADING.has(spec.id) ? this.headingFont : this.font;
+          user32.symbols.SendMessageW(hwnd, WM_SETFONT, font ?? 0, 1);
           widget = { hwnd, number, spec, items: "" };
           this.widgets.set(spec.id, widget);
           this.numbers.set(number, spec.id);
+          this.themeWidget(widget);
+          if (kind === "choice")
+            // CB_SETITEMHEIGHT for the selection field: the combo box is as
+            // tall as its field plus a frame, and should match a 34-point row.
+            user32.symbols.SendMessageW(
+              hwnd,
+              0x153,
+              0xffffffffffffffffn,
+              BigInt(Math.round((spec.h - 8) * this.scale)),
+            );
         } else if (spec.text !== widget.spec.text && spec.kind !== "choice" && spec.kind !== "list") {
           user32.symbols.SetWindowTextW(widget.hwnd, ptr(wide(spec.text.replace(/(?<!\r)\n/g, "\r\n"))));
         }
+        // Owner-drawn: a new state is only seen once the button repaints.
+        if (
+          !created &&
+          (spec.kind === "button" || spec.kind === "check") &&
+          (spec.value !== widget.spec.value || spec.text !== widget.spec.text)
+        )
+          user32.symbols.InvalidateRect(widget.hwnd, null, false);
         const hwnd = widget.hwnd;
         if (spec.items) {
           const commands = spec.kind === "choice" ? CB : LB;
@@ -376,30 +545,39 @@ export class WindowsManagementWindow implements ManagementWindow {
           if (Number(user32.symbols.SendMessageW(hwnd, commands.selected, 0, 0)) !== index)
             user32.symbols.SendMessageW(hwnd, commands.select, index < 0 ? 0xffffffffffffffffn : index, 0);
         }
-        if (spec.kind === "check") user32.symbols.SendMessageW(hwnd, 0xf1, spec.value === "true" ? 1 : 0, 0);
         if (created || spec.enabled !== widget.spec.enabled)
           user32.symbols.EnableWindow(hwnd, spec.enabled !== false);
-        const nativeHeight = spec.kind === "choice" ? spec.h + 220 : spec.h;
         if (
-          created ||
-          spec.x !== widget.spec.x ||
-          spec.y !== widget.spec.y ||
-          spec.w !== widget.spec.w ||
-          spec.h !== widget.spec.h
-        )
-          user32.symbols.MoveWindow(
-            hwnd,
-            Math.round(spec.x * this.scale),
-            Math.round(spec.y * this.scale),
-            Math.round(spec.w * this.scale),
-            Math.round(nativeHeight * this.scale),
-            true,
-          );
+          !created &&
+          (spec.x !== widget.spec.x ||
+            spec.y !== widget.spec.y ||
+            spec.w !== widget.spec.w ||
+            spec.h !== widget.spec.h)
+        ) {
+          const [left, top, width, height] = this.place(spec);
+          user32.symbols.MoveWindow(hwnd, left, top, width, height, true);
+        }
         widget.spec = spec;
+        if (spec.kind === "text") this.fitScrollBar(widget);
+      }
+      this.frames = specs
+        .filter((s) => FRAMED.has(s.kind))
+        .map((s) => ({
+          x: Math.round(s.x * this.scale),
+          y: Math.round(s.y * this.scale),
+          w: Math.round(s.w * this.scale),
+          h: Math.round(s.h * this.scale),
+        }));
+      // Frames belong to the window background: repaint it when they move,
+      // not on every status push.
+      const signature = JSON.stringify(this.frames);
+      if (signature !== this.framesSignature) {
+        this.framesSignature = signature;
+        user32.symbols.InvalidateRect(this.hwnd, null, true);
       }
       if (lostFocus) {
         const focus = specs.find(
-          (s) => s.x >= 240 && s.kind !== "label" && s.kind !== "text" && s.enabled !== false,
+          (s) => s.x >= SIDEBAR && s.kind !== "label" && s.kind !== "text" && s.enabled !== false,
         );
         if (focus) user32.symbols.SetFocus(this.widgets.get(focus.id)?.hwnd ?? null);
       }
@@ -434,6 +612,7 @@ export class WindowsManagementWindow implements ManagementWindow {
     this.widgets.clear();
     this.numbers.clear();
     if (this.font) gdi32.symbols.DeleteObject(this.font);
+    if (this.headingFont) gdi32.symbols.DeleteObject(this.headingFont);
     user32.symbols.UnregisterClassW(ptr(this.className), this.instance);
     this.callback.close();
     this.theme.destroy();

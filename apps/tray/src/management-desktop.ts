@@ -18,6 +18,18 @@ export interface DesktopControl {
   h: number;
 }
 
+/** Width of the sidebar; everything left of it is navigation. */
+export const SIDEBAR = 240;
+/** Space between the sidebar and the work area, and the work area's right margin. */
+const GUTTER = 28;
+/** Height of a single-line control, and the space between two rows. */
+const ROW = 34,
+  GAP = 12;
+/** Width of a field's label column, gap included. */
+const LABEL = 212;
+/** Where the page body starts below the wave header and the page heading. */
+export const BODY = 204;
+
 /** Native-host presentation state. No HWND, browser API or transport of its own. */
 export class DesktopManagement {
   query = "";
@@ -65,26 +77,36 @@ export class DesktopManagement {
       x: number,
       y: number,
       w: number,
-      h = 30,
+      h = ROW,
       extra: Partial<DesktopControl> = {},
     ): void => {
       controls.push({ id, kind, text, x, y, w, h, ...extra });
     };
-    const x = 240,
-      w = Math.max(500, width - x - 24);
+    // One grid for every page: the sidebar, a gutter to the work area, rows of
+    // ROW points and GAP between them — the measures the GTK and AppKit windows
+    // get from their toolkits. Windows places every control itself, so without
+    // this grid its controls sat edge to edge.
+    const x = SIDEBAR + GUTTER,
+      w = Math.max(500, width - x - GUTTER);
     const available = !m.tray.unreachable;
     const writable = available && !!key && !m.tray.pending.has(key);
     const nav = [0, 4, 6, 5];
-    add("brand", "label", "wavemesh", 20, 20, 200, 36);
+    add("brand", "label", "wavemesh", 24, 24, 192, 36);
     nav.forEach((section, i) => {
-      add(`nav:${section}`, "check", words.navigation[i] ?? "", 16, 76 + i * 46, 204, 38, {
-        value: String(section === m.section || (section === 4 && [2, 3].includes(m.section))),
+      add(`nav:${section}`, "check", words.navigation[i] ?? "", 16, 84 + i * 46, 208, 40, {
+        // Sub-pages keep their parent marked: details belong to the directory.
+        value: String(
+          section === m.section ||
+            (section === 4 && [2, 3].includes(m.section)) ||
+            (section === 0 && m.section === 7),
+        ),
       });
     });
-    add("nav:1", "button", words.addWave, 16, 280, 204, 38);
+    add("nav:1", "button", words.addWave, 16, 84 + nav.length * 46 + 16, 208, 40);
+    let y: number;
     if (m.section !== 5) {
-      add("wave-label", "label", words.wave, x, 16, 90);
-      add("wave", "choice", words.wave, x + 92, 12, w - 92, 32, {
+      add("wave-label", "label", words.wave, x, 24, 92, ROW);
+      add("wave", "choice", words.wave, x + 100, 24, w - 100, ROW, {
         items: (m.tray.status?.profiles ?? []).map((p) => ({ key: profileKeyOf(p), text: profileName(p) })),
         value: key ?? "",
       });
@@ -97,38 +119,54 @@ export class DesktopManagement {
             ? `${words.tunnelStates[p.state]} · ${p.self?.ipv4 ?? ""}`
             : words.empty,
         x,
-        56,
+        66,
         w,
-        44,
+        26,
       );
-      add("toggle", "button", p?.state === "up" ? words.disconnect : words.connect, x, 104, 130, 32, {
+      add("toggle", "button", p?.state === "up" ? words.disconnect : words.connect, x, 100, 150, ROW, {
         enabled: writable,
       });
-      add("nav:7", "button", words.details, x + 142, 104, 220, 32, { enabled: !!key });
+      add("nav:7", "button", words.details, x + 150 + GAP, 100, 220, ROW, { enabled: !!key });
+      add("refresh", "button", words.refresh, x + w - 150, 100, 150, ROW, { enabled: available });
+      // GTK sets its own title label; this one is for hosts that place controls.
+      const headings: Record<number, string> = {
+        0: words.navigation[0] ?? "",
+        1: words.addWave,
+        2: m.publicationReview ? words.publishReview : (words.navigation[1] ?? ""),
+        3: words.certificates,
+        4: words.navigation[1] ?? "",
+        6: words.navigation[2] ?? "",
+        7: words.details,
+      };
+      add("heading", "label", headings[m.section] ?? "", x, 156, w, 32);
+      y = BODY;
     } else {
-      add("settings-title", "label", words.navigation[3] ?? "", x, 16, w, 36);
+      add("settings-title", "label", words.navigation[3] ?? "", x, 24, w - 150 - GAP, ROW);
+      add("refresh", "button", words.refresh, x + w - 150, 24, 150, ROW, { enabled: available });
+      y = 82;
     }
-    add("refresh", "button", words.refresh, x + w - 128, 104, 128, 32, { enabled: available });
     const resultKey = m.section === 1 ? "join" : m.section === 5 ? "device" : key;
     const result = resultKey && m.resultSections.get(resultKey) === m.section ? m.results.get(resultKey) : "";
-    add("result", "text", result ?? "", x, height - 78, w, 58);
-    let y = 154;
+    // Feedback takes room only while there is some: an empty box at the foot of
+    // every page reads as a broken control.
+    if (result) add("result", "text", result, x, height - 24 - 58, w, 58);
+    const bottom = height - (result ? 24 + 58 + GAP : 24);
     const label = (id: string, text: string, h = 42) => {
       add(id, "label", text, x, y, w, h);
-      y += h + 8;
+      y += h + GAP;
     };
     const field = (id: string, text: string, value: string) => {
-      add(`${id}-label`, "label", text, x, y + 3, 160);
-      add(id, "edit", value, x + 168, y, w - 168, 30);
-      y += 40;
+      add(`${id}-label`, "label", text, x, y, LABEL - GAP, ROW);
+      add(id, "edit", value, x + LABEL, y, w - LABEL, ROW);
+      y += ROW + GAP;
     };
     const button = (id: string, text: string, enabled = writable) => {
-      add(id, "button", text, x, y, w, 32, { enabled });
-      y += 40;
+      add(id, "button", text, x, y, w, ROW, { enabled });
+      y += ROW + GAP;
     };
     const checkbox = (id: string, text: string, checked: boolean) => {
-      add(id, "check", text, x, y, w, 32, { enabled: available, value: String(checked) });
-      y += 40;
+      add(id, "check", text, x, y, w, ROW, { enabled: available, value: String(checked) });
+      y += ROW + GAP;
     };
     if (m.section === 1) {
       label("join-help", words.joinHelp, 54);
@@ -163,15 +201,15 @@ export class DesktopManagement {
         `${words.availableVersion}: ${update.available ?? words.none}\n${readNotice(update, locale()) ?? ""}`,
         60,
       );
-      add("channel-label", "label", words.updateChannel, x, y, 180);
-      add("channel", "choice", words.updateChannel, x + 188, y, w - 188, 30, {
+      add("channel-label", "label", words.updateChannel, x, y, LABEL - GAP, ROW);
+      add("channel", "choice", words.updateChannel, x + LABEL, y, w - LABEL, ROW, {
         items: ["", "stable", "insiders", "develop"].map((key) => ({
           key,
           text: key || words.serverDefault,
         })),
         value: this.channel ?? "",
       });
-      y += 40;
+      y += ROW + GAP;
       checkbox("auto", words.autoUpdate, this.autoUpdate);
       button("save-update", words.saveUpdate, available && !m.tray.pending.has("device"));
       button(
@@ -186,18 +224,20 @@ export class DesktopManagement {
       return controls;
     }
     if (m.section === 0) {
-      add("mode-services", "check", words.services, x, y, w / 2 - 4, 30, {
+      const half = (w - GAP) / 2;
+      add("mode-services", "check", words.services, x, y, half, ROW, {
         value: String(this.mode === "services"),
       });
-      add("mode-devices", "check", words.devices, x + w / 2 + 4, y, w / 2 - 4, 30, {
+      add("mode-devices", "check", words.devices, x + half + GAP, y, half, ROW, {
         value: String(this.mode === "devices"),
       });
-      y += 40;
+      y += ROW + GAP;
       field("search", words.search, this.query);
       const rows = this.rows();
       if (!rows.some((r) => r.key === this.row)) this.row = rows[0]?.key ?? "";
-      label("scope", words.serviceHint, 42);
-      const listHeight = Math.max(100, height - y - 252);
+      label("scope", words.serviceHint, 22);
+      // Below the list: its detail (64), the two actions (ROW) and two gaps.
+      const listHeight = Math.max(100, bottom - y - (GAP + 64 + GAP + ROW));
       add(
         "directory",
         "list",
@@ -211,7 +251,7 @@ export class DesktopManagement {
           value: this.row,
         },
       );
-      y += listHeight + 8;
+      y += listHeight + GAP;
       const selected = rows.find((r) => r.key === this.row);
       add(
         "row-detail",
@@ -221,15 +261,15 @@ export class DesktopManagement {
         x,
         y,
         w,
-        82,
+        64,
       );
-      y += 90;
-      add("open", "button", selected?.deviceKey ? words.services : words.openService, x, y, 220, 32, {
+      y += 64 + GAP;
+      add("open", "button", selected?.deviceKey ? words.services : words.openService, x, y, half, ROW, {
         enabled: !!(selected?.url || selected?.deviceKey),
       });
-      add("copy", "button", words.copy, x + 232, y, 130, 32, { enabled: !!selected?.copy });
+      add("copy", "button", words.copy, x + half + GAP, y, half, ROW, { enabled: !!selected?.copy });
     } else if (m.section === 7) {
-      label("details-heading", words.deviceIdentity);
+      label("details-heading", words.deviceIdentity, 26);
       add(
         "identity",
         "text",
@@ -246,9 +286,9 @@ export class DesktopManagement {
         x,
         y,
         w,
-        180,
+        172,
       );
-      y += 192;
+      y += 172 + GAP;
       button("control", words.openControl, true);
       label("leave-help", words.leaveHelp, 60);
       button("leave", this.confirmation === "leave" ? words.confirmLeave : words.leave);
@@ -259,13 +299,13 @@ export class DesktopManagement {
         receivedAt: m.tray.receivedAt,
         version: m.tray.status?.daemon?.version,
       });
-      label("diag-heading", words.diagnosticSummary);
+      label("diag-heading", words.diagnosticSummary, 26);
       add("summary", "text", diag.rows.map((r) => r.join(": ")).join("\r\n"), x, y, w, 134);
-      y += 142;
-      label("diag-scope", words.diagnosticScope, 56);
-      add("raw", "check", words.rawEvents, x, y, w - 224, 32, { value: String(this.raw) });
-      add("copy-diagnostics", "button", words.copyDiagnostics, x + w - 212, y, 212, 32);
-      y += 42;
+      y += 134 + GAP;
+      label("diag-scope", words.diagnosticScope, 44);
+      add("raw", "check", words.rawEvents, x, y, w - 240 - GAP, ROW, { value: String(this.raw) });
+      add("copy-diagnostics", "button", words.copyDiagnostics, x + w - 240, y, 240, ROW);
+      y += ROW + GAP;
       add(
         "events",
         "text",
@@ -273,20 +313,24 @@ export class DesktopManagement {
         x,
         y,
         w,
-        Math.max(80, height - y - 96),
+        Math.max(80, bottom - y),
       );
     } else {
+      const third = (w - 2 * GAP) / 3;
       [4, 2, 3].forEach((section, i) => {
+        // A segment: it shows which of the three tasks is open.
         add(
           `share:${section}`,
-          "button",
+          "check",
           [words.privateTab, words.publicTab, words.certificates][i] ?? "",
-          x + (i * w) / 3,
+          x + i * (third + GAP),
           y,
-          w / 3 - 6,
+          third,
+          ROW,
+          { value: String(section === m.section) },
         );
       });
-      y += 42;
+      y += ROW + GAP;
       if (m.section === 3) {
         label("cert-help", words.certHelp, 60);
         field("certificate", words.certificate, this.certificateName);
@@ -301,7 +345,7 @@ export class DesktopManagement {
           x,
           y,
           w,
-          Math.max(100, height - y - 96),
+          Math.max(100, bottom - y),
         );
       } else {
         const privateService = m.section === 4;
@@ -319,11 +363,11 @@ export class DesktopManagement {
               text: `${s.name} · ${words.privateState[s.state]}`,
             }))
           : (pier?.names ?? []).map((s) => ({ key: s.name, text: `${s.name} · ${words.state[s.state]}` }));
-        add("service-select", "choice", words.selected, x, y, w, 30, {
+        add("service-select", "choice", words.selected, x, y, w, ROW, {
           items: [{ key: "", text: words.newService }, ...items],
           value: this.row,
         });
-        y += 40;
+        y += ROW + GAP;
         field("name", words.name, draft.name);
         field("target", words.target, draft.localUrl);
         if (!privateService) field("port", words.port, draft.port);
@@ -347,14 +391,15 @@ export class DesktopManagement {
             ? m.localServices.get(key)?.find((s) => s.name === this.row)
             : pier?.names.find((s) => s.name === this.row);
           const url = service && "dnsName" in service ? `https://${service.dnsName}` : service?.url;
-          add("service-address", "text", [url, service?.detail].filter(Boolean).join("\n"), x, y, w, 46);
-          y += 54;
-          add("open-own-service", "button", words.openService, x, y, w / 2 - 4, 32, { enabled: !!url });
+          add("service-address", "text", [url, service?.detail].filter(Boolean).join("\n"), x, y, w, 58);
+          y += 58 + GAP;
+          const half = (w - GAP) / 2;
+          add("open-own-service", "button", words.openService, x, y, half, ROW, { enabled: !!url });
           if (!privateService)
-            add("repair-service", "button", words.repair, x + w / 2 + 4, y, w / 2 - 4, 32, {
+            add("repair-service", "button", words.repair, x + half + GAP, y, half, ROW, {
               enabled: writable,
             });
-          y += 40;
+          y += ROW + GAP;
           button(
             "remove",
             this.confirmation === "remove"

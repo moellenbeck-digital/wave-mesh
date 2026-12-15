@@ -22,6 +22,10 @@ export const kernel32 = dlopen("kernel32.dll", {
   GlobalLock: { args: [P], returns: P },
   GlobalUnlock: { args: [P], returns: bool },
   GlobalFree: { args: [P], returns: P },
+
+  // Common Controls 6 for the management window, see management-win32.ts.
+  CreateActCtxW: { args: [P], returns: P },
+  ActivateActCtx: { args: [P, P], returns: bool },
 });
 
 export const user32 = dlopen("user32.dll", {
@@ -49,6 +53,7 @@ export const user32 = dlopen("user32.dll", {
   IsIconic: { args: [P], returns: bool },
   SetScrollInfo: { args: [P, i32, P, bool], returns: i32 },
   GetScrollInfo: { args: [P, i32, P], returns: bool },
+  ShowScrollBar: { args: [P, i32, bool], returns: bool },
 
   PeekMessageW: { args: [P, P, u32, u32, u32], returns: bool },
   TranslateMessage: { args: [P], returns: bool },
@@ -95,6 +100,7 @@ export const user32 = dlopen("user32.dll", {
 });
 
 export const gdi32 = dlopen("gdi32.dll", {
+  SetStretchBltMode: { args: [P, i32], returns: i32 },
   StretchDIBits: { args: [P, i32, i32, i32, i32, i32, i32, i32, i32, P, P, u32, u32], returns: i32 },
   CreateBitmap: { args: [i32, i32, u32, u32, P], returns: P },
   DeleteObject: { args: [P], returns: bool },
@@ -111,6 +117,7 @@ export const gdi32 = dlopen("gdi32.dll", {
   GetStockObject: { args: [i32], returns: P },
   RoundRect: { args: [P, i32, i32, i32, i32, i32, i32], returns: bool },
   Ellipse: { args: [P, i32, i32, i32, i32], returns: bool },
+  Polyline: { args: [P, P, i32], returns: bool },
   CreateRoundRectRgn: { args: [i32, i32, i32, i32, i32, i32], returns: P },
   IntersectClipRect: { args: [P, i32, i32, i32, i32], returns: i32 },
   SelectClipRgn: { args: [P, P], returns: i32 },
@@ -130,6 +137,16 @@ export const gdi32 = dlopen("gdi32.dll", {
 
 export const shell32 = dlopen("shell32.dll", {
   Shell_NotifyIconW: { args: [u32, P], returns: bool },
+});
+
+// Both ship with every Windows that runs the tray (10 and later). The dark
+// themes and the dark title bar are undocumented on older builds and then
+// simply fail: the window stays usable, only lighter.
+export const uxtheme = dlopen("uxtheme.dll", {
+  SetWindowTheme: { args: [P, P, P], returns: i32 },
+});
+export const dwmapi = dlopen("dwmapi.dll", {
+  DwmSetWindowAttribute: { args: [P, u32, P, u32], returns: i32 },
 });
 
 export type Handle = ReturnType<typeof user32.symbols.CreateWindowExW>;

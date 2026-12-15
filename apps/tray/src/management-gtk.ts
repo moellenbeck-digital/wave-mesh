@@ -17,7 +17,7 @@ import {
   setClipboard,
 } from "./gtk.ts";
 import type { ManagementController } from "./management.ts";
-import { type DesktopControl, DesktopManagement } from "./management-desktop.ts";
+import { type DesktopControl, DesktopManagement, SIDEBAR } from "./management-desktop.ts";
 import { managementWords } from "./management-messages.ts";
 import type { ManagementWindow } from "./management-window.ts";
 import { DARK, PRODUCT } from "./product-colors.ts";
@@ -50,6 +50,17 @@ window.wave-management { background: ${DARK.background}; color: ${DARK.text}; fo
 .wave-management .sidebar button:checked { background: ${DARK.selection}; }
 .wave-management .result { color: ${DARK.accent}; }
 `;
+/** Controls GTK places in its fixed header or replaces with its own title label. */
+const HEADER = new Set([
+  "wave-label",
+  "wave",
+  "connection",
+  "toggle",
+  "nav:7",
+  "refresh",
+  "heading",
+  "settings-title",
+]);
 const box = (vertical = true, spacing = 10) =>
   need(gtk.symbols.gtk_box_new(vertical ? ORIENTATION.vertical : ORIENTATION.horizontal, spacing), "box");
 const addClass = (widget: Pointer, name: string) => gtk.symbols.gtk_widget_add_css_class(widget, cstr(name));
@@ -228,7 +239,7 @@ export class GtkManagementWindow implements ManagementWindow {
       const words = managementWords("linux");
       const specs = this.presentation.controls(1040, 820);
       const section = this.model.section;
-      const side = specs.filter((s) => s.x < 240);
+      const side = specs.filter((s) => s.x < SIDEBAR);
       for (const s of side) if (s.id === "nav:0" && section === 7) s.value = "true";
       this.reconcile(
         this.sidebar,
@@ -271,8 +282,9 @@ export class GtkManagementWindow implements ManagementWindow {
       const reviewing = section === 2 && !!this.model.publicationReview;
       const content = specs.filter(
         (s) =>
-          s.x >= 240 &&
-          s.y >= 154 &&
+          s.x >= SIDEBAR &&
+          // By identity, not position: the header and the title are GTK's own.
+          !HEADER.has(s.id) &&
           s.id !== "result" &&
           (!reviewing ||
             s.id.startsWith("share:") ||
