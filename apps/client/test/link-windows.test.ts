@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CommandResult, CommandRunner } from "../src/link.ts";
 import {
+  batchScripts,
   isLinkLocal,
   parseAddresses,
   parseManagedAddresses,
@@ -44,6 +45,9 @@ function fake(replies: Array<[string, CommandResult | string]> = []): {
   };
   return { powershell, scripts };
 }
+
+/** The statements that were run, one per line, whichever script carried them. */
+const statements = (scripts: string[]): string[] => scripts.flatMap((script) => script.split("\n"));
 
 const HAS_NRPT: [string, string] = ["Get-Command Add-DnsClientNrptRule", "yes"];
 
@@ -124,6 +128,63 @@ describe("psQuote", () => {
     // PowerShell ends a single-quoted string at the typographic quotes too.
     expect(psQuote("x\u2019;calc #")).toBe("'x\u2019\u2019;calc #'");
     expect(psQuote("\u2018\u201A\u201B")).toBe("'\u2018\u2018\u201A\u201A\u201B\u201B'");
+  });
+});
+
+describe("batchScripts", () => {
+  test("puts everything into one script while it fits", () => {
+    expect(batchScripts(["a", "b", "c"])).toEqual(["a\nb\nc"]);
+    expect(batchScripts([])).toEqual([]);
+  });
+
+  test("splits between statements before the command line gets too long", () => {
+    expect(batchScripts(["aaa", "bbb", "ccc"], 7)).toEqual(["aaa\nbbb", "ccc"]);
+    expect(batchScripts(["longer than that", "b"], 7)).toEqual(["longer than that", "b"]);
+  });
+});
+
+describe("WindowsLink, one process for many changes", () => {
+  const names = Array.from({ length: 20 }, (_, i) => `n${i}.example.com`);
+
+  test("addresses, routes and names each take one script to change", async () => {
+    const { powershell, scripts } = fake([HAS_NRPT]);
+    const link = new WindowsLink({ powershell });
+
+    await link.syncAddresses("wave0", ["10.77.0.2/32", "fd7a:1:2::2/128"]);
+    expect(scripts).toHaveLength(2);
+    await link.syncRoutes(
+      "wave0",
+      names.map((_, i) => `10.77.1.${i}/32`),
+    );
+    expect(scripts).toHaveLength(4);
+    await link.configureDns("wave0", { resolver: "10.77.0.2", suffixes: [], names });
+    expect(scripts).toHaveLength(5);
+  });
+
+  test("a large wave stays below the length Windows takes, and loses nothing", async () => {
+    const { powershell, scripts } = fake();
+    const link = new WindowsLink({ powershell });
+    const routes = Array.from({ length: 500 }, (_, i) => `10.77.${i >> 8}.${i & 255}/32`);
+
+    await link.syncRoutes("wave0", routes);
+
+    expect(scripts.every((s) => s.length < 32_000)).toBe(true);
+    expect(statements(scripts).filter((s) => s.includes("New-NetRoute"))).toHaveLength(500);
+  });
+
+  test("a change that failed is reported, also for DNS", async () => {
+    const refused = { code: 1, stdout: "yes", stderr: "access denied" };
+    const link = new WindowsLink({
+      powershell: fake([
+        ["New-NetRoute", refused],
+        ["Add-DnsClientNrptRule", refused],
+      ]).powershell,
+    });
+
+    await expect(link.syncRoutes("wave0", ["10.88.0.0/16"])).rejects.toThrow("access denied");
+    await expect(link.configureDns("wave0", { resolver: "10.77.0.2", suffixes: [], names })).rejects.toThrow(
+      "access denied",
+    );
   });
 });
 
@@ -297,7 +358,7 @@ describe("WindowsLink.configureDns", () => {
     const result = await link.configureDns("wave0", settings);
 
     expect(result).toEqual({ routed: true, searched: true });
-    const rules = scripts.filter((s) => s.includes("Add-DnsClientNrptRule -Namespace"));
+    const rules = statements(scripts).filter((s) => s.includes("Add-DnsClientNrptRule -Namespace"));
     expect(rules).toHaveLength(2);
     // The leading dot is what makes a namespace mean "and everything under it".
     expect(rules[0]).toContain("-Namespace '.rl.wave.internal'");
@@ -310,7 +371,7 @@ describe("WindowsLink.configureDns", () => {
 
     await link.configureDns("wave0", settings);
 
-    const suffix = scripts.filter((s) => s.includes("Set-DnsClient "));
+    const suffix = statements(scripts).filter((s) => s.includes("Set-DnsClient "));
     expect(suffix).toHaveLength(1);
     expect(suffix[0]).toContain("-ConnectionSpecificSuffix 'rl.wave.internal'");
     // Never the global list: that would change how bare names resolve outside.
@@ -328,7 +389,7 @@ describe("WindowsLink.configureDns", () => {
     });
 
     expect(result).toEqual({ routed: true, searched: false });
-    const rules = scripts.filter((s) => s.includes("Add-DnsClientNrptRule -Namespace"));
+    const rules = statements(scripts).filter((s) => s.includes("Add-DnsClientNrptRule -Namespace"));
     expect(rules).toHaveLength(3);
     expect(rules[0]).toContain("-Namespace '.corp.example.com'");
     // No dot: an NRPT rule for an FQDN matches that name only, not the zone
@@ -349,8 +410,9 @@ describe("WindowsLink.configureDns", () => {
       names: ["nas.rolenz-digital.de"],
     });
 
-    const remove = scripts.findIndex((s) => s.includes("$_.Comment -eq 'wave:wave0'"));
-    const add = scripts.findIndex((s) => s.includes("Add-DnsClientNrptRule -Namespace"));
+    const run = statements(scripts);
+    const remove = run.findIndex((s) => s.includes("$_.Comment -eq 'wave:wave0'"));
+    const add = run.findIndex((s) => s.includes("Add-DnsClientNrptRule -Namespace"));
     expect(remove).toBeGreaterThanOrEqual(0);
     expect(remove).toBeLessThan(add);
   });
@@ -365,7 +427,7 @@ describe("WindowsLink.configureDns", () => {
       names: ["nas.rolenz-digital.de"],
     });
 
-    const suffix = scripts.filter((s) => s.includes("Set-DnsClient "));
+    const suffix = statements(scripts).filter((s) => s.includes("Set-DnsClient "));
     expect(suffix).toHaveLength(1);
     expect(suffix[0]).toContain("-ConnectionSpecificSuffix ''");
   });
@@ -377,7 +439,10 @@ describe("WindowsLink.configureDns", () => {
     const result = await link.configureDns("wave0", settings);
 
     expect(result).toEqual({ routed: false, searched: false });
-    expect(scripts.some((s) => s.includes("Add-DnsClientNrptRule -Namespace"))).toBe(false);
+    // One script: where the cmdlets are missing it ends before its first change.
+    expect(scripts).toHaveLength(1);
+    expect(statements(scripts)[0]).toContain("Get-Command Add-DnsClientNrptRule");
+    expect(statements(scripts)[0]).toEndWith("else { exit 0 }");
   });
 
   test("says routed but not searched when there is no zone of our own", async () => {

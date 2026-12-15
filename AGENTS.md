@@ -401,7 +401,11 @@ Sechs Dinge sind dort anders, und jedes hat einen Grund:
   Sprache dieselben sind, und `ConvertTo-Json` macht sie lesbar, ohne
   Spaltenpositionen zu raten. `ConvertTo-Json` liefert allerdings bei *einem*
   Ergebnis kein Array, sondern das nackte Objekt — `parseJsonList()` faltet
-  beide Formen und die leere dazu.
+  beide Formen und die leere dazu. **Änderungen gehen gebündelt in ein Skript**
+  (`batchScripts()`), nie ein Prozess je Route oder Name: jeder Start von
+  `powershell.exe` samt Modulen kostet über eine Sekunde, und ein Wave mit neun
+  Geräten brauchte so 61 s zum Hochkommen (gemessen am 15.12.2026). Geteilt
+  wird nur, wo die Befehlszeile (32.767 Zeichen) sonst nicht reicht.
 - **Die Routen des Kernels heißen `Local`, unsere `NetMgmt`.** Windows leitet
   aus jeder Adresse On-Link-, Host- und Multicast-Routen ab; sie zu löschen
   bricht den Adapter. Das ist dieselbe Unterscheidung wie die S/I/i/m-Flags

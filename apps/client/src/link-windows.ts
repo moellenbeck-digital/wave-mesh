@@ -171,6 +171,33 @@ export function parseRouteDestinations(output: string): string[] {
   return routes;
 }
 
+/**
+ * Windows takes a command line of 32,767 characters and no more. Kept well
+ * below that: the path of powershell.exe, its switches and quoting count too.
+ */
+const MAX_SCRIPT_LENGTH = 24_000;
+
+/**
+ * Joins statements into as few scripts as fit a command line each.
+ *
+ * Starting powershell.exe and loading its network modules costs over a second,
+ * the statement itself next to nothing. One process per route and per name had
+ * a wave of nine devices take a minute to come up (measured 15.12.2026).
+ */
+export function batchScripts(statements: string[], limit = MAX_SCRIPT_LENGTH): string[] {
+  const scripts: string[] = [];
+  let current = "";
+  for (const statement of statements) {
+    if (current && current.length + 1 + statement.length > limit) {
+      scripts.push(current);
+      current = "";
+    }
+    current = current ? `${current}\n${statement}` : statement;
+  }
+  if (current) scripts.push(current);
+  return scripts;
+}
+
 export interface WindowsLinkOptions {
   /** Injectable so the tests never shell out. */
   powershell?: CommandRunner;
@@ -205,6 +232,15 @@ export class WindowsLink implements LinkBackend {
   }
 
   /**
+   * Runs changes in order, in as few processes as possible. `-ErrorAction Stop`
+   * in a statement ends its script there and fails it, so nothing after a
+   * failed change runs -- as if each had been a call of its own.
+   */
+  private async change(statements: string[]): Promise<void> {
+    for (const script of batchScripts(statements)) await this.ps(script);
+  }
+
+  /**
    * Windows delivers a packet addressed to one of its own interface addresses
    * locally, so the resolver can listen on the tunnel address itself -- and
    * because every wave has an address of its own, port 53 is free on each. That
@@ -233,12 +269,13 @@ export class WindowsLink implements LinkBackend {
       ),
     );
     const { add, remove } = diffAddresses(current, desired);
+    const changes: string[] = [];
 
     for (const address of add) {
       const [bare, prefix] = address.split("/");
       // Asked again inside the script, as for routes: the listing above is a
       // moment old, and an address that is already there is the state we want.
-      await this.ps(
+      changes.push(
         `if (-not (Get-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare ?? address)} ` +
           "-PolicyStore ActiveStore -ErrorAction SilentlyContinue)) { " +
           `New-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare ?? address)} ` +
@@ -249,13 +286,14 @@ export class WindowsLink implements LinkBackend {
       if (isLinkLocal(address)) continue;
       const bare = address.split("/")[0] ?? address;
       // An address that has vanished since the listing is already removed.
-      await this.ps(
+      changes.push(
         `if (Get-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare)} ` +
           "-PolicyStore ActiveStore -ErrorAction SilentlyContinue) { " +
           `Remove-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare)} ` +
           "-Confirm:$false -PolicyStore ActiveStore -ErrorAction Stop }",
       );
     }
+    await this.change(changes);
     return { added: add, removed: remove };
   }
 
@@ -275,6 +313,7 @@ export class WindowsLink implements LinkBackend {
 
     const added: string[] = [];
     const removed: string[] = [];
+    const changes: string[] = [];
 
     for (const route of desired) {
       const key = canonicalAddress(normalizeRoute(route));
@@ -284,7 +323,7 @@ export class WindowsLink implements LinkBackend {
       // again inside the script rather than trusted from the listing above --
       // the two run a moment apart, and a route that appeared in between would
       // end the bring-up over a state we wanted anyway.
-      await this.ps(
+      changes.push(
         `if (-not (Get-NetRoute -InterfaceAlias ${psQuote(iface)} -DestinationPrefix ${psQuote(route)} ` +
           "-PolicyStore ActiveStore -ErrorAction SilentlyContinue)) { " +
           `New-NetRoute -InterfaceAlias ${psQuote(iface)} -DestinationPrefix ${psQuote(route)} ` +
@@ -297,12 +336,13 @@ export class WindowsLink implements LinkBackend {
     }
     for (const route of ours) {
       if (wantedCanonical.has(canonicalAddress(normalizeRoute(route)))) continue;
-      await this.ps(
+      changes.push(
         `Remove-NetRoute -InterfaceAlias ${psQuote(iface)} -DestinationPrefix ${psQuote(route)} ` +
           "-Confirm:$false -PolicyStore ActiveStore -ErrorAction Stop",
       );
       removed.push(route);
     }
+    await this.change(changes);
     return { added, removed };
   }
 
@@ -332,19 +372,15 @@ export class WindowsLink implements LinkBackend {
     }
     // Same stance as resolvectl on Linux: without the cmdlets there is no way
     // to route a single suffix, and taking over the whole resolver instead is
-    // not a trade we make.
-    const available = await this.powershell([
-      "if (Get-Command Add-DnsClientNrptRule -ErrorAction SilentlyContinue) { 'yes' }",
-    ]);
-    if (available.code !== 0 || !available.stdout.includes("yes")) {
-      return { routed: false, searched: false };
-    }
-
+    // not a trade we make. The script ends there before it has changed anything.
     const comment = WindowsLink.comment(iface);
-    await this.removeRules(comment);
+    const changes = [
+      "if (Get-Command Add-DnsClientNrptRule -ErrorAction SilentlyContinue) { 'yes' } else { exit 0 }",
+      WindowsLink.removeRulesScript(comment),
+    ];
     const namespaces = [...dns.suffixes.map((suffix) => `.${suffix}`), ...names];
     for (const namespace of namespaces) {
-      await this.ps(
+      changes.push(
         `Add-DnsClientNrptRule -Namespace ${psQuote(namespace)} ` +
           `-NameServers ${psQuote(dns.resolver)} -Comment ${psQuote(comment)} -ErrorAction Stop`,
       );
@@ -353,17 +389,24 @@ export class WindowsLink implements LinkBackend {
     if (dns.search === undefined) {
       // An older client may have set the zone as this adapter's suffix, and a
       // suffix is searched -- and so catches bare names -- until it is cleared.
-      await this.powershell([
+      // Best effort: `exit 0` keeps its failure from becoming the script's.
+      changes.push(
         `Set-DnsClient -InterfaceAlias ${psQuote(iface)} -ConnectionSpecificSuffix '' ` +
-          "-ErrorAction SilentlyContinue",
-      ]);
-      return { routed: true, searched: false };
+          "-ErrorAction SilentlyContinue; exit 0",
+      );
+    } else {
+      changes.push(
+        `Set-DnsClient -InterfaceAlias ${psQuote(iface)} ` +
+          `-ConnectionSpecificSuffix ${psQuote(dns.search)} -ErrorAction Stop`,
+      );
     }
-    await this.ps(
-      `Set-DnsClient -InterfaceAlias ${psQuote(iface)} ` +
-        `-ConnectionSpecificSuffix ${psQuote(dns.search)} -ErrorAction Stop`,
-    );
-    return { routed: true, searched: true };
+
+    const [first = "", ...rest] = batchScripts(changes);
+    const begun = await this.powershell([first]);
+    if (!begun.stdout.includes("yes")) return { routed: false, searched: false };
+    if (begun.code !== 0) throw new Error(`powershell failed: ${begun.stderr.trim() || first}`);
+    for (const script of rest) await this.ps(script);
+    return { routed: true, searched: dns.search !== undefined };
   }
 
   /**
@@ -396,17 +439,14 @@ export class WindowsLink implements LinkBackend {
   }
 
   /** Every NRPT rule this interface put there, found by the comment it wrote. */
-  private async removeRules(comment: string): Promise<void> {
-    await this.powershell([
-      `Get-DnsClientNrptRule | Where-Object { $_.Comment -eq ${psQuote(comment)} } | ` +
-        "ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }",
-    ]);
-  }
+  private static removeRulesScript = (comment: string): string =>
+    `Get-DnsClientNrptRule | Where-Object { $_.Comment -eq ${psQuote(comment)} } | ` +
+    "ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }";
 
   async revertDns(iface: string): Promise<void> {
     // Never fails, like the other backends: this runs on the way down, where a
     // missing rule is the state we wanted anyway.
-    await this.removeRules(WindowsLink.comment(iface));
+    await this.powershell([WindowsLink.removeRulesScript(WindowsLink.comment(iface))]);
     await this.powershell([
       `Set-DnsClient -InterfaceAlias ${psQuote(iface)} -ConnectionSpecificSuffix '' ` +
         "-ErrorAction SilentlyContinue",
