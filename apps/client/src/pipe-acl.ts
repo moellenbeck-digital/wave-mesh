@@ -39,6 +39,13 @@ export function pipeSddl(groupSid: string): string {
 }
 
 /**
+ * The descriptor of the administrators' pipe: nobody but SYSTEM and the
+ * built-in Administrators. Under UAC an Administrator who did not ask to be
+ * elevated has that group for denying only, and is turned away like anyone.
+ */
+export const ADMIN_PIPE_SDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)";
+
+/**
  * A SID's binary form as its text: revision, the 48-bit authority (big
  * endian), then the sub-authorities (little endian). `LookupAccountNameW`
  * hands the first back; the SDDL needs the second.

@@ -24,6 +24,13 @@ export function defaultSocketPath(platform: NodeJS.Platform = process.platform):
 
 export const DEFAULT_SOCKET_PATH = defaultSocketPath();
 
+/**
+ * The second pipe on Windows, which only SYSTEM and elevated Administrators
+ * can open. Same protocol; what may only be asked by an Administrator is asked
+ * here, because the daemon cannot tell who is on the other end of the first.
+ */
+export const adminPipePath = (path: string): string => `${path}-admin`;
+
 export const Request = z.discriminatedUnion("command", [
   z.object({
     command: z.literal("probe-service"),

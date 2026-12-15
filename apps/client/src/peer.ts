@@ -24,14 +24,17 @@ export type CallerCheck = (socket: Socket) => Promise<boolean | null>;
  */
 export function callerCheckFor(platform: NodeJS.Platform = process.platform): CallerCheck | null {
   if (platform === "darwin") return (socket) => unixCaller(socket, "darwin", defaultGetsockopt("darwin"));
-  if (platform === "win32") return (socket) => windowsCaller(socket, defaultWindowsApi);
+  // Bun hands out no handle for a named pipe (`_handle.fd` is -1, measured with
+  // 1.4.5), so there is nothing to ask GetNamedPipeClientProcessId about. On
+  // the shared pipe the answer is therefore always "could not tell"; whoever
+  // is an Administrator comes through the other one (see adminPipePath).
+  if (platform === "win32") return async () => null;
   return null;
 }
 
 /**
- * The descriptor behind a connected socket: the file descriptor on unix, the
- * pipe HANDLE on Windows (libuv's `uv_fileno` gives that back for both). Null
- * for anything that does not look like one, which ends in "could not tell".
+ * The file descriptor behind a connected unix socket. Null for anything that
+ * does not look like one, which ends in "could not tell".
  */
 export function handleOf(socket: Socket): number | null {
   const handle = (socket as unknown as { _handle?: { fd?: unknown } })._handle;
@@ -111,105 +114,4 @@ export function defaultGetsockopt(platform: "darwin" | "linux"): Promise<Getsock
       return Number(library.symbols.getsockopt(fd, level, option, ptr(buffer), ptr(length)));
     };
   })();
-}
-
-// ---- Windows: the pipe's client is a process, and a process has a token ----
-
-/** The two questions the check puts to Windows; faked in tests. */
-export interface WindowsApi {
-  /** The process id at the other end of a pipe server handle, or null. */
-  clientProcessId(handle: number): Promise<number | null>;
-  /**
-   * Whether that process runs with an elevated token (`TokenElevation`).
-   * An Administrator who did not choose "Run as administrator" has a token
-   * with the group switched off, and is not elevated -- which is the point.
-   */
-  isElevated(pid: number): Promise<boolean | null>;
-}
-
-export async function windowsCaller(socket: Socket, api: WindowsApi): Promise<boolean | null> {
-  const handle = handleOf(socket);
-  if (handle === null) return null;
-  try {
-    const pid = await api.clientProcessId(handle);
-    if (pid === null || pid <= 0) return null;
-    return await api.isElevated(pid);
-  } catch {
-    return null;
-  }
-}
-
-const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
-const TOKEN_QUERY = 0x0008;
-const TOKEN_ELEVATION = 20;
-
-/** The real thing. Loads kernel32 and advapi32 on first use. */
-export const defaultWindowsApi: WindowsApi = {
-  async clientProcessId(handle) {
-    const { kernel32 } = await windowsLibraries();
-    const pid = new Uint32Array(1);
-    const { ptr } = await import("bun:ffi");
-    return kernel32.symbols.GetNamedPipeClientProcessId(BigInt(handle), ptr(pid)) ? (pid[0] ?? null) : null;
-  },
-  async isElevated(pid) {
-    const { kernel32, advapi32 } = await windowsLibraries();
-    const { ptr } = await import("bun:ffi");
-    const proc = kernel32.symbols.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-    if (!proc) return null;
-    try {
-      const token = new BigUint64Array(1);
-      if (!advapi32.symbols.OpenProcessToken(proc, TOKEN_QUERY, ptr(token))) return null;
-      const handle = token[0] ?? 0n;
-      try {
-        const elevation = new Uint32Array(1);
-        const returned = new Uint32Array(1);
-        const ok = advapi32.symbols.GetTokenInformation(
-          handle,
-          TOKEN_ELEVATION,
-          ptr(elevation),
-          4,
-          ptr(returned),
-        );
-        return ok ? elevation[0] === 1 : null;
-      } finally {
-        kernel32.symbols.CloseHandle(handle);
-      }
-    } finally {
-      kernel32.symbols.CloseHandle(proc);
-    }
-  },
-};
-
-let libraries: Promise<{
-  kernel32: ReturnType<typeof openKernel32>;
-  advapi32: ReturnType<typeof openAdvapi32>;
-}> | null = null;
-
-type FfiModule = typeof import("bun:ffi");
-
-function openKernel32(module: FfiModule) {
-  const { dlopen, FFIType } = module;
-  const { ptr: P, u32, i32 } = FFIType;
-  return dlopen("kernel32.dll", {
-    GetNamedPipeClientProcessId: { args: [P, P], returns: i32 },
-    OpenProcess: { args: [u32, i32, u32], returns: P },
-    CloseHandle: { args: [P], returns: i32 },
-  });
-}
-
-function openAdvapi32(module: FfiModule) {
-  const { dlopen, FFIType } = module;
-  const { ptr: P, u32, i32 } = FFIType;
-  return dlopen("advapi32.dll", {
-    OpenProcessToken: { args: [P, u32, P], returns: i32 },
-    GetTokenInformation: { args: [P, u32, P, u32, P], returns: i32 },
-  });
-}
-
-function windowsLibraries() {
-  libraries ??= import("bun:ffi").then((module) => ({
-    kernel32: openKernel32(module),
-    advapi32: openAdvapi32(module),
-  }));
-  return libraries;
 }

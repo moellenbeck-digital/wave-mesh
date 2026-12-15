@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { systemLocale } from "@wave/i18n/system";
 import {
+  adminPipePath,
   type CertificateStatus,
   type CertWaiting,
   DAEMON_CLOSED,
@@ -579,10 +580,15 @@ async function main(): Promise<number> {
       return 1;
     }
     const settingsOnly = Object.keys(flags).length > 0;
-    const response = await daemon.request(
+    // On Windows an Administrator shows that they are one by being let into the
+    // second pipe. Whoever is not asks on the first and gets the refusal.
+    const elevated =
+      process.platform === "win32" ? await DaemonClient.connect(adminPipePath(values.daemon)) : null;
+    const response = await (elevated ?? daemon).request(
       { command: "update", ...flags, install: !settingsOnly },
       15 * 60 * 1000,
     );
+    elevated?.close();
     daemon.close();
     // The daemon ending before it answers is the new build being started:
     // a successful install never gets to reply.

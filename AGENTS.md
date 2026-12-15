@@ -1262,8 +1262,12 @@ Was daran festliegt:
 - **Auf macOS und Windows ist das Anstoßen root bzw. Administratoren vorbehalten.**
   Dort ist der Zugang offen für die Gruppe `wave` (Standardkonten, nicht erhöhte
   Prozesse), und `update` mit `install`, `channel` oder `autoUpdate` fragt den
-  Aufrufer (`peer.ts`): macOS per `LOCAL_PEERCRED` (uid 0), Windows per
-  Token-Erhöhung des Pipe-Clients (`GetNamedPipeClientProcessId`, `TokenElevation`).
+  Aufrufer: macOS per `LOCAL_PEERCRED` (uid 0, `peer.ts`), Windows über eine
+  **zweite Pipe** `…\wave-waved-admin`, deren ACL nur SYSTEM und erhöhte
+  Administratoren öffnen lässt — wer durchkommt, ist einer. Den Pipe-Client zu
+  fragen (`GetNamedPipeClientProcessId`) geht nicht: Bun gibt unter Windows kein
+  Handle heraus (`_handle.fd` ist -1, 15.12.2026), und bis dahin wurde deshalb
+  auch jeder Administrator abgelehnt. Ohne gesetzte ACL gibt es die Pipe nicht.
   Nicht bestimmbar heißt abgelehnt (Notice `update-admin-only`, Status wird
   trotzdem geliefert); der reine Statusabruf ist frei. Linux fragt nicht: dort
   entscheidet die Socket-Gruppe wie bisher.

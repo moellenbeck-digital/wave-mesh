@@ -3,6 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { adminPipePath } from "@wave/ipc";
 import { Daemon } from "../src/daemon.ts";
 import {
   callerCheckFor,
@@ -11,8 +12,6 @@ import {
   peerUid,
   uidFromPeerCred,
   unixCaller,
-  type WindowsApi,
-  windowsCaller,
 } from "../src/peer.ts";
 import type { Updater } from "../src/update.ts";
 
@@ -239,30 +238,53 @@ describe("@t184 finding out who is calling: unix", () => {
 });
 
 describe("@t184 finding out who is calling: Windows", () => {
-  const pipe = { _handle: { fd: 1234 } } as unknown as Socket;
-  const api = (pid: number | null, elevated: boolean | null): WindowsApi => ({
-    clientProcessId: async () => pid,
-    isElevated: async () => elevated,
+  /** A daemon on real pipes; `setDacl` null leaves the ACLs to Windows. */
+  async function onPipes(setDacl: ((path: string) => void) | null) {
+    const dir = await mkdtemp(join(tmpdir(), "wave-admin-"));
+    const { calls, updater } = fakeUpdater();
+    const logs: string[] = [];
+    const daemon = new Daemon({
+      statePath: join(dir, "state.json"),
+      controlSocketPath: `\\\\.\\pipe\\wave-test-${process.pid}-${Math.random().toString(36).slice(2)}`,
+      log: (message) => logs.push(message),
+      updater,
+      ...(setDacl ? { pipeNative: { groupSid: () => null, setDacl } } : {}),
+    });
+    const path = await daemon.listen();
+    cleanup.push(() => daemon.stop());
+    return { path, calls, logs };
+  }
+  const install = { command: "update", install: true };
+
+  test("@t184 the shared pipe never says who is an Administrator", async () => {
+    expect(await callerCheckFor("win32")?.({} as Socket)).toBeNull();
   });
 
-  test("@t184 an elevated process is an Administrator, one that is not is not", async () => {
-    expect(await windowsCaller(pipe, api(4321, true))).toBe(true);
-    // An Administrator under UAC who did not choose "Run as administrator".
-    expect(await windowsCaller(pipe, api(4321, false))).toBe(false);
+  test.if(process.platform === "win32")("@t184 whoever is let into the second pipe may", async () => {
+    // The ACL is left out, or this would need an elevated test run.
+    const { path, calls } = await onPipes(() => {});
+    expect(noticeOf(await ask(path, install))).toBe("update-admin-only");
+    expect(calls).toEqual([]);
+    expect(noticeOf(await ask(adminPipePath(path), install))).toBeUndefined();
+    expect(calls).toEqual(["install"]);
   });
 
-  test("@t184 anything it cannot find out is no answer", async () => {
-    expect(await windowsCaller(pipe, api(null, true))).toBeNull();
-    expect(await windowsCaller(pipe, api(0, true))).toBeNull();
-    expect(await windowsCaller(pipe, api(4321, null))).toBeNull();
-    expect(await windowsCaller({ _handle: {} } as unknown as Socket, api(4321, true))).toBeNull();
-    expect(
-      await windowsCaller(pipe, {
-        clientProcessId: async () => {
-          throw new Error("GetNamedPipeClientProcessId failed");
-        },
-        isElevated: async () => true,
-      }),
-    ).toBeNull();
+  test.if(process.platform === "win32")("@t184 and Windows lets in only who is elevated", async () => {
+    const { path, calls, logs } = await onPipes(null);
+    expect(logs.join("\n")).not.toContain("no control pipe for Administrators");
+    const elevated = Bun.spawnSync(["net", "session"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+    const answer = ask(adminPipePath(path), install);
+    if (elevated) await answer;
+    else await expect(answer).rejects.toThrow();
+    expect(calls).toEqual(elevated ? ["install"] : []);
+  });
+
+  test.if(process.platform === "win32")("@t184 without its ACL the second pipe is not there", async () => {
+    const { path, logs } = await onPipes(() => {
+      throw new Error("SetSecurityInfo returned 5");
+    });
+    expect(logs.join("\n")).toContain("no control pipe for Administrators");
+    await expect(ask(adminPipePath(path), install)).rejects.toThrow();
+    expect(noticeOf(await ask(path, install))).toBe("update-admin-only");
   });
 });

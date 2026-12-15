@@ -3,6 +3,7 @@ import { chmodSync, chownSync, existsSync, mkdirSync, readFileSync, rmSync } fro
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import {
+  adminPipePath,
   type CertificateStatus,
   type CertWaiting,
   DEFAULT_SOCKET_PATH,
@@ -44,7 +45,7 @@ import { platformLink } from "./link-platform.ts";
 import { localServiceTarget } from "./local-services.ts";
 import { describeConflict, findConflict } from "./overlap.ts";
 import { type CallerCheck, callerCheckFor } from "./peer.ts";
-import { applyPipeAcl, type PipeNative, windowsPipeNative } from "./pipe-acl.ts";
+import { ADMIN_PIPE_SDDL, applyPipeAcl, type PipeNative, windowsPipeNative } from "./pipe-acl.ts";
 import { deviceLimitOf, HttpError, serverReason } from "./retry.ts";
 import { probeService } from "./service-probe.ts";
 import {
@@ -235,6 +236,8 @@ export function resolveGroupId(
 interface ClientData {
   reader: LineReader;
   watch?: (status: Status) => void;
+  /** Came through the pipe only an Administrator can open (Windows). */
+  admin: boolean;
 }
 
 /**
@@ -295,6 +298,8 @@ export class Daemon {
   private readonly events: string[] = [];
   private readonly watchers = new Set<(status: Status) => void>();
   private server?: Server;
+  /** Windows only, see {@link listenForAdmins}. */
+  private adminServer?: Server;
   private ticker?: ReturnType<typeof setInterval>;
   private renewals?: ReturnType<typeof setInterval>;
   private exposing?: ReturnType<typeof setInterval>;
@@ -1414,8 +1419,29 @@ export class Daemon {
       if (existsSync(path)) rmSync(path, { force: true });
     }
 
-    this.server = createServer((socket: Socket) => {
-      const client: ClientData = { reader: new LineReader() };
+    this.server = this.controlServer(() => false);
+    await new Promise<void>((resolve, reject) => {
+      this.server?.once("error", reject);
+      this.server?.listen(path, resolve);
+    });
+
+    await this.applyPermissions(path);
+    if (isPipe(path)) await this.listenForAdmins(adminPipePath(path));
+    this.ticker = setInterval(() => void this.publish(), 1000);
+    // Hourly, and once at the start: a renewal window is days wide, so the
+    // exact moment does not matter -- being there at all does.
+    this.renewals = setInterval(() => void this.renewDue().catch(() => {}), RENEWAL_CHECK_MS);
+    void this.renewDue().catch(() => {});
+    // A certificate that arrives, a tunnel that comes up: the listener for a
+    // name opens within seconds of whichever happens last, with nobody asking.
+    this.exposing = setInterval(() => void this.reconcileExpose().catch(() => {}), EXPOSE_CHECK_MS);
+    return path;
+  }
+
+  /** One listener of the control protocol; `admin` is asked as each client connects. */
+  private controlServer(admin: () => boolean): Server {
+    return createServer((socket: Socket) => {
+      const client: ClientData = { reader: new LineReader(), admin: admin() };
       socket.setEncoding("utf8");
       socket.on("data", (chunk: string) => {
         for (const line of client.reader.push(chunk)) void this.handle(socket, client, line);
@@ -1428,22 +1454,41 @@ export class Daemon {
         if (client.watch) this.watchers.delete(client.watch);
       });
     });
+  }
 
-    await new Promise<void>((resolve, reject) => {
-      this.server?.once("error", reject);
-      this.server?.listen(path, resolve);
+  /**
+   * The second pipe, where Windows itself decides who is an Administrator: the
+   * ACL lets nobody else open it. Until that ACL is in place a client is nobody
+   * special, and without it the pipe is closed again -- then updates can still
+   * not be asked for, but by nobody who should not. Never a reason not to start.
+   */
+  private async listenForAdmins(path: string): Promise<void> {
+    let restricted = false;
+    const server = this.controlServer(() => restricted);
+    try {
+      const native = await this.pipeNative();
+      if (!native) throw new Error("there is no way to set an ACL here");
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(path, resolve);
+      });
+      native.setDacl(path, ADMIN_PIPE_SDDL);
+      restricted = true;
+      this.adminServer = server;
+    } catch (error) {
+      server.close();
+      this.log(`no control pipe for Administrators (${describe(error)}); \`wave update\` will be refused`);
+    }
+  }
+
+  /** What sets a pipe's ACL here, or null. */
+  private async pipeNative(): Promise<PipeNative | null> {
+    if (this.options.pipeNative !== undefined) return this.options.pipeNative;
+    if (process.platform !== "win32") return null;
+    return await windowsPipeNative().catch((error) => {
+      this.log(`could not load the Windows security functions (${describe(error)})`);
+      return null;
     });
-
-    await this.applyPermissions(path);
-    this.ticker = setInterval(() => void this.publish(), 1000);
-    // Hourly, and once at the start: a renewal window is days wide, so the
-    // exact moment does not matter -- being there at all does.
-    this.renewals = setInterval(() => void this.renewDue().catch(() => {}), RENEWAL_CHECK_MS);
-    void this.renewDue().catch(() => {});
-    // A certificate that arrives, a tunnel that comes up: the listener for a
-    // name opens within seconds of whichever happens last, with nobody asking.
-    this.exposing = setInterval(() => void this.reconcileExpose().catch(() => {}), EXPOSE_CHECK_MS);
-    return path;
   }
 
   /**
@@ -1456,14 +1501,8 @@ export class Daemon {
       // A named pipe carries an ACL instead of a mode. The default limits it
       // to SYSTEM and Administrators; the group `wave` is added on top of
       // that, and only where it exists (see pipe-acl.ts).
-      let native = this.options.pipeNative;
-      if (native === undefined && process.platform === "win32") {
-        native = await windowsPipeNative().catch((error) => {
-          this.log(`could not load the Windows security functions (${describe(error)})`);
-          return null;
-        });
-      }
-      applyPipeAcl(path, this.options.socketGroup, native ?? null, (message) => this.log(message));
+      const native = await this.pipeNative();
+      applyPipeAcl(path, this.options.socketGroup, native, (message) => this.log(message));
       return;
     }
     const owner = this.options.socketUser ? resolveUserId(this.options.socketUser) : null;
@@ -1507,7 +1546,8 @@ export class Daemon {
    * errors, or cannot tell, is a no. Where no check applies (Linux) everyone
    * who got through the socket's group is let through, as before.
    */
-  private async callerIsAdmin(socket: Socket): Promise<boolean> {
+  private async callerIsAdmin(socket: Socket, client: ClientData): Promise<boolean> {
+    if (client.admin) return true;
     const check = this.options.callerCheck === undefined ? callerCheckFor() : this.options.callerCheck;
     if (!check) return true;
     try {
@@ -1673,7 +1713,7 @@ export class Daemon {
         // status and the reason, and nothing changes.
         if (
           (install || channel !== undefined || autoUpdate !== undefined) &&
-          !(await this.callerIsAdmin(socket))
+          !(await this.callerIsAdmin(socket, client))
         ) {
           const said = notice("update-admin-only");
           this.log("update refused: the caller is not root or an Administrator, or could not be told");
@@ -1702,6 +1742,7 @@ export class Daemon {
     if (this.exposing) clearInterval(this.exposing);
     this.watchers.clear();
     this.server?.close();
+    this.adminServer?.close();
     // Before the tunnels: a retry timer left behind would keep the process alive.
     for (const runtime of this.runtimes.values()) runtime.cancel?.abort();
     // A `down` that is stopping its tunnel -- SIGTERM arrives during it -- has
