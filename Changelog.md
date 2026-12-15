@@ -8,6 +8,19 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.24.1 (15.12.2026)
+
+### Fehlerbehebungen (gegenüber v0.24.0)
+
+- **Windows: kein Konsolenfenster mehr beim Start des Tray-Symbols.** Bisher öffnete sich bei jedem Start des Symbols ein leeres Konsolenfenster. Das Symbol läuft jetzt aus einer eigenen Kopie des Programms (`wave-tray.exe`), die keine Konsole öffnet; sie wird bei jeder Aktualisierung mitgezogen. Auch der Update-Dialog öffnet kein Konsolenfenster mehr.
+- **Windows: wavemesh-Symbol statt eines fremden.** `wave.exe` trägt jetzt das wavemesh-Zeichen, und das Verwaltungsfenster zeigt es in der Taskleiste.
+
+### Hinweise
+
+- **Bestehende Windows-Installationen brauchen einmal `wave install`.** Eine Aktualisierung allein lässt die alte Aufgabe stehen, die weiter `wave.exe` startet – das Konsolenfenster bliebe.
+
+---
+
 ## ✅ Stable v0.24.0 (15.12.2026)
 
 *Stabile Version – enthält alles aus v0.24.0-develop.1.*
