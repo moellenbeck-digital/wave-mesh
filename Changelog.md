@@ -8,6 +8,20 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.24.0 (15.12.2026)
+
+*Stabile Version – enthält alles aus v0.24.0-develop.1.*
+
+### Neue Funktionen (gegenüber v0.23.0)
+
+- **Windows: Verwaltungsfenster im Aussehen von Linux und macOS:** Das Hauptfenster von wavemesh unter Windows folgt jetzt derselben Gestaltung wie unter Linux und macOS: dunkle Flächen samt dunkler Titelleiste, eigene Schaltflächen, Navigation und Listen mit zwei Zeilen je Eintrag sowie ein einheitliches Raster für Abstände. Ist in Windows der hohe Kontrast eingeschaltet, gelten ausschließlich die Farben des Systems. Einschränkung: Die Sprachausgabe nennt bei Navigation, Umschaltern und Kontrollkästchen nur den Namen, nicht den Zustand.
+
+### Fehlerbehebungen
+
+- iOS-Bedienungstests (#227) laufen wieder zuverlässig; die App selbst ist nicht betroffen. *(seit develop.1)*
+
+---
+
 ## 🔬 Development v0.24.0-develop.1 (10.12.2026)
 
 ### Fehlerbehebungen
