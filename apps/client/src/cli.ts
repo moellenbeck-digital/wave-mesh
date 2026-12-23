@@ -30,7 +30,7 @@ import { platformLink } from "./link-platform.ts";
 import { locale, setLocale, t } from "./messages.ts";
 import { paint, renderStatus, shouldWatch } from "./render.ts";
 import { deviceLimitOf, isAbort } from "./retry.ts";
-import { finishRun, tunnelLoss } from "./run-here.ts";
+import { finishRun, tunnelLoss, tunnelNeedsService } from "./run-here.ts";
 import {
   ambiguity,
   defaultStatePath,
@@ -545,7 +545,14 @@ async function main(): Promise<number> {
     } else if (attempt.reason === "denied") {
       // Quietly doing the work here instead would hide the real problem behind
       // a connection error against whatever default the fallback picked up.
-      console.error(t().socketDenied(values.daemon, command));
+      console.error(
+        process.platform === "win32"
+          ? t().pipeDenied(values.daemon, command)
+          : t().socketDenied(values.daemon, command),
+      );
+      return 1;
+    } else if (tunnelNeedsService(command)) {
+      console.error(t().tunnelNeedsService);
       return 1;
     } else if (attempt.reason === "unreachable") {
       console.error(t().socketSilent(values.daemon));

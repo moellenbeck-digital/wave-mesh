@@ -126,6 +126,15 @@ The language follows the system (LANG, LC_ALL, …); WAVE_LANG=en|de overrides i
     "The socket belongs to a group chosen when the service was installed. If you were added\n" +
     "to that group during the install, this session predates it -- log out and back in.\n" +
     `For right now:  sudo wave ${command}`,
+  pipeDenied: (pipe: string, command: string) =>
+    `The wave service is running, but this account may not use its control pipe (${pipe}).\n` +
+    "It is open to the local group 'wave'. If you were added to that group during the\n" +
+    "install, this session predates it -- sign out and back in.\n" +
+    `For right now, in a terminal run as Administrator:  wave ${command}`,
+  tunnelNeedsService:
+    "On Windows only the wave service can hold a tunnel, and it does not answer.\n" +
+    "Install or repair it in a terminal run as Administrator:  wave install\n" +
+    'Whether it runs:  schtasks /query /tn "wave daemon"',
   socketSilent: (socket: string) =>
     `A control socket exists at ${socket} but nothing answers; doing the work here.`,
   serviceOlder: "the service runs an older build that does not say its version",
@@ -440,6 +449,15 @@ Die Sprache folgt dem System (LANG, LC_ALL, …); WAVE_LANG=en|de setzt sie fest
     "Der Socket gehört einer Gruppe, die beim Install festgelegt wurde. Bist du während des\n" +
     "Installs in diese Gruppe gekommen, ist diese Sitzung älter -- ab- und wieder anmelden.\n" +
     `Für den Moment:  sudo wave ${command}`,
+  pipeDenied: (pipe, command) =>
+    `Der wave-Dienst läuft, aber dieses Konto darf seine Steuer-Pipe nicht benutzen (${pipe}).\n` +
+    "Sie steht der lokalen Gruppe 'wave' offen. Bist du während des Installs in diese Gruppe\n" +
+    "gekommen, ist diese Sitzung älter -- ab- und wieder anmelden.\n" +
+    `Für den Moment, in einem als Administrator gestarteten Terminal:  wave ${command}`,
+  tunnelNeedsService:
+    "Unter Windows kann nur der wave-Dienst einen Tunnel halten, und er antwortet nicht.\n" +
+    "Einrichten oder reparieren in einem als Administrator gestarteten Terminal:  wave install\n" +
+    'Ob er läuft:  schtasks /query /tn "wave daemon"',
   socketSilent: (socket) =>
     `Unter ${socket} gibt es einen Steuersocket, aber nichts antwortet; die Arbeit passiert hier.`,
   serviceOlder: "der Dienst läuft mit einem älteren Build, der seine Version nicht nennt",

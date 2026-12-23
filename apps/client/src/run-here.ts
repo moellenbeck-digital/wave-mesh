@@ -44,3 +44,17 @@ export async function finishRun(
   error(why);
   return 1;
 }
+
+/**
+ * Whether a command that would run the tunnel in this process has to be refused
+ * without the service. On Windows wireguard-go needs LocalSystem, which not even
+ * an elevated prompt is: going ahead only led through the whole enrolment to an
+ * EPERM on the run directory. `--no-daemon` never asks this -- it is somebody
+ * saying they know.
+ */
+export function tunnelNeedsService(
+  command: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === "win32" && (command === "login" || command === "up");
+}

@@ -14,7 +14,7 @@ import {
   type WireguardProcess,
   watchOutput,
 } from "../src/engine.ts";
-import { finishRun, tunnelLoss } from "../src/run-here.ts";
+import { finishRun, tunnelLoss, tunnelNeedsService } from "../src/run-here.ts";
 import { ensureProfile } from "../src/state.ts";
 import { harness, latch, netmapWith, rules, until } from "./gate-harness.ts";
 
@@ -129,6 +129,7 @@ describe("@t222 wireguard.exe on Windows", () => {
     socketPath: string,
     log: string[] = [],
     serve = false,
+    options: { serveAfterMs?: number; readyTimeoutMs?: number } = {},
   ) =>
     ensureWireguard({
       interfaceName: "wave0",
@@ -136,11 +137,28 @@ describe("@t222 wireguard.exe on Windows", () => {
       binary: "C:\\Program Files\\wave\\wireguard.exe",
       platform: "win32",
       spawn: (() => {
-        if (serve) serveUapi(socketPath);
+        if (options.serveAfterMs) setTimeout(() => serveUapi(socketPath), options.serveAfterMs);
+        else if (serve) serveUapi(socketPath);
         return spawned.proc;
       }) as SpawnWireguard,
+      readyTimeoutMs: options.readyTimeoutMs,
       log: (message) => log.push(message),
     });
+
+  test("the first start, which installs the driver, gets more than five seconds", async () => {
+    const spawned = fakeProcess(["Installing driver 0.14", "Creating adapter"]);
+    const socket = join(dir, "wave0.sock");
+    const handle = await start(spawned, socket, [], true, { serveAfterMs: 5_500 });
+    expect(handle.socketPath).toBe(socket);
+    expect(spawned.killed()).toBe(0);
+  }, 15_000);
+
+  test("login and up need the service on Windows, and only there", () => {
+    expect(tunnelNeedsService("login", "win32")).toBe(true);
+    expect(tunnelNeedsService("up", "win32")).toBe(true);
+    expect(tunnelNeedsService("status", "win32")).toBe(false);
+    expect(tunnelNeedsService("login", "linux")).toBe(false);
+  });
 
   test("@t222 a start that dies before the pipe is there names the error line", async () => {
     const spawned = fakeProcess([...debug(12), "ERROR: (wave0) Failed to create TUN device: wintun.dll"]);
@@ -174,11 +192,11 @@ describe("@t222 wireguard.exe on Windows", () => {
   });
 
   test("@t222 a failed start that ends the process itself does not read as a crash", async () => {
-    // Nothing answers on the pipe: the start gives up after its 5 s and kills
+    // Nothing answers on the pipe: the start gives up after its time and kills
     // the process, which on Windows leaves exit code 1.
     const spawned = fakeProcess(debug(2));
     const log: string[] = [];
-    const outcome = await start(spawned, join(dir, "never.sock"), log).then(
+    const outcome = await start(spawned, join(dir, "never.sock"), log, false, { readyTimeoutMs: 200 }).then(
       () => "started",
       (error: Error) => error.message,
     );

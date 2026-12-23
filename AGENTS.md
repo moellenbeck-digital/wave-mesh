@@ -451,6 +451,11 @@ Das ist keine Bequemlichkeit, sondern zwei Messungen vom 17.09.2026:
   als Besitzer des Objekts zugeordnet werden". Ein erhöhter Prompt reicht also
   nicht; nur LocalSystem reicht. Deshalb ist der Fallback `runHere()` in der
   CLI unter Windows eine Sackgasse — dort trägt ausschließlich der Daemon.
+  `wave login` und `wave up` verweigern deshalb dort ohne Dienst
+  (`tunnelNeedsService()`), außer mit `--no-daemon`. Eine Pipe, deren ACL das
+  Konto abweist, meldet Windows als **EPERM**, nicht EACCES (`connectFailure()`).
+- **Der erste Start installiert den wintun-Treiber** und braucht dafür Sekunden:
+  auf die UAPI-Pipe wird unter Windows 60 s gewartet statt 5 (23.12.2026).
 - **Ein echter Dienst ist mit `bun:ffi` nicht baubar.** Ein Dienst muss
   `StartServiceCtrlDispatcher` aufrufen und `ServiceMain` auf dem Thread des
   SCM halten, bis er stoppt. Ein `JSCallback` kann das nicht: mit

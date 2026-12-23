@@ -178,18 +178,30 @@ export function gatherLocalCandidates(listenPort: number, excludeInterface: stri
   return candidates;
 }
 
+/** How long a started wireguard-go gets to answer on its UAPI socket. */
+const UAPI_READY_MS = 5_000;
+
+/**
+ * The same on Windows, where the first start on a machine installs the wintun
+ * driver before there is an adapter: on 23.12.2026 that alone took three of the
+ * five seconds, the start was given up while the adapter was being created, and
+ * the wave stayed down until a second `wave up`. Waiting longer hides nothing:
+ * a process that ends is noticed at once, whatever this says.
+ */
+const UAPI_READY_WINDOWS_MS = 60_000;
+
 /**
  * Asks by connecting rather than by looking for a file: on Windows the UAPI is
  * a named pipe, which never appears in the filesystem, so `existsSync` would
  * wait out the timeout on a tunnel that was ready all along.
  */
-async function waitForSocket(path: string, timeoutMs = 5000): Promise<void> {
+async function waitForSocket(path: string, timeoutMs = UAPI_READY_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await uapiReady(path)) return;
     await Bun.sleep(50);
   }
-  throw new Error(`WireGuard UAPI socket did not appear at ${path}`);
+  throw new Error(`WireGuard UAPI socket did not appear at ${path} within ${timeoutMs / 1000}s`);
 }
 
 /**
@@ -429,6 +441,8 @@ export async function ensureWireguard(options: {
   platform?: NodeJS.Platform;
   /** Injectable so a test can stand in for the process. */
   spawn?: SpawnWireguard;
+  /** How long to wait for the UAPI socket; the default depends on the platform. */
+  readyTimeoutMs?: number;
   log?: (message: string) => void;
 }): Promise<WireguardHandle> {
   const log = options.log ?? noop;
@@ -440,6 +454,8 @@ export async function ensureWireguard(options: {
    * find again and signal. Only Linux can let wireguard-go fork away.
    */
   const foreground = dynamic || platform === "win32";
+  const readyTimeoutMs =
+    options.readyTimeoutMs ?? (platform === "win32" ? UAPI_READY_WINDOWS_MS : UAPI_READY_MS);
 
   const running = resolveInterfaceName(options.interfaceName, platform);
   const runningSocket = options.socketPath ?? defaultSocketPath(running, platform);
@@ -501,11 +517,14 @@ export async function ensureWireguard(options: {
   // interface, so waiting for it to die would report a healthy start as a
   // failure. Only the foreground case can treat an exit as one.
   if (!foreground) {
-    const exited = await Promise.race([proc.exited, waitForSocket(runningSocket).then(() => null)]);
+    const exited = await Promise.race([
+      proc.exited,
+      waitForSocket(runningSocket, readyTimeoutMs).then(() => null),
+    ]);
     if (exited !== null && exited !== 0) {
       throw new Error(`${options.binary} exited with code ${exited}${await complaint(exited)}`);
     }
-    await waitForSocket(runningSocket);
+    await waitForSocket(runningSocket, readyTimeoutMs);
     return { interfaceName: options.interfaceName, socketPath: runningSocket };
   }
 
@@ -539,7 +558,7 @@ export async function ensureWireguard(options: {
     if (pidFile) writeFileSync(pidFile, `${proc.pid}\n`);
 
     const socketPath = options.socketPath ?? defaultSocketPath(interfaceName, platform);
-    await Promise.race([waitForSocket(socketPath), died]);
+    await Promise.race([waitForSocket(socketPath, readyTimeoutMs), died]);
     ready = true;
     return { interfaceName, socketPath, exited: lost };
   } catch (error) {

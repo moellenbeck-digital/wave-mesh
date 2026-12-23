@@ -27,6 +27,17 @@ export type ConnectFailure = "no-daemon" | "denied" | "unreachable";
  */
 export const DAEMON_CLOSED = "the daemon closed the connection";
 
+/**
+ * What a failed connect says about the daemon. Windows reports a pipe whose
+ * ACL turns the account away as EPERM, not EACCES, and a pipe nobody serves
+ * only here, as ENOENT: there is no file to look for beforehand.
+ */
+export function connectFailure(code: string | undefined): ConnectFailure {
+  if (code === "EACCES" || code === "EPERM") return "denied";
+  if (code === "ENOENT") return "no-daemon";
+  return "unreachable";
+}
+
 export type ConnectResult = { ok: true; client: DaemonClient } | { ok: false; reason: ConnectFailure };
 
 export class DaemonClient {
@@ -72,8 +83,7 @@ export class DaemonClient {
       socket.once("error", (error: NodeJS.ErrnoException) => {
         clearTimeout(timer);
         client.fail(error);
-        const reason: ConnectFailure = error.code === "EACCES" ? "denied" : "unreachable";
-        resolve({ ok: false, reason });
+        resolve({ ok: false, reason: connectFailure(error.code) });
       });
     });
   }

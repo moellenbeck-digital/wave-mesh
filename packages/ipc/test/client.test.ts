@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DAEMON_CLOSED, DaemonClient } from "../src/client.ts";
+import { connectFailure, DAEMON_CLOSED, DaemonClient } from "../src/client.ts";
 import { encodeMessage, LineReader, MAX_REQUEST_LINE, type Request } from "../src/protocol.ts";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -203,3 +203,11 @@ test("a response that never ends retires the channel instead of filling memory",
     notice: null,
   });
 }, 20_000);
+
+test("a pipe that turns the account away is denied, not silent; one nobody serves is no daemon", () => {
+  expect(connectFailure("EACCES")).toBe("denied");
+  // What Windows says where a unix socket says EACCES.
+  expect(connectFailure("EPERM")).toBe("denied");
+  expect(connectFailure("ENOENT")).toBe("no-daemon");
+  expect(connectFailure("ECONNREFUSED")).toBe("unreachable");
+});
