@@ -8,6 +8,16 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.24.3 (23.12.2026)
+
+### Fehlerbehebungen (gegenüber v0.24.2)
+
+- **Windows: Der Wave verbindet sich schon nach der ersten Anmeldung.** Beim allerersten Start installiert Windows den Netzwerktreiber für den Tunnel. Dauerte das länger als fünf Sekunden, brach der Start ab, und erst ein zweites `wave up` half. wave wartet dort jetzt bis zu einer Minute.
+- **Windows: `wave login` und `wave up` sagen, wenn der Dienst fehlt.** Bisher lief die Anmeldung im Browser durch und endete danach mit `EPERM: operation not permitted`. Jetzt kommt sofort der Hinweis, was zu tun ist.
+- **Windows: Fehlender Zugriff auf den Dienst wird erkannt.** Darf dein Konto den Dienst noch nicht benutzen, etwa weil du dich seit der Installation nicht neu angemeldet hast, steht das jetzt in der Meldung.
+
+---
+
 ## ✅ Stable v0.24.2 (15.12.2026)
 
 ### Fehlerbehebungen (gegenüber v0.24.1)
