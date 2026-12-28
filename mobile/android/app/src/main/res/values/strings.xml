@@ -155,4 +155,31 @@
     <string name="open_service">Open service</string>
     <string name="share_address">Share address</string>
     <string name="status_unavailable">Status unavailable</string>
+
+    <!-- Send with wave: the share sheet (#230) -->
+    <string name="share_target_label">wavemesh</string>
+    <string name="share_title">Send with wave</string>
+    <string name="share_nothing">There is nothing to send: no file was shared.</string>
+    <string name="share_no_targets">No other device is reachable in your waves. Open wavemesh, connect, and try again.</string>
+    <string name="share_choose_target">Which device should get it?</string>
+    <!-- %1$s: the wave -->
+    <string name="share_offline">%1$s — offline</string>
+    <!-- %1$s: the file -->
+    <string name="share_sending">Sending %1$s…</string>
+    <!-- %1$s: the file or number of files, %2$s: the device -->
+    <string name="share_sent">%1$s was sent to %2$s.</string>
+    <!-- %1$s: the device, %2$s: the file -->
+    <string name="share_failure_declined">%1$s declined %2$s.</string>
+    <string name="share_failure_timeout">%1$s did not answer in time, so %2$s counts as declined.</string>
+    <string name="share_failure_offline">%1$s is offline.</string>
+    <string name="share_failure_unreachable">%1$s cannot be reached: it is offline, or the access rules of the wave do not let you reach it.</string>
+    <string name="share_failure_no_receiver">%1$s is online, but the wave tray is not running there, so nothing can receive the file.</string>
+    <string name="share_failure_unknown_peer">%1$s does not know this device in its wave.</string>
+    <string name="share_failure_busy">%1$s is receiving other files right now. Try again in a moment.</string>
+    <string name="share_failure_no_space">%1$s has no room for %2$s.</string>
+    <string name="share_failure_tunnel_down">The tunnel is off, so there is no way to send. Open wavemesh and connect first.</string>
+    <!-- %1$s: the file -->
+    <string name="share_failure_unreadable">%1$s could not be read.</string>
+    <!-- %1$s: the file, %2$s: the device, %3$s: what went wrong -->
+    <string name="share_failure_other">Sending %1$s to %2$s failed (%3$s).</string>
 </resources>

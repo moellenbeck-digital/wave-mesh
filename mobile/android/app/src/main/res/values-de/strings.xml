@@ -129,4 +129,25 @@
     <string name="open_service">Dienst öffnen</string>
     <string name="share_address">Adresse teilen</string>
     <string name="status_unavailable">Status unbekannt</string>
+
+    <!-- Mit wave senden: das Teilen-Menü (#230) -->
+    <string name="share_target_label">wavemesh</string>
+    <string name="share_title">Mit wave senden</string>
+    <string name="share_nothing">Es gibt nichts zu senden: Es wurde keine Datei geteilt.</string>
+    <string name="share_no_targets">In deinen Waves ist kein anderes Gerät erreichbar. Öffne wavemesh, verbinde dich und versuche es noch einmal.</string>
+    <string name="share_choose_target">Welches Gerät soll sie bekommen?</string>
+    <string name="share_offline">%1$s — offline</string>
+    <string name="share_sending">%1$s wird gesendet…</string>
+    <string name="share_sent">%1$s wurde an %2$s gesendet.</string>
+    <string name="share_failure_declined">%1$s hat %2$s abgelehnt.</string>
+    <string name="share_failure_timeout">%1$s hat nicht rechtzeitig geantwortet, daher gilt %2$s als abgelehnt.</string>
+    <string name="share_failure_offline">%1$s ist offline.</string>
+    <string name="share_failure_unreachable">%1$s ist nicht erreichbar: offline, oder die Zugriffsregeln des Waves erlauben dir den Zugriff nicht.</string>
+    <string name="share_failure_no_receiver">%1$s ist online, aber dort läuft das wave-Tray nicht, also kann niemand die Datei annehmen.</string>
+    <string name="share_failure_unknown_peer">%1$s kennt dieses Gerät in seinem Wave nicht.</string>
+    <string name="share_failure_busy">%1$s empfängt gerade andere Dateien. Versuche es gleich noch einmal.</string>
+    <string name="share_failure_no_space">%1$s hat keinen Platz für %2$s.</string>
+    <string name="share_failure_tunnel_down">Der Tunnel ist aus, also gibt es keinen Weg zum Senden. Öffne wavemesh und verbinde dich zuerst.</string>
+    <string name="share_failure_unreadable">%1$s konnte nicht gelesen werden.</string>
+    <string name="share_failure_other">%1$s konnte nicht an %2$s gesendet werden (%3$s).</string>
 </resources>

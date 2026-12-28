@@ -78,6 +78,8 @@ targets:
     dependencies:
       - target: WaveTunnel
         embed: true
+      - target: WaveShare
+        embed: true
   WaveTunnel:
     type: app-extension
     platform: iOS
@@ -110,6 +112,40 @@ targets:
     dependencies:
       - framework: Frameworks/Wavemobile.xcframework
         embed: false
+  WaveShare:
+    # "Send with wave" in the system share sheet (#230): the file goes to a
+    # device of the person's waves over the tunnel. The bundle identifier has
+    # to be registered in the Apple Developer account, with the app group, and
+    # its App Store profile given to upload.sh as SHARE_PROFILE_BASE64.
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: WaveShare
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_NAME: WaveShare
+        PRODUCT_BUNDLE_IDENTIFIER: org.wavemesh.app.share
+        PROVISIONING_PROFILE_SPECIFIER: $(WAVE_SHARE_PROFILE)
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: wavemesh
+    info:
+      path: WaveShare/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+    entitlements:
+      path: WaveShare/WaveShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.org.wavemesh.app]
   WaveTunnelTests:
     # The settings reader against the core's contract file. A plain unit test
     # bundle without a host app: it needs NetworkExtension's types, not a tunnel,
@@ -122,6 +158,7 @@ targets:
       - path: Shared/Status.swift
       - path: Shared/Identifiers.swift
       - path: Shared/WaveInvite.swift
+      - path: WaveShare/Filedrop.swift
       - path: Wave/LoginFailure.swift
       - path: ../core/wavesettings/testdata/settings.json
         buildPhase: resources

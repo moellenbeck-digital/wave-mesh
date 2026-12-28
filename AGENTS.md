@@ -1483,6 +1483,66 @@ ein bestehendes Gerät seine Schlüssel behält.
   ein alter `wave` gegen einen neuen `waved`
   scheitert sichtbar am Schema, statt still das falsche anzuzeigen.
 
+## Dateien senden (Filedrop, #230)
+
+Eine Datei geht über das Mesh von einem Gerät zum anderen: Tray („Datei senden…“),
+Datei-Manager („Mit wave senden“), `wave send [--to <Gerät>] [Datei…]`, auf dem Telefon
+der Teilen-Dialog. Alles in einem Ticket, mit diesen Festlegungen des Menschen:
+
+- **Gleicher Benutzer: ohne Nachfrage. Anderer Benutzer: Tray-Benachrichtigung mit
+  Annehmen/Ablehnen, nach 60 Sekunden ohne Antwort gilt sie als abgelehnt**
+  (`FILEDROP_ANSWER_TIMEOUT_MS` in `packages/ipc/src/filedrop/wire.ts`). Der Absender wartet
+  15 Sekunden länger, damit die Ablehnung, die er sieht, das Wort des Empfängers ist.
+- **ACL: „erreichbar“ genügt.** Keine eigene Freigabe, kein eigener Port in der Policy.
+  Wer im Netzplan eines Geräts steht, lässt sich auswählen; die Ports regelt der Empfänger:
+  `filterOf()` (`apps/client/src/engine.ts`) fügt jeder Regel des `packetFilter`, die dieses
+  Gerät erreicht, den TCP-Port 47474 für dieselben Quellen hinzu (`withFiledropRules`). Eine
+  Regel, die das Gerät nicht erreicht, bleibt unverändert; keine Policy heißt weiter kein Filter.
+- **Ablage: Downloads-Ordner des Empfängers** (Linux: `XDG_DOWNLOAD_DIR`), nie überschreiben
+  (`name (1).ext`), keine Größengrenze. Der Empfänger streamt auf die Platte in eine
+  `.wave-part`-Datei und benennt sie erst nach geprüfter Größe und SHA-256 um.
+- **Ziel offline: Fehler, keine spätere Zustellung.**
+
+**Wer „gleicher Benutzer“ entscheidet:** nur der Empfänger, aus seiner eigenen signierten
+Netmap. `Peer.userId` (`packages/proto/src/netmap.ts`, vom Control-Server in `toPeer()`
+gesetzt) gibt es für die eigenen Geräte und die der Peers *derselben* Wave, nicht für
+getaggte Geräte (die sind ihre Tags, wie in der Policy) und nicht für Geräte anderer Waves
+(Shared Pier, verknüpfte Geräte). Der Empfänger nimmt die `userId` des Peers, dessen
+Tunneladresse die Verbindung belegt (`receiveContextFor()` in `packages/ipc/src/filedrop/targets.ts`),
+und vergleicht sie mit seiner eigenen. Eine Angabe des Senders zählt nie; fehlt eine der beiden
+Ids (alter Control-Server, alter Peer), wird gefragt.
+
+**Das Protokoll** (`wire.ts`): eine TCP-Verbindung je Datei auf die Wave-Adresse des Ziels, Port
+47474. `{"type":"offer","v":1,"name","size"}\n` → `{"type":"accept"}\n` oder
+`{"type":"reject","reason"}\n` → `size` Bytes und 32 Bytes SHA-256 → `{"type":"done"}\n` oder
+`{"type":"error","reason"}\n`. Dreimal gebaut: TypeScript (`packages/ipc/src/filedrop`), Swift
+(`mobile/ios/WaveShare/Filedrop.swift`), Kotlin (`mobile/android/.../Filedrop.kt`); ändert sich eines,
+ändern sich alle.
+
+**Wer empfängt:** das Tray (`apps/tray/src/filedrop.ts`), nicht der Daemon: es läuft in der
+Sitzung des Menschen, schreibt in *seine* Downloads und fragt *ihn*. Es lauscht auf der Wave-Adresse
+jedes Tunnels, der oben ist, nie auf `0.0.0.0`, und liest Peers, `userId` und Adressen aus dem
+Status des Daemons. Ohne laufendes Tray gibt es keinen Empfänger (der Absender sieht „kein
+Empfänger“). Mehrere Benutzer an einer Maschine teilen sich den Port: der erste gewinnt. Kann die
+Abfrage nicht gezeigt werden (kein Benachrichtigungsdienst), gilt sie als abgelehnt.
+
+**Telefone senden nur.** iOS: Share Extension `WaveShare` (`org.wavemesh.app.share`, braucht ein
+App-ID und ein Profil im Apple-Developer-Konto, siehe `mobile/ios/upload.sh`), Geräte aus dem
+zuletzt gespeicherten Status der App. Android: `ShareActivity`, der Socket wird wie bei „Verbindung
+prüfen“ an das VPN-Netz gebunden, weil die App aus ihrem eigenen Tunnel ausgenommen ist. Die
+Übertragung läuft, solange das Fenster offen ist; einen Dienst dahinter gibt es nicht.
+
+**Datei-Manager** (`apps/client/src/file-manager.ts`, von `wave install` geschrieben, nur mit Tray):
+Dolphin (Service-Menü), Nemo (Action), Nautilus und Caja (Skripte), Finder (Quick Action
+`~/Library/Services/Send with wave.workflow`), Windows (Registry `HKLM\Software\Classes\*\shell\wave.send`
+über `wave-tray.exe`, das keine Konsole öffnet; bei mehreren Dateien startet Explorer es je Datei).
+Thunar fehlt: seine Aktionen stehen in einer Datei des Benutzers, in die ein Installer nicht schreibt.
+
+**Getestet** wird der Kern auf Loopback mit echten TCP-Verbindungen (`packages/ipc/test/filedrop.test.ts`,
+`apps/tray/test/filedrop.test.ts`, `apps/client/test/file-manager.test.ts`, `engine-filedrop.test.ts`).
+Nicht gefahren: Dateidialoge und Benachrichtigungen auf den drei Desktop-Systemen, die Einträge der
+Datei-Manager, iOS und Android, und eine Übertragung durch einen echten Tunnel.
+
 ## Mehrere Benutzer in einem Wave
 
 Ein Wave ist ein Netz mehrerer Menschen, nicht eines Kontos. `wave_members`

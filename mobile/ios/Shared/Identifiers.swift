@@ -11,6 +11,9 @@ enum WaveIdentifiers {
     static let appGroup = "group.org.wavemesh.app"
     /// The packet tunnel extension the app installs as its VPN configuration.
     static let tunnelBundleIdentifier = "org.wavemesh.app.tunnel"
+    /// The key the app saves the last status under in the shared defaults. The
+    /// share sheet (#230) has no tunnel to ask and lists devices from it.
+    static let lastStatusKey = "lastStatus"
 }
 
 /// The enrolment link, passed from the extension to the app through the

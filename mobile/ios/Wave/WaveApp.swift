@@ -117,7 +117,7 @@ final class WaveModel: ObservableObject {
     private var presented: Set<URL> = []
     /// Set when the person gave up on a login, so its answer is not an error.
     private var cancelled: String?
-    private static let lastStatusKey = "lastStatus"
+    private static let lastStatusKey = WaveIdentifiers.lastStatusKey
     private static let autoConnectKey = "autoConnect"
 
     init(tunnel: TunnelControl) {
