@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+---
+
+## 🔬 Development v0.25.0-develop.1 (28.12.2026)
+
 ### Neue Funktionen
 
 - **Dateien an ein anderes Gerät senden (Filedrop).** Eine Datei geht über wave direkt von einem Gerät an ein anderes in deinen Waves. Am Computer: im Tray-Menü „Datei senden…“ oder im Datei-Manager per Rechtsklick „Mit wave senden“ (Finder, Windows-Explorer, Dolphin, Nautilus, Nemo, Caja; auf der Kommandozeile `wave send`). Am Telefon: wavemesh erscheint im Teilen-Dialog von iOS und Android.
