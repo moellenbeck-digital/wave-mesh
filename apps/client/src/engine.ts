@@ -7,6 +7,7 @@ import {
   reverseZonesFor,
   startDnsServer,
 } from "@wave/dns";
+import { withFiledropRules } from "@wave/ipc";
 import { MagicSock, RelayClient } from "@wave/magicsock";
 import { type Candidate, formatEndpoint, type Netmap } from "@wave/proto";
 import { ControlClient, verifyNetmap } from "./api.ts";
@@ -588,6 +589,8 @@ export interface TunnelSnapshot {
     ipv6: string;
     /** Set when this device is the one fronting names -- a connector (D11). */
     services: Array<{ name: string; dnsName: string; ipv4: string; url: string }>;
+    /** The member this device belongs to, from the netmap (filedrop, #230). */
+    userId?: string;
   };
   dnsSuffix?: string;
   /**
@@ -622,6 +625,10 @@ export interface TunnelSnapshot {
     handshake?: "hybrid" | "classic";
     /** What this peer answers for besides itself -- a connector's names (D11). */
     services: Array<{ name: string; dnsName: string; ipv4: string; url: string }>;
+    /** The member the peer's device belongs to, from the netmap (filedrop, #230). */
+    userId?: string;
+    /** What the control server says about the peer being connected. */
+    online?: boolean;
   }>;
 }
 
@@ -640,6 +647,16 @@ export interface TunnelSnapshot {
  * way. The pier zone sits under the wave's suffix, so the queries come here.
  */
 export const resolverRecords = (netmap: Netmap): ResolverConfig["records"] => waveRecords(netmap);
+
+/**
+ * The port filter this node installs: the netmap's own, plus the one TCP port
+ * filedrop (#230) uses, for exactly the sources a rule already lets reach this
+ * node -- so "the target is reachable by the ACL" is all it takes to send a
+ * file, and the policy needs neither a port nor a permission for it. `null`
+ * stays `null`: no policy is no filter.
+ */
+export const filterOf = (netmap: Netmap) =>
+  withFiledropRules(netmap.packetFilter, { ipv4: netmap.self.ipv4, ipv6: netmap.self.ipv6 });
 
 /**
  * The names one node answers for.
@@ -955,7 +972,7 @@ export class Tunnel {
    */
   private async holdForUnapplied(netmap: Netmap): Promise<void> {
     await this.inTurn(async () => {
-      if (JSON.stringify(netmap.packetFilter ?? null) === this.filterApplied) return;
+      if (JSON.stringify(filterOf(netmap)) === this.filterApplied) return;
       await this.holdBack("the new policy was not applied", "the new policy is not in");
     });
   }
@@ -1287,7 +1304,7 @@ export class Tunnel {
    * netmap, but which ports and which direction is then not.
    */
   private async syncFilter(netmap: Netmap, keepShut = false): Promise<FilterResult | null> {
-    const rules = netmap.packetFilter ?? null;
+    const rules = filterOf(netmap);
     const wanted = JSON.stringify(rules);
     if (wanted === this.filterApplied && !(await this.gateShutBehind(keepShut))) return null;
     let result: FilterResult;
@@ -1560,6 +1577,7 @@ export class Tunnel {
             ipv4: netmap.self.ipv4,
             ipv6: netmap.self.ipv6,
             services: servicesOf(netmap, netmap.self.id),
+            ...(netmap.self.userId ? { userId: netmap.self.userId } : {}),
           }
         : undefined,
       dnsSuffix: netmap?.dns.suffix,
@@ -1580,6 +1598,8 @@ export class Tunnel {
         const handshake = this.handshakes.get(peer.nodeKey) ?? 0;
         return {
           services: netmap ? servicesOf(netmap, peer.id) : [],
+          ...(peer.userId ? { userId: peer.userId } : {}),
+          online: peer.online,
           hostname: peer.hostname,
           dnsName: peer.dnsName,
           ipv4: peer.ipv4,

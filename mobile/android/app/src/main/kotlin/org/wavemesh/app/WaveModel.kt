@@ -312,7 +312,7 @@ class WaveModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        private const val LAST_STATUS = "lastStatus"
+        const val LAST_STATUS = "lastStatus"
         private const val START_TIMEOUT_MS = 20_000L
         private const val PROBE_TIMEOUT_MS = 5_000
     }

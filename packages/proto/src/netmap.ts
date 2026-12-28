@@ -45,6 +45,18 @@ export const Peer = z.looseObject({
    * Absent means the classical handshake.
    */
   hybrid: z.boolean().optional(),
+  /**
+   * The member this device belongs to, as the server knows them (an opaque id,
+   * not an address). Filedrop (#230) compares it between this node's own entry
+   * and the peer a connection came from to decide "same user, accept without
+   * asking" -- on the *receiver*, from its own signed netmap, never from what
+   * the sender claims.
+   *
+   * Optional and **without a default**, like `hybrid`: absent from an older
+   * server, and left out for a tagged device, which is its tags and not its
+   * owner's (see AclPolicy). A reader treats absent as "not the same user".
+   */
+  userId: z.string().min(1).optional(),
 });
 export type Peer = z.infer<typeof Peer>;
 

@@ -63,6 +63,9 @@ type Peer struct {
 	// Whether the handshake with this peer is the hybrid post-quantum one
 	// (D17). The server sends it only when true; absent means classical.
 	Hybrid bool `json:"hybrid,omitempty"`
+	// The member the device belongs to (filedrop, #230); absent from an older
+	// server and for a tagged device.
+	UserID string `json:"userId,omitempty"`
 }
 
 type SelfNode struct {

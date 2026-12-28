@@ -7,7 +7,8 @@
 #
 #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64   App Store Connect API key
 #   DIST_P12_BASE64, DIST_P12_PASSWORD             Apple Distribution certificate
-#   APP_PROFILE_BASE64, TUNNEL_PROFILE_BASE64      App Store profiles of both targets
+#   APP_PROFILE_BASE64, TUNNEL_PROFILE_BASE64,
+#   SHARE_PROFILE_BASE64                           App Store profiles of the three targets
 #   BUILD_NUMBER                                   unique per upload (CI run number)
 #   UPLOAD=0                                       export the .ipa only, no upload
 #
@@ -17,7 +18,7 @@ cd "$(dirname "$0")"
 
 : "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}" "${ASC_KEY_P8_BASE64:?}"
 : "${DIST_P12_BASE64:?}" "${DIST_P12_PASSWORD:?}"
-: "${APP_PROFILE_BASE64:?}" "${TUNNEL_PROFILE_BASE64:?}" "${BUILD_NUMBER:?}"
+: "${APP_PROFILE_BASE64:?}" "${TUNNEL_PROFILE_BASE64:?}" "${SHARE_PROFILE_BASE64:?}" "${BUILD_NUMBER:?}"
 TEAM_ID=L6R92A4Y7C
 
 work=$(mktemp -d)
@@ -66,6 +67,7 @@ profile() {
 }
 profile app "$APP_PROFILE_BASE64"; app_profile=$profile_name
 profile tunnel "$TUNNEL_PROFILE_BASE64"; tunnel_profile=$profile_name
+profile share "$SHARE_PROFILE_BASE64"; share_profile=$profile_name
 
 xcodegen generate --quiet
 
@@ -75,6 +77,7 @@ xcodebuild -project Wave.xcodeproj -scheme Wave -configuration Release \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
   OTHER_CODE_SIGN_FLAGS="--keychain $keychain" \
   WAVE_APP_PROFILE="$app_profile" WAVE_TUNNEL_PROFILE="$tunnel_profile" \
+  WAVE_SHARE_PROFILE="$share_profile" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   -quiet archive
 
@@ -92,6 +95,7 @@ cat >"$work/export.plist" <<PLIST
   <key>provisioningProfiles</key><dict>
     <key>org.wavemesh.app</key><string>$app_profile</string>
     <key>org.wavemesh.app.tunnel</key><string>$tunnel_profile</string>
+    <key>org.wavemesh.app.share</key><string>$share_profile</string>
   </dict>
   <key>manageAppVersionAndBuildNumber</key><false/>
   <key>uploadSymbols</key><true/>

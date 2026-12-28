@@ -54,6 +54,10 @@ const en = {
   wave expose --remove <name>  take a name out again
   wave pier status   the pier names and why one does not work yet
 
+  wave send [--to <device>] [file…]   send files to a device in your waves; without
+                  a device or file it asks (this is what the file manager's
+                  "Send with wave" runs). The other end needs its tray running.
+
   wave version    which build this is, and the service's update state
   wave update     install the newest release on offer now, instead of later
                   (--channel <name|server>, --auto-update on|off change settings)
@@ -377,6 +381,10 @@ const de: typeof en = {
   wave expose --list      die Namen, die dieses Gerät freigegeben hat, und wie es um jeden steht
   wave expose --remove <name>  einen Namen wieder herausnehmen
   wave pier status   die Pier-Namen und warum einer noch nicht geht
+
+  wave send [--to <Gerät>] [Datei…]   Dateien an ein Gerät in deinen Waves senden; ohne
+                  Gerät oder Datei wird gefragt (das ruft auch „Mit wave senden“
+                  im Dateimanager auf). Das Tray muss beim Ziel laufen.
 
   wave version    welcher Build das ist, und der Update-Stand des Dienstes
   wave update     das neueste angebotene Release jetzt installieren statt später

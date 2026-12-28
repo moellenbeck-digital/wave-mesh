@@ -21,6 +21,8 @@ export const Ids = {
   /** The two lines shown when this device has joined nothing. */
   empty: 12,
   quit: 13,
+  /** "Send file…" (#230); there only while a wave is up. */
+  sendFile: 14,
   /** What self-updating has to say (D13): a line, and the button under it. */
   updateInfo: 20,
   update: 21,
@@ -45,15 +47,22 @@ export type Action =
   | { kind: "quit" }
   /** Install the offered update now; which one is the daemon's decision. */
   | { kind: "update" }
+  /** Pick a file and a device and send it (#230). */
+  | { kind: "send-file" }
   /** The address is carried along: the daemon knows it, the tray should not guess. */
   | { kind: "open"; url: string }
   | { kind: "connect"; controlUrl: string }
   | { kind: "disconnect"; controlUrl: string };
 
+/** Sending needs a wave that is up: that is where the devices to send to are. */
+export const canSendFiles = (status: Status | null): boolean =>
+  !!status?.profiles.some((profile) => profile.state === "up");
+
 /** Turns a clicked menu id back into something to ask the daemon for. */
 export function actionForId(status: Status | null, id: number): Action | null {
   if (id === Ids.quit) return { kind: "quit" };
   if (id === Ids.update) return status?.daemon?.update?.available ? { kind: "update" } : null;
+  if (id === Ids.sendFile) return canSendFiles(status) ? { kind: "send-file" } : null;
   if (id < Ids.profileBase) return null;
 
   const index = Math.floor((id - Ids.profileBase) / Ids.profileStride);
@@ -227,6 +236,11 @@ export function menuFor(
     } else {
       entries.push({ id: toggleId(0), label: words.connect }, { id: 3, separator: true });
     }
+  }
+
+  // About the device, not one wave: the choice of wave is the choice of target.
+  if (canSendFiles(status)) {
+    entries.push({ id: Ids.sendFile, label: words.sendFile }, { id: Ids.sendFile + 100, separator: true });
   }
 
   // Last before Quit: it concerns the device, not any one wave.

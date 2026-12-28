@@ -259,6 +259,8 @@ export const ProfileStatus = z.object({
       ipv6: z.string().default(""),
       /** What this device itself fronts -- it is a connector, then (D11). */
       services: z.array(ServiceView).default([]),
+      /** The member this device belongs to, from the signed netmap (filedrop, #230). */
+      userId: z.string().optional(),
     })
     .nullable()
     .default(null),
@@ -307,6 +309,10 @@ export const ProfileStatus = z.object({
          * netmap: nothing signs this.
          */
         services: z.array(ServiceView).default([]),
+        /** The member the peer's device belongs to, from the signed netmap (filedrop, #230). */
+        userId: z.string().optional(),
+        /** Whether the control server says the device is connected; optional so older daemons stay valid. */
+        online: z.boolean().optional(),
       }),
     )
     .default([]),
@@ -588,6 +594,7 @@ export interface SnapshotLike {
     ipv4: string;
     ipv6?: string;
     services?: Array<{ name: string; dnsName: string; ipv4: string; url: string }>;
+    userId?: string;
   };
   dnsSuffix?: string;
   piers?: Array<{ name: string; dnsName: string; ipv4: string; port: number }>;
@@ -605,6 +612,8 @@ export interface SnapshotLike {
     handshake?: "hybrid" | "classic";
     /** The names this peer fronts, already sorted, each with its address. */
     services?: Array<{ name: string; dnsName: string; ipv4: string; url: string }>;
+    userId?: string;
+    online?: boolean;
   }>;
 }
 
@@ -657,6 +666,8 @@ export function profileStatusFromSnapshot(
       lastHandshakeSecondsAgo: peer.lastHandshakeSecondsAgo ?? null,
       handshake: peer.handshake ?? null,
       services: peer.services ?? [],
+      ...(peer.userId ? { userId: peer.userId } : {}),
+      ...(peer.online === undefined ? {} : { online: peer.online }),
     })),
   });
 }
