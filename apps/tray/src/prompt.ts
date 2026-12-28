@@ -35,8 +35,13 @@ import { icoFromPngs, pngFromPixmap } from "./png.ts";
  * asks to install something as root should say whose it is at a glance.
  */
 export interface UpdatePrompt {
-  /** Resolves true when the person chose to install, false on anything else. */
-  ask(text: PromptText): Promise<boolean>;
+  /**
+   * Resolves true when the person chose to install, false on anything else.
+   * An aborted `signal` takes the question off the screen and answers false:
+   * filedrop's offer (#230) has a time limit, and a button that outlives it
+   * would answer something that is no longer being asked.
+   */
+  ask(text: PromptText, signal?: AbortSignal): Promise<boolean>;
 }
 
 export interface PromptText {
@@ -51,6 +56,12 @@ export interface PromptText {
    */
   install?: string;
   later?: string;
+  /**
+   * How long the question stands, where it is not the hour of an update offer.
+   * The dialog itself gives up then (macOS), the notification expires
+   * (Linux); the caller aborts the rest.
+   */
+  timeoutMs?: number;
 }
 
 // The English labels, for a text that brought none; t() says them otherwise.
@@ -142,7 +153,7 @@ function promptIcon(): PromptIcon | null {
  * `with icon` takes a PNG as well as an .icns, checked on macOS 26 -- a file
  * that is no image fails with "Datei enthält kein Symbol" (-50), the PNG shows.
  */
-export function macosDialog(icon: PromptIcon | null): string[] {
+export function macosDialog(icon: PromptIcon | null, giveUpSeconds = 3600): string[] {
   const symbol = icon ? '(POSIX file (env("WAVE_PROMPT_ICON")))' : "note";
   // The labels come from the environment like the text: they are ours, but a
   // translation with a quote in it would otherwise be a syntax error.
@@ -151,7 +162,7 @@ export function macosDialog(icon: PromptIcon | null): string[] {
   const script =
     'display dialog (env("WAVE_PROMPT_BODY")) with title (env("WAVE_PROMPT_TITLE")) ' +
     `buttons {${later}, ${install}} default button ${install} cancel button ${later} ` +
-    `with icon ${symbol} giving up after 3600`;
+    `with icon ${symbol} giving up after ${giveUpSeconds}`;
   return ["osascript", ...MACOS_ENV_HANDLER.flatMap((line) => ["-e", line]), "-e", script];
 }
 
@@ -165,7 +176,7 @@ export function macosDialog(icon: PromptIcon | null): string[] {
  * `without altering line endings`, or the blank line in the body would come
  * back as a carriage return.
  */
-const MACOS_ENV_HANDLER = [
+export const MACOS_ENV_HANDLER = [
   "on env(name)",
   `return do shell script "printf %s \\"$" & name & "\\"" without altering line endings`,
   "end env",
@@ -256,22 +267,28 @@ export function promptEnv(text: PromptText, icon: PromptIcon | null): Record<str
 /** Runs a dialog as a child process and reads its answer. */
 class ProcessPrompt implements UpdatePrompt {
   constructor(
-    private readonly command: (icon: PromptIcon | null) => string[],
+    private readonly command: (icon: PromptIcon | null, text: PromptText) => string[],
     private readonly parse: (stdout: string, text: PromptText) => boolean,
   ) {}
 
-  async ask(text: PromptText): Promise<boolean> {
+  async ask(text: PromptText, signal?: AbortSignal): Promise<boolean> {
     try {
+      if (signal?.aborted) return false;
       const icon = promptIcon();
-      const proc = Bun.spawn(this.command(icon), {
+      const proc = Bun.spawn(this.command(icon, text), {
         stdout: "pipe",
         stderr: "ignore",
         // The tray has no console on Windows, so PowerShell would open its own.
         windowsHide: true,
         env: { ...process.env, ...promptEnv(text, icon) },
       });
+      let withdrawn = false;
+      signal?.addEventListener("abort", () => {
+        withdrawn = true;
+        proc.kill();
+      });
       const [stdout] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-      return this.parse(stdout, text);
+      return !withdrawn && this.parse(stdout, text);
     } catch (error) {
       // No dialog is not an error worth more than a line: the menu has the
       // same button.
@@ -295,6 +312,8 @@ export interface Notifications {
   ): Promise<number>;
   on(event: "ActionInvoked", listener: (id: number, action: string) => void): void;
   on(event: "NotificationClosed", listener: (id: number, reason: number) => void): void;
+  /** Takes a notification down; optional so a stand-in without it still serves. */
+  CloseNotification?(id: number): Promise<void>;
 }
 
 /**
@@ -323,10 +342,12 @@ export class NotificationPrompt implements UpdatePrompt {
     resolve(install);
   }
 
-  async ask(text: PromptText): Promise<boolean> {
+  async ask(text: PromptText, signal?: AbortSignal): Promise<boolean> {
     try {
+      if (signal?.aborted) return false;
       // Never expires (0): it is an offer, and one that disappears after five
-      // seconds is one nobody gets to act on.
+      // seconds is one nobody gets to act on. A question with a limit of its
+      // own (filedrop) expires with it.
       // app_icon takes a file:// URI as well as a theme name; the theme name
       // is only the fallback, for when the mark could not be written.
       const icon = this.icon();
@@ -340,9 +361,14 @@ export class NotificationPrompt implements UpdatePrompt {
         // beside them are for a person, and so in their language.
         ["default", buttonsOf(text).install, "install", buttonsOf(text).install],
         {},
-        0,
+        text.timeoutMs ?? 0,
       );
-      return await new Promise<boolean>((resolve) => this.waiting.set(id, resolve));
+      const answer = new Promise<boolean>((resolve) => this.waiting.set(id, resolve));
+      signal?.addEventListener("abort", () => {
+        this.settle(id, false);
+        void this.notifications.CloseNotification?.(id).catch(() => {});
+      });
+      return await answer;
     } catch (error) {
       console.error(
         `could not show the update notification: ${error instanceof Error ? error.message : error}`,
@@ -356,8 +382,12 @@ export class NotificationPrompt implements UpdatePrompt {
 export async function createUpdatePrompt(
   platform: NodeJS.Platform = process.platform,
 ): Promise<UpdatePrompt | null> {
-  if (platform === "darwin") return new ProcessPrompt(macosDialog, parseMacosAnswer);
-  if (platform === "win32") return new ProcessPrompt(windowsDialog, parseWindowsAnswer);
+  if (platform === "darwin")
+    return new ProcessPrompt(
+      (icon, text) => macosDialog(icon, text.timeoutMs ? Math.ceil(text.timeoutMs / 1000) : 3600),
+      parseMacosAnswer,
+    );
+  if (platform === "win32") return new ProcessPrompt(() => windowsDialog(), parseWindowsAnswer);
   if (platform === "linux") {
     try {
       const { default: dbus } = await import("dbus-next");

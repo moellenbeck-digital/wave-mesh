@@ -3,10 +3,13 @@ import { systemLocale } from "@wave/i18n/system";
 import { DaemonClient, defaultSocketPath, isDevVersion, type Status, VERSION } from "@wave/ipc";
 import { createTrayBackend, type TrayBackend, UnsupportedPlatform } from "./backend.ts";
 import { TrayController } from "./controller.ts";
+import { FiledropService } from "./filedrop.ts";
+import { createFileDialogs } from "./filedrop-dialogs.ts";
 import { ManagementController } from "./management.ts";
 import { managementWords } from "./management-messages.ts";
 import { createManagementWindow, type ManagementWindow } from "./management-window.ts";
 import { setLocale, t } from "./messages.ts";
+import { createNotifier } from "./notify.ts";
 import { openUrl } from "./open-url.ts";
 import { createUpdatePrompt, promptText } from "./prompt.ts";
 import { actionForId, iconFor, menuFor, tooltipFor } from "./view.ts";
@@ -112,6 +115,10 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
     const action = actionForId(status, id);
     if (!action) return;
     if (action.kind === "quit") process.exit(0);
+    if (action.kind === "send-file") {
+      await filedrop.send();
+      return;
+    }
     if (action.kind === "update") {
       // The daemon restarts on success and this tray follows it once it sees
       // the new version, so there is nothing to wait for here.
@@ -138,6 +145,15 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
   // a dialog that came back every second, or after every "Later", would be
   // something people learn to click away unread. The menu keeps the button.
   const prompt = await createUpdatePrompt();
+  // Files from other devices (#230): received in this session, into this
+  // person's Downloads, with this person's say for anyone else's.
+  const filedrop = new FiledropService({
+    status: () => controller.status,
+    prompt,
+    notifier: await createNotifier(),
+    dialogs: createFileDialogs(process.platform, undefined, t().filedrop.cancel),
+    log: (message) => console.error(message),
+  });
   const offered = new Set<string>();
   const offerUpdate = (next: Status | null): void => {
     const update = next?.daemon?.update;
@@ -210,6 +226,7 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
     if (next) controller.accept(next);
     else controller.disconnect(controller.unreachable);
     offerUpdate(next);
+    void filedrop.sync(next).catch((error: unknown) => console.error(error));
 
     // The enrolment link is the one thing worth pushing at the user. Whichever
     // wave is waiting for it -- only one can be enrolling at a time, since the
@@ -250,5 +267,51 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
     }
     refresh(null);
     await Bun.sleep(2000);
+  }
+}
+
+export interface SendOptions {
+  socketPath?: string;
+  /** Files to send; none means "ask which", as the tray's own menu does. */
+  files: string[];
+  /** A device by name; none means "ask which". */
+  to?: string;
+}
+
+/**
+ * `wave send`, and what a file manager's "Send with wave" runs (#230). It is a
+ * short-lived process of the person's session: it asks the daemon who is in the
+ * wave, asks the person what is not given, sends, says how it went -- as a
+ * notification, because a context-menu entry has no terminal to print on --
+ * and exits 0 only if every file arrived.
+ */
+export async function runSend(options: SendOptions): Promise<number> {
+  setLocale(systemLocale());
+  const socketPath = options.socketPath ?? process.env.WAVE_SOCKET ?? defaultSocketPath();
+  const notifier = await createNotifier();
+  // Both: a script gets the words on its terminal, a file manager gets the banner.
+  const say = {
+    async show(title: string, body: string): Promise<void> {
+      console.error(`${title}: ${body}`);
+      await notifier?.show(title, body);
+    },
+  };
+  const attempt = await DaemonClient.open(socketPath);
+  if (!attempt.ok) {
+    await say.show(t().filedrop.titleFailed, attempt.reason === "denied" ? t().denied : t().noDaemon);
+    return 1;
+  }
+  try {
+    const response = await attempt.client.request({ command: "status" }, 5000);
+    const status = response.type === "status" ? response.status : null;
+    const service = new FiledropService({
+      status: () => status,
+      prompt: null,
+      notifier: say,
+      dialogs: createFileDialogs(process.platform, undefined, t().filedrop.cancel),
+    });
+    return (await service.send(options.files, options.to)) ? 0 : 1;
+  } finally {
+    attempt.client.close();
   }
 }

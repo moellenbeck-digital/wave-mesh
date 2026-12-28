@@ -69,6 +69,7 @@ const { values, positionals } = parseArgs({
     "no-dsm": { type: "boolean", default: false },
     binary: { type: "string" },
     "no-tray": { type: "boolean", default: false },
+    to: { type: "string" },
     json: { type: "boolean", default: false },
     "socket-user": { type: "string" },
     "auth-key": { type: "string", default: process.env.WAVE_AUTH_KEY ?? "" },
@@ -486,6 +487,12 @@ async function main(): Promise<number> {
     const { runTray } = await import("@wave/tray");
     await runTray({ socketPath: values.daemon });
     return 0;
+  }
+  // Filedrop (#230): `wave send [--to <device>] [file...]`. Without files or a
+  // device it asks, which is also how a file manager's context menu calls it.
+  if (command === "send") {
+    const { runSend } = await import("@wave/tray");
+    return await runSend({ socketPath: values.daemon, files: positionals.slice(1), to: values.to });
   }
   // Not for typing: DSM runs it as the package's page (packaging/dsm/ui/index.cgi),
   // once per request, and it speaks CGI on stdin and stdout.

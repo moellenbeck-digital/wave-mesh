@@ -91,6 +91,48 @@ const en = {
   promptInstall: "Install now",
   promptLater: "Later",
 
+  // ---- filedrop.ts (#230) ----
+  sendFile: "Send file…",
+  filedrop: {
+    cancel: "Cancel",
+    pickFileTitle: "Choose the file to send",
+    pickTargetTitle: "Send file",
+    pickTargetBody: (what: string) => `Which device should get ${what}?`,
+    offlineMark: "offline",
+    noTargets: "No other device is reachable in your waves, so there is nobody to send to.",
+    noDaemon: "wave is not running, so there is no wave to send through.",
+    incomingTitle: (from: string) => `File from ${from}`,
+    incomingBody: (name: string, size: string, from: string) =>
+      `${from} wants to send you ${name} (${size}). It would be saved in your Downloads folder.`,
+    accept: "Accept",
+    decline: "Decline",
+    sending: (what: string, to: string) => `Sending ${what} to ${to}…`,
+    sent: (what: string, to: string) => `${what} was sent to ${to}.`,
+    received: (name: string, from: string) => `${name} from ${from} is in your Downloads folder.`,
+    receiveFailed: (name: string, from: string) => `Receiving ${name} from ${from} failed.`,
+    receiveNoSpace: (name: string) => `There is not enough space in Downloads for ${name}.`,
+    titleOk: "wave: file sent",
+    titleReceived: "wave: file received",
+    titleFailed: "wave: file not sent",
+    files: (count: number) => `${count} files`,
+    failure: {
+      declined: (what: string, to: string) => `${to} declined ${what}.`,
+      timeout: (what: string, to: string) => `${to} did not answer in time, so ${what} counts as declined.`,
+      offline: (_what: string, to: string) => `${to} is offline.`,
+      unreachable: (_what: string, to: string) =>
+        `${to} cannot be reached: it is offline, or the access rules of the wave do not let you reach it.`,
+      noReceiver: (_what: string, to: string) =>
+        `${to} is online, but the wave tray is not running there, so nothing can receive the file.`,
+      unknownPeer: (_what: string, to: string) => `${to} does not know this device in its wave.`,
+      busy: (_what: string, to: string) => `${to} is receiving other files right now. Try again in a moment.`,
+      noSpace: (what: string, to: string) => `${to} has no room for ${what}.`,
+      notAFile: (what: string) => `${what} is not a file that can be sent.`,
+      changed: (what: string) => `${what} changed while it was being sent.`,
+      failed: (what: string, to: string, detail: string) =>
+        `Sending ${what} to ${to} failed${detail ? ` (${detail})` : ""}.`,
+    },
+  },
+
   // ---- backend.ts, window.ts, index.ts ----
   noTrayBackend: (platform: string) =>
     `wave has no tray backend for ${platform} yet. ` +
@@ -160,6 +202,49 @@ const de: typeof en = {
     "\n\nJetzt installieren? Die Tunnel sind für ein paar Sekunden weg, während der Dienst neu startet.",
   promptInstall: "Jetzt installieren",
   promptLater: "Später",
+
+  sendFile: "Datei senden…",
+  filedrop: {
+    cancel: "Abbrechen",
+    pickFileTitle: "Datei zum Senden wählen",
+    pickTargetTitle: "Datei senden",
+    pickTargetBody: (what: string) => `Welches Gerät soll ${what} bekommen?`,
+    offlineMark: "offline",
+    noTargets: "In deinen Waves ist kein anderes Gerät erreichbar, es gibt also niemanden zum Senden.",
+    noDaemon: "wave läuft nicht, es gibt also kein Wave zum Senden.",
+    incomingTitle: (from: string) => `Datei von ${from}`,
+    incomingBody: (name: string, size: string, from: string) =>
+      `${from} möchte dir ${name} (${size}) schicken. Sie würde in deinem Downloads-Ordner gespeichert.`,
+    accept: "Annehmen",
+    decline: "Ablehnen",
+    sending: (what: string, to: string) => `${what} wird an ${to} gesendet…`,
+    sent: (what: string, to: string) => `${what} wurde an ${to} gesendet.`,
+    received: (name: string, from: string) => `${name} von ${from} liegt in deinem Downloads-Ordner.`,
+    receiveFailed: (name: string, from: string) => `${name} von ${from} konnte nicht empfangen werden.`,
+    receiveNoSpace: (name: string) => `Im Downloads-Ordner ist nicht genug Platz für ${name}.`,
+    titleOk: "wave: Datei gesendet",
+    titleReceived: "wave: Datei erhalten",
+    titleFailed: "wave: Datei nicht gesendet",
+    files: (count: number) => `${count} Dateien`,
+    failure: {
+      declined: (what: string, to: string) => `${to} hat ${what} abgelehnt.`,
+      timeout: (what: string, to: string) =>
+        `${to} hat nicht rechtzeitig geantwortet, daher gilt ${what} als abgelehnt.`,
+      offline: (_what: string, to: string) => `${to} ist offline.`,
+      unreachable: (_what: string, to: string) =>
+        `${to} ist nicht erreichbar: offline, oder die Zugriffsregeln des Waves erlauben dir den Zugriff nicht.`,
+      noReceiver: (_what: string, to: string) =>
+        `${to} ist online, aber dort läuft das wave-Tray nicht, also kann niemand die Datei annehmen.`,
+      unknownPeer: (_what: string, to: string) => `${to} kennt dieses Gerät in seinem Wave nicht.`,
+      busy: (_what: string, to: string) =>
+        `${to} empfängt gerade andere Dateien. Versuche es gleich noch einmal.`,
+      noSpace: (what: string, to: string) => `${to} hat keinen Platz für ${what}.`,
+      notAFile: (what: string) => `${what} ist keine Datei, die sich senden lässt.`,
+      changed: (what: string) => `${what} hat sich während des Sendens geändert.`,
+      failed: (what: string, to: string, detail: string) =>
+        `${what} konnte nicht an ${to} gesendet werden${detail ? ` (${detail})` : ""}.`,
+    },
+  },
 
   noTrayBackend: (platform) =>
     `wave hat für ${platform} noch kein Tray-Symbol. ` +
