@@ -12,6 +12,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { DaemonClient, DEFAULT_SOCKET_PATH, VERSION } from "@wave/ipc";
 import type { UpdateChannel } from "@wave/proto";
+import { planFileManager, windowsVerb } from "./file-manager.ts";
 import { windowsInstallDir } from "./link-windows.ts";
 import { t } from "./messages.ts";
 import { defaultStatePath, updateUpdateSettings } from "./state.ts";
@@ -627,6 +628,71 @@ export function windowsGroupCommands(group: string, account: string | undefined)
 
 /** Everything the install would do, without doing any of it. */
 export function planInstall(options: InstallOptions = {}): InstallPlan {
+  const plan = planPlatform(options);
+  const platform = options.platform ?? process.platform;
+  // Only where the tray is set up: the entry sends, and the other end needs a
+  // tray to receive. `--no-tray` leaves everything of the desktop alone, and
+  // so does an install that knows no account to put it in.
+  if (!plan.tray || (platform !== "linux" && platform !== "darwin" && platform !== "win32")) return plan;
+
+  // "Send with wave" in the file manager (#230). Per-user files go where the
+  // install knows the account's home; the Windows verb is machine-wide.
+  const binary = options.binaryPath ?? defaultBinaryPath(platform);
+  const fm = planFileManager({
+    platform,
+    binary,
+    home: options.userHome,
+    // The console-less copy, which only exists where the tray is installed.
+    windowsRunner: platform === "win32" ? windowsTrayBinary(binary) : binary,
+  });
+  if (fm.files.length === 0 && fm.commands.length === 0) return plan;
+
+  // The install runs as root and creates these directories, which would then
+  // be root's inside the person's home. Every directory from the home down to
+  // the file, and the file, go back to the person.
+  const user = options.user;
+  const home = options.userHome;
+  const owned: string[] = [];
+  if (user && home && platform !== "win32") {
+    const group =
+      platform === "linux"
+        ? (primaryGroupOf(user, options.passwdPath ?? "/etc/passwd", options.groupPath ?? "/etc/group") ??
+          user)
+        : null;
+    const owner = group ? `${user}:${group}` : user;
+    const seen = new Set<string>();
+    for (const file of fm.files) {
+      let dir = dirname(file.path);
+      const chain = [file.path];
+      while (dir.startsWith(`${home}/`) && dir.length > home.length) {
+        chain.push(dir);
+        dir = dirname(dir);
+      }
+      for (const path of chain.reverse()) {
+        if (seen.has(path)) continue;
+        seen.add(path);
+        owned.push(path);
+      }
+    }
+    return {
+      ...plan,
+      files: [...plan.files, ...fm.files],
+      commands: [...plan.commands, ...fm.commands],
+      optional: [...(plan.optional ?? []), ...owned.map((path) => ["chown", owner, path])],
+      notes: [...plan.notes, ...fm.notes],
+    };
+  }
+  return {
+    ...plan,
+    files: [...plan.files, ...fm.files],
+    // After everything else: a failing registry write is worth saying, but the
+    // tunnel does not wait for the context menu.
+    optional: [...(plan.optional ?? []), ...fm.commands],
+    notes: [...plan.notes, ...fm.notes],
+  };
+}
+
+function planPlatform(options: InstallOptions): InstallPlan {
   const platform = options.platform ?? process.platform;
   const binary = options.binaryPath ?? defaultBinaryPath(platform);
   const user = options.user;
@@ -1318,6 +1384,8 @@ export async function uninstall(
     await run(["schtasks.exe", "/end", "/tn", WINDOWS_DAEMON_TASK]);
     await run(["schtasks.exe", "/delete", "/f", "/tn", WINDOWS_DAEMON_TASK]);
     await run(["schtasks.exe", "/delete", "/f", "/tn", WINDOWS_TRAY_TASK]);
+    // The Explorer entry (#230); a key that is not there is not worth a word.
+    for (const command of windowsVerb("").remove) await run(command);
     // Our entry and no other; the binary stays, but a PATH entry for a
     // directory nobody asked to keep is clutter that outlives the install.
     const dir = pathEntryFor(options.binaryPath ?? defaultBinaryPath(platform));
