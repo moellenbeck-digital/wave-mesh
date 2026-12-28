@@ -313,6 +313,23 @@ describe("the netmap under a policy", () => {
     expect(peersOf(await netmapOf(wave.nas))).toEqual(["connector", "laptop"]);
   });
 
+  test("a peer carries the member it belongs to, a tagged device does not (filedrop, #230)", async () => {
+    const wave = await home();
+    const [user] = await db.select().from(users).where(eq(users.email, "robin@example.com")).limit(1);
+    if (!user) throw new Error("no user");
+
+    const laptop = await netmapOf(wave.laptop);
+    expect(laptop.self.userId).toBe(user.id);
+    // Both are tagged, so each is its tags and not robin's.
+    expect(laptop.peers.map((peer) => peer.userId)).toEqual([undefined, undefined]);
+    expect(laptop.peers.every((peer) => !("userId" in peer))).toBe(true);
+
+    await setTags(db, wave.waveId, wave.nas, []);
+    const again = await netmapOf(wave.laptop);
+    expect(again.peers.find((peer) => peer.hostname === "nas")?.userId).toBe(user.id);
+    expect(again.peers.find((peer) => peer.hostname === "connector")?.userId).toBeUndefined();
+  });
+
   test("the connector does not see the NAS, and nothing reaches past what was granted", async () => {
     const wave = await home();
     await setPolicy(

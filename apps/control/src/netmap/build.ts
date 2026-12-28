@@ -51,7 +51,14 @@ const addressesOf = (node: NodeRow, services: ServiceRow[]): string[] => [
 const hybridPair = (a: NodeRow, b: NodeRow, enabled: boolean): boolean =>
   enabled && a.hybridHandshake === true && b.hybridHandshake === true;
 
-const toPeer = (node: NodeRow, wave: WaveRow, services: ServiceRow[] = [], hybrid = false): Peer => ({
+const toPeer = (
+  node: NodeRow,
+  wave: WaveRow,
+  services: ServiceRow[] = [],
+  hybrid = false,
+  /** Only for devices of the netmap's own wave: members of other waves stay unknown to each other. */
+  withOwner = false,
+): Peer => ({
   id: node.id as Peer["id"],
   nodeKey: node.nodeKey as Peer["nodeKey"],
   discoKey: node.discoKey as Peer["discoKey"],
@@ -68,6 +75,9 @@ const toPeer = (node: NodeRow, wave: WaveRow, services: ServiceRow[] = [], hybri
   // Only when true: absent is classical, and a wave of older clients keeps
   // signing exactly the netmap it did before D17.
   ...(hybrid ? { hybrid: true } : {}),
+  // Whose device it is, for filedrop (#230). Not for a tagged one: that is its
+  // tags and no longer its owner's, same as in the policy.
+  ...(withOwner && node.userId && node.tags.length === 0 ? { userId: node.userId } : {}),
 });
 
 /** The view of the wave as one node is allowed to see it. */
@@ -226,7 +236,7 @@ export async function buildNetmap(
     version,
     waveId: self.wave.id as Netmap["waveId"],
     self: {
-      ...toPeer(self.node, self.wave, allServices),
+      ...toPeer(self.node, self.wave, allServices, false, true),
       // The connector learns from its own netmap which addresses to put on its
       // interface; for every other node this is just its own two. All of them,
       // policy or not: a connector answers for every service it fronts,
@@ -234,7 +244,9 @@ export async function buildNetmap(
       addresses: addressesOf(self.node, allServices),
     },
     peers: [
-      ...peerRows.map((peer) => toPeer(peer, self.wave, services, hybridPair(self.node, peer, pqHandshake))),
+      ...peerRows.map((peer) =>
+        toPeer(peer, self.wave, services, hybridPair(self.node, peer, pqHandshake), true),
+      ),
       ...(sharedPeer ? [sharedPeer] : []),
       ...(linked?.peers ?? []),
     ],
