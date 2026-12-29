@@ -220,6 +220,7 @@ jobs:
           DIST_P12_PASSWORD: op://ru5ydmxogt5ckmkebfezdzh5fa/3hwohqqilniqu5o6al5no4mvga/uxrk3qxbh6txzghc6kkakhlxde
           APP_PROFILE_BASE64: op://ru5ydmxogt5ckmkebfezdzh5fa/3hwohqqilniqu5o6al5no4mvga/fdkocgfeirxykblaapjcecmwdm
           TUNNEL_PROFILE_BASE64: op://ru5ydmxogt5ckmkebfezdzh5fa/3hwohqqilniqu5o6al5no4mvga/amzfcfjxxyifehfsodmuxpnaxi
+          SHARE_PROFILE_BASE64: op://ru5ydmxogt5ckmkebfezdzh5fa/3hwohqqilniqu5o6al5no4mvga/v3uwu5o6dhj5fkrpg7qqojmyhi
 
       - name: Build, sign and upload
         id: upload
@@ -231,6 +232,7 @@ jobs:
           DIST_P12_PASSWORD: ${{ steps.secrets.outputs.DIST_P12_PASSWORD }}
           APP_PROFILE_BASE64: ${{ steps.secrets.outputs.APP_PROFILE_BASE64 }}
           TUNNEL_PROFILE_BASE64: ${{ steps.secrets.outputs.TUNNEL_PROFILE_BASE64 }}
+          SHARE_PROFILE_BASE64: ${{ steps.secrets.outputs.SHARE_PROFILE_BASE64 }}
           UPLOAD: ${{ inputs.upload && '1' || '0' }}
         run: |
           BUILD_NUMBER=$(node mobile/ios/next-build-number.mjs)
