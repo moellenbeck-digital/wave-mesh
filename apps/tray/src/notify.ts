@@ -1,4 +1,4 @@
-import { MACOS_ENV_HANDLER } from "./prompt.ts";
+import { MACOS_ENV_HANDLER, markHints } from "./prompt.ts";
 
 /**
  * A message that needs no answer: a file was sent, a file arrived, something
@@ -13,6 +13,7 @@ export interface Notifier {
   show(title: string, body: string): Promise<void>;
 }
 
+/** The icon beside it is osascript's own; only an app bundle could bring another. */
 export function macosNotificationArgv(): string[] {
   return [
     "osascript",
@@ -27,7 +28,10 @@ export function windowsNotificationArgv(): string[] {
   const script = [
     "Add-Type -AssemblyName System.Windows.Forms, System.Drawing",
     "$n = New-Object System.Windows.Forms.NotifyIcon",
-    "$n.Icon = [System.Drawing.SystemIcons]::Information",
+    // Out of wave.exe rather than a file of ours: `wave send` has exited, and
+    // cleaned up after itself, before this script gets that far.
+    "try { $n.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($env:WAVE_N_EXE) }",
+    "catch { $n.Icon = [System.Drawing.SystemIcons]::Information }",
     "$n.Visible = $true",
     "$n.BalloonTipTitle = $env:WAVE_N_TITLE",
     "$n.BalloonTipText = $env:WAVE_N_BODY",
@@ -44,7 +48,7 @@ async function runDetached(argv: string[], title: string, body: string): Promise
       stdout: "ignore",
       stderr: "ignore",
       windowsHide: true,
-      env: { ...process.env, WAVE_N_TITLE: title, WAVE_N_BODY: body },
+      env: { ...process.env, WAVE_N_TITLE: title, WAVE_N_BODY: body, WAVE_N_EXE: process.execPath },
     });
     // Not awaited on Windows: the balloon process sleeps by design.
     if (process.platform !== "win32") await proc.exited;
@@ -75,9 +79,10 @@ export async function createNotifier(platform: NodeJS.Platform = process.platfor
         expire: number,
       ): Promise<number>;
     };
+    const hints = markHints(dbus.Variant);
     return {
       async show(title, body) {
-        await notifications.Notify("wave", 0, "", title, body, [], {}, 10_000).catch(() => {});
+        await notifications.Notify("wave", 0, "", title, body, [], hints, 10_000).catch(() => {});
       },
     };
   } catch (error) {

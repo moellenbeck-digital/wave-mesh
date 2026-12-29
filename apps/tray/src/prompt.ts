@@ -125,6 +125,30 @@ export function writePromptIcon(dir: string): PromptIcon {
 
 let written: PromptIcon | null | undefined;
 
+/** The mark as the notification spec's image struct (iiibiiay): RGBA, not the ARGB of the tray icon. */
+export function notificationImage(
+  size = PROMPT_ICON_SIZE,
+): [number, number, number, boolean, number, number, Buffer] {
+  const { width, height, data } = markPixmap(BRAND_COLOUR, size);
+  const rgba = Buffer.alloc(data.length);
+  for (let i = 0; i < data.length; i += 4) {
+    rgba.set(data.subarray(i + 1, i + 4), i);
+    rgba[i + 3] = data[i] ?? 0;
+  }
+  return [width, height, width * 4, true, 8, 4, rgba];
+}
+
+/**
+ * The mark inside the notification itself. Omarchy's shell drops an app_icon
+ * that is a file and shows a letter instead (29.12.2026), and `wave send` is
+ * gone, its files with it, before a server gets round to reading one.
+ */
+export function markHints(
+  Variant: new (signature: string, value: unknown) => unknown,
+): Record<string, unknown> {
+  return { "image-data": new Variant("(iiibiiay)", notificationImage()) };
+}
+
 /**
  * Written once per tray, into a directory of its own: mkdtemp makes it 0700
  * with a name nobody could have planted a symlink under, which a fixed path in
@@ -328,6 +352,7 @@ export class NotificationPrompt implements UpdatePrompt {
   constructor(
     private readonly notifications: Notifications,
     private readonly icon: () => PromptIcon | null = promptIcon,
+    private readonly hints: Record<string, unknown> = {},
   ) {
     notifications.on("ActionInvoked", (id, action) =>
       this.settle(id, action === "install" || action === "default"),
@@ -360,7 +385,7 @@ export class NotificationPrompt implements UpdatePrompt {
         // The keys are identifiers the server hands back; only the labels
         // beside them are for a person, and so in their language.
         ["default", buttonsOf(text).install, "install", buttonsOf(text).install],
-        {},
+        this.hints,
         text.timeoutMs ?? 0,
       );
       const answer = new Promise<boolean>((resolve) => this.waiting.set(id, resolve));
@@ -398,6 +423,8 @@ export async function createUpdatePrompt(
       );
       return new NotificationPrompt(
         proxy.getInterface("org.freedesktop.Notifications") as unknown as Notifications,
+        promptIcon,
+        markHints(dbus.Variant),
       );
     } catch (error) {
       // No notification server: the tooltip and the menu still say it.

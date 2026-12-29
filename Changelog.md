@@ -10,6 +10,7 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 - **Linux: wave sagt, wenn deine Firewall den Dateiempfang blockt.** Lässt ufw oder firewalld keine Dateien von anderen Geräten durch, steht im Tray-Menü „Dateiempfang blockiert…“. Ein Klick zeigt den Befehl, der sie nur aus deinen Waves durchlässt.
 - **Verständlichere Meldung beim Senden.** Ist ein Gerät nicht erreichbar, nennt wave jetzt auch dessen Firewall als möglichen Grund.
+- **Benachrichtigungen zeigen das wavemesh-Zeichen**, unter Linux und Windows, statt eines Buchstabens oder eines Systemsymbols.
 
 ---
 

@@ -3,10 +3,12 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UpdateStatus } from "@wave/ipc";
+import { BRAND_COLOUR } from "../src/icon.ts";
 import {
   macosDialog,
   NotificationPrompt,
   type Notifications,
+  notificationImage,
   parseMacosAnswer,
   parseWindowsAnswer,
   promptEnv,
@@ -118,6 +120,17 @@ describe("the dialogs on macOS and Windows", () => {
 });
 
 describe("the notification on Linux", () => {
+  test("carries the mark itself, as RGBA", () => {
+    const [width, height, stride, alpha, bits, channels, data] = notificationImage();
+    expect([stride, alpha, bits, channels]).toEqual([width * 4, true, 8, 4]);
+    expect(data.length).toBe(stride * height);
+    // A corner is outside the disc; left of the mark, inside it, is the brand colour.
+    expect(data[3]).toBe(0);
+    const at = (height >> 2) * stride + (width >> 2) * 4;
+    expect(`#${data.subarray(at, at + 3).toString("hex")}`).toBe(BRAND_COLOUR.toLowerCase());
+    expect(data[at + 3]).toBe(255);
+  });
+
   /** A notification server that remembers what it was asked and answers on cue. */
   function fakeServer() {
     const listeners: Record<string, (id: number, value: never) => void> = {};
