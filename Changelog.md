@@ -8,6 +8,23 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.25.0 (29.12.2026)
+
+### Neue Funktionen (gegenüber v0.24.3)
+
+- **Dateien an ein anderes Gerät senden (Filedrop).** Eine Datei geht über wave direkt von einem Gerät an ein anderes in deinen Waves: im Tray-Menü über „Datei senden…“, im Datei-Manager per Rechtsklick „Mit wave senden“ (Finder, Windows-Explorer, Dolphin, Nautilus, Nemo, Caja) oder mit `wave send`. Auf dem Telefon steht wavemesh im Teilen-Dialog, sobald die installierte App-Version Filedrop enthält.
+  - Gehört das Zielgerät demselben Benutzer, landet die Datei ohne Nachfrage im Downloads-Ordner. Ein anderer Benutzer wird gefragt und hat 60 Sekunden Zeit; ohne Antwort gilt die Datei als abgelehnt, und der Absender sieht das.
+  - Gesendet werden kann an jedes Gerät, das die Zugriffsregeln des Waves erreichen lassen, ohne eigene Freigabe. Ist das Ziel offline, bekommt der Absender eine Meldung; eine spätere Zustellung gibt es nicht.
+  - Eine vorhandene Datei wird nie überschrieben, und es gibt keine Größengrenze. Empfangen kann ein Gerät, auf dem das Tray läuft; Telefone senden nur.
+- **Erst den Wave wählen, dann das Gerät.** Bist du in mehreren Waves, wählst du beim Senden oben den Wave und darunter eines seiner Geräte. Das Fenster sieht aus wie das Hauptfenster. Kann es sich unter macOS oder Windows nicht öffnen, erscheint stattdessen eine einfache Liste aller Geräte.
+
+### Verbesserungen (gegenüber v0.25.0-develop.2)
+
+- **Linux: „Datei senden…“ braucht kein zenity oder kdialog mehr.** Ab GTK 4.10 zeichnet wave die Dialoge selbst. Fehlte beides, passierte beim Klick bisher nichts; ist gar kein Dialog möglich, sagt wave das jetzt.
+- **„Datei senden…“ steht im Tray-Menü oben**, direkt über „Einstellungen“.
+
+---
+
 ## 🔬 Development v0.25.0-develop.2 (29.12.2026)
 
 Keine Änderungen für Anwender gegenüber v0.25.0-develop.1.
