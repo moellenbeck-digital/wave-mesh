@@ -71,6 +71,11 @@ profile share "$SHARE_PROFILE_BASE64"; share_profile=$profile_name
 
 xcodegen generate --quiet
 
+# The app's version is the release's (package.json, pre-release suffix cut:
+# Apple takes only X.Y.Z); the build number is separate.
+marketing_version=$(node marketing-version.mjs)
+echo "version $marketing_version, build $BUILD_NUMBER"
+
 xcodebuild -project Wave.xcodeproj -scheme Wave -configuration Release \
   -destination 'generic/platform=iOS' \
   -derivedDataPath "$work/dd" -archivePath "$work/wave-mesh.xcarchive" \
@@ -78,8 +83,12 @@ xcodebuild -project Wave.xcodeproj -scheme Wave -configuration Release \
   OTHER_CODE_SIGN_FLAGS="--keychain $keychain" \
   WAVE_APP_PROFILE="$app_profile" WAVE_TUNNEL_PROFILE="$tunnel_profile" \
   WAVE_SHARE_PROFILE="$share_profile" \
-  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+  MARKETING_VERSION="$marketing_version" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   -quiet archive
+
+# What goes to the store carries the release's version in the app and in both
+# extensions; otherwise stop before anything is uploaded.
+./check-version.sh "$work"/wave-mesh.xcarchive/Products/Applications/*.app
 
 destination=upload
 [[ "${UPLOAD:-1}" == 0 ]] && destination=export
@@ -108,4 +117,4 @@ xcodebuild -exportArchive -archivePath "$work/wave-mesh.xcarchive" \
   -exportOptionsPlist "$work/export.plist" -exportPath "$out" \
   -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" \
   -authenticationKeyIssuerID "$ASC_ISSUER_ID" -quiet
-echo "build $BUILD_NUMBER: $destination done"
+echo "version $marketing_version, build $BUILD_NUMBER: $destination done"
