@@ -14,7 +14,7 @@ import {
   sendFile,
   sendTargets,
 } from "@wave/ipc";
-import type { FileDialogs } from "./filedrop-dialogs.ts";
+import type { FileDialogs, TargetWave } from "./filedrop-dialogs.ts";
 import { t } from "./messages.ts";
 import type { Notifier } from "./notify.ts";
 import type { UpdatePrompt } from "./prompt.ts";
@@ -169,17 +169,13 @@ export class FiledropService {
       return false;
     }
 
-    let chosen = files;
-    if (chosen.length === 0) {
-      // No dialog at all is not the same as a cancelled one: there is nothing
-      // to ask with, so say so instead of ending in silence (the symptom on a
-      // desktop with neither GTK nor zenity/kdialog).
-      if (!this.deps.dialogs) {
-        await say(words.titleFailed, words.noDialog);
-        return false;
-      }
-      chosen = (await this.deps.dialogs.pickFiles(words.pickFileTitle)) ?? [];
+    // No dialog at all is not a cancelled one: nobody was asked, so say so.
+    if (!this.deps.dialogs && (files.length === 0 || !toName)) {
+      await say(words.titleFailed, words.noDialog);
+      return false;
     }
+    let chosen = files;
+    if (chosen.length === 0) chosen = (await this.deps.dialogs?.pickFiles(words.pickFileTitle)) ?? [];
     if (chosen.length === 0) return false;
     const what = chosen.length === 1 ? basename(chosen[0] ?? "") : words.files(chosen.length);
 
@@ -192,6 +188,7 @@ export class FiledropService {
         words.pickTargetTitle,
         words.pickTargetBody(what),
         targets.map((candidate) => targetLabel(candidate, several)),
+        targetWaves(targets),
       );
       target = index === null || index === undefined ? undefined : targets[index];
     }
@@ -210,6 +207,17 @@ export class FiledropService {
     }
     return allSent;
   }
+}
+
+/** The targets by wave, waves by name, devices in the order they came (online first). */
+export function targetWaves(targets: SendTarget[]): TargetWave[] {
+  const waves = new Map<string, TargetWave>();
+  targets.forEach((target, index) => {
+    const wave = waves.get(target.profileId) ?? { name: target.waveLabel, devices: [] };
+    wave.devices.push({ index, label: targetLabel(target, false) });
+    waves.set(target.profileId, wave);
+  });
+  return [...waves.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** A device by the name it is listed under: its host name or its full wave name, any case. */

@@ -1,33 +1,46 @@
 import { CString, dlopen, FFIType, JSCallback, type Pointer, ptr } from "bun:ffi";
-import { type FileDialogs, uniqueLabels } from "./filedrop-dialogs.ts";
-import { cstr, glib, gobject, gtk, pumpEvents } from "./gtk.ts";
+import { type FileDialogs, type TargetWave, uniqueLabels } from "./filedrop-dialogs.ts";
+import {
+  connect,
+  connectKey,
+  cstr,
+  ELLIPSIZE_MIDDLE,
+  glib,
+  gobject,
+  gtk,
+  KEY_ESCAPE,
+  need,
+  ORIENTATION,
+  POLICY,
+  pumpEvents,
+} from "./gtk.ts";
+import { addManagementStyle } from "./management-style-gtk.ts";
 
 /**
  * The "Send file…" dialogs drawn with GTK itself, not a child process (#230).
  *
- * The tray already binds libgtk-4 for its window, and GTK ≥ 4.10 ships
- * GtkFileDialog and GtkAlertDialog -- both of which go through
- * xdg-desktop-portal on wlroots. So on a GTK desktop (Omarchy included) the
- * file picker needs no zenity or kdialog, and it is the compositor's own
- * native dialog rather than something we draw. Where GTK is older than 4.10 or
- * cannot reach a display, the symbols are absent or init fails, and
- * {@link createGtkFileDialogs} returns null so the zenity/kdialog path still
- * applies (see filedrop-dialogs.ts).
+ * The tray already binds libgtk-4 for its window, so neither zenity nor kdialog
+ * is needed: the file comes from GtkFileDialog (GTK 4.10, through
+ * xdg-desktop-portal where there is one), the device from a small window with a
+ * list. Not from GtkAlertDialog: that puts one button per device side by side,
+ * and with 29 devices the window outgrew what the GPU takes as a surface.
  *
- * The two rules from gtk.ts hold here too: GTK is called from one thread and
- * its main loop is stepped by hand. These dialogs are asynchronous
- * (GAsyncReadyCallback), so {@link runDialog} pumps the loop until the callback
- * fires -- which also makes this work in the short-lived `wave send` process,
- * where nothing else is pumping.
+ * Where GTK is older or cannot reach a display, {@link createGtkFileDialogs}
+ * returns null and zenity/kdialog still apply (see filedrop-dialogs.ts).
+ *
+ * Both dialogs pump the main loop themselves while they stand, because in the
+ * short-lived `wave send` process nothing else does.
  */
 
-const { ptr: P, i32, u32, void: V } = FFIType;
+const { ptr: P, u32, bool, void: V } = FFIType;
+
+const PUMP_INTERVAL_MS = 16;
+/** What fits the picker's width. */
+const MAX_CHARS = 40;
 
 /**
- * GtkFileDialog and GtkAlertDialog live in the same shared object as the rest
- * of GTK, but only from 4.10. Loaded on its own, and tolerant of failure, so a
- * missing symbol degrades to the zenity fallback instead of breaking the whole
- * tray the way an added symbol in gtk.ts's main dlopen would.
+ * GtkFileDialog exists only from GTK 4.10. Loaded on its own, so a missing
+ * symbol means the zenity fallback and not a tray without any window.
  */
 const dialogs = (() => {
   try {
@@ -37,14 +50,8 @@ const dialogs = (() => {
       gtk_file_dialog_open_multiple: { args: [P, P, P, P, P], returns: V },
       gtk_file_dialog_open_multiple_finish: { args: [P, P, P], returns: P },
 
-      gtk_alert_dialog_new: { args: [P], returns: P },
-      gtk_alert_dialog_set_message: { args: [P, P], returns: V },
-      gtk_alert_dialog_set_detail: { args: [P, P], returns: V },
-      gtk_alert_dialog_set_buttons: { args: [P, P], returns: V },
-      gtk_alert_dialog_set_cancel_button: { args: [P, i32], returns: V },
-      gtk_alert_dialog_set_default_button: { args: [P, i32], returns: V },
-      gtk_alert_dialog_choose: { args: [P, P, P, P, P], returns: V },
-      gtk_alert_dialog_choose_finish: { args: [P, P, P], returns: i32 },
+      gtk_list_box_set_activate_on_single_click: { args: [P, bool], returns: V },
+      gtk_window_set_resizable: { args: [P, bool], returns: V },
     });
   } catch {
     return null;
@@ -71,9 +78,9 @@ function ready(): boolean {
   if (!dialogs || !gio) return false;
   if (initialized === null) {
     try {
-      // Same app_id as the tray window, set before init in case this runs
-      // first (it does in `wave send`, where there is no window).
-      glib.symbols.g_set_prgname(cstr("wave-tray"));
+      // The app_id of the management window, which lives in the same process
+      // and is realised later: another name here would rename that one too.
+      glib.symbols.g_set_prgname(cstr("wavemesh"));
       initialized = gtk.symbols.gtk_init_check();
     } catch {
       initialized = false;
@@ -114,7 +121,7 @@ function runDialog<T>(
       clearInterval(timer);
       callback.close();
       resolve(value);
-    }, 16);
+    }, PUMP_INTERVAL_MS);
   });
 }
 
@@ -144,20 +151,178 @@ function filesFrom(dialog: Pointer, result: Pointer): string[] {
   return out;
 }
 
+function textLabel(text: string): Pointer {
+  // Plain text, never markup: device names come from other people's machines.
+  const label = need(gtk.symbols.gtk_label_new(cstr(text)), "label");
+  gtk.symbols.gtk_label_set_xalign(label, 0);
+  gtk.symbols.gtk_label_set_ellipsize(label, ELLIPSIZE_MIDDLE);
+  // An ellipsized label still asks for its whole text as natural width, and a
+  // window of fixed size is as wide as what it holds asks for.
+  gtk.symbols.gtk_label_set_max_width_chars(label, MAX_CHARS);
+  return label;
+}
+
+const addClass = (widget: Pointer, name: string) => gtk.symbols.gtk_widget_add_css_class(widget, cstr(name));
+
+function pad(widget: Pointer, size: number): void {
+  gtk.symbols.gtk_widget_set_margin_top(widget, size);
+  gtk.symbols.gtk_widget_set_margin_bottom(widget, size);
+  gtk.symbols.gtk_widget_set_margin_start(widget, size);
+  gtk.symbols.gtk_widget_set_margin_end(widget, size);
+}
+
+/** A drop-down does not ellipsize: a long name would widen the whole window. */
+function shorten(text: string): string {
+  const chars = [...text];
+  const half = Math.floor((MAX_CHARS - 1) / 2);
+  return chars.length <= MAX_CHARS ? text : `${chars.slice(0, half).join("")}…${chars.slice(-half).join("")}`;
+}
+
+/** A drop-down of these texts. GTK copies them, so they need to live only for the call. */
+function dropDown(texts: string[]): Pointer {
+  const buffers = texts.map(cstr);
+  const strv = new BigUint64Array([...buffers.map((buffer) => BigInt(ptr(buffer))), 0n]);
+  return need(gtk.symbols.gtk_drop_down_new_from_strings(ptr(strv)), "wave drop-down");
+}
+
 /**
- * Sets the alert dialog's buttons from a NULL-terminated char* array. GTK
- * copies the strv on set (it is a G_TYPE_STRV property), so the backing buffers
- * only have to outlive this synchronous call.
+ * The wave in a drop-down, its devices in a scrolling list below; with a single
+ * wave there is nothing to choose and only the list. Null for Cancel, Escape
+ * and a closed window.
  */
-function setButtons(dialog: Pointer, labels: string[]): void {
-  const bufs = labels.map((label) => cstr(label));
-  const array = new BigUint64Array(labels.length + 1);
-  for (let i = 0; i < bufs.length; i++) {
-    const buf = bufs[i];
-    if (buf) array[i] = BigInt(ptr(buf));
-  }
-  array[labels.length] = 0n;
-  dialogs?.symbols.gtk_alert_dialog_set_buttons(dialog, ptr(array));
+function pickDevice(
+  title: string,
+  body: string,
+  waves: TargetWave[],
+  cancel: string,
+): Promise<number | null> {
+  return new Promise((resolve) => {
+    // undefined while the question stands. The handlers only record the answer:
+    // the window and its callbacks go in the timer below, once GTK has returned
+    // from the signal it was delivering.
+    let answer: number | null | undefined;
+    let destroyed = false;
+
+    // The look of the main window, from the same stylesheet.
+    const removeStyle = addManagementStyle();
+    const window = need(gtk.symbols.gtk_window_new(), "device picker");
+    addClass(window, "wave-management");
+    gtk.symbols.gtk_window_set_title(window, cstr(title));
+    // Fixed size is what makes a tiling compositor float it, like any dialog.
+    dialogs?.symbols.gtk_window_set_resizable(window, false);
+
+    const root = need(gtk.symbols.gtk_box_new(ORIENTATION.vertical, 12), "box");
+    pad(root, 24);
+    gtk.symbols.gtk_widget_set_size_request(root, 432, 492);
+    gtk.symbols.gtk_window_set_child(window, root);
+    const heading = textLabel(title);
+    addClass(heading, "heading");
+    gtk.symbols.gtk_box_append(root, heading);
+    gtk.symbols.gtk_box_append(root, textLabel(body));
+
+    const waveChoice =
+      waves.length > 1 ? dropDown(uniqueLabels(waves.map((wave) => shorten(wave.name)))) : null;
+    if (waveChoice) {
+      const line = need(gtk.symbols.gtk_box_new(ORIENTATION.horizontal, 12), "box");
+      const label = textLabel("Wave");
+      gtk.symbols.gtk_label_set_mnemonic_widget(label, waveChoice);
+      gtk.symbols.gtk_widget_set_hexpand(waveChoice, true);
+      gtk.symbols.gtk_box_append(line, label);
+      gtk.symbols.gtk_box_append(line, waveChoice);
+      gtk.symbols.gtk_box_append(root, line);
+    }
+
+    const list = need(gtk.symbols.gtk_list_box_new(), "device list");
+    // A single click only selects: it must not be enough to send a file.
+    dialogs?.symbols.gtk_list_box_set_activate_on_single_click(list, false);
+    // Every wave's rows are in the list from the start and only the chosen
+    // wave's are visible, so changing it destroys no widget inside a signal.
+    const rows = waves.flatMap((wave, waveIndex) => {
+      const names = uniqueLabels(wave.devices.map((device) => device.label));
+      return wave.devices.map((device, i) => {
+        const widget = need(gtk.symbols.gtk_list_box_row_new(), "list row");
+        const label = textLabel(names[i] ?? device.label);
+        gtk.symbols.gtk_list_box_row_set_child(widget, label);
+        gtk.symbols.gtk_list_box_append(list, widget);
+        return { widget, waveIndex, target: device.index };
+      });
+    });
+    let shownWave = -1;
+    const showWave = (waveIndex: number) => {
+      shownWave = waveIndex;
+      for (const row of rows) gtk.symbols.gtk_widget_set_visible(row.widget, row.waveIndex === waveIndex);
+      const first = rows.find((row) => row.waveIndex === waveIndex);
+      if (!first) return;
+      // Selected, so nothing of the previous wave stays chosen out of sight;
+      // focused, so the list scrolls to it and Enter sends.
+      gtk.symbols.gtk_list_box_select_row(list, first.widget);
+      gtk.symbols.gtk_widget_grab_focus(first.widget);
+    };
+    const scroller = need(gtk.symbols.gtk_scrolled_window_new(), "scroller");
+    gtk.symbols.gtk_scrolled_window_set_policy(scroller, POLICY.never, POLICY.automatic);
+    gtk.symbols.gtk_widget_set_vexpand(scroller, true);
+    gtk.symbols.gtk_scrolled_window_set_child(scroller, list);
+    gtk.symbols.gtk_box_append(root, scroller);
+
+    const buttons = need(gtk.symbols.gtk_box_new(ORIENTATION.horizontal, 12), "box");
+    gtk.symbols.gtk_box_append(root, buttons);
+    const button = (text: string): Pointer => {
+      const widget = need(gtk.symbols.gtk_button_new(), "button");
+      gtk.symbols.gtk_button_set_label(widget, cstr(text));
+      gtk.symbols.gtk_widget_set_hexpand(widget, true);
+      gtk.symbols.gtk_box_append(buttons, widget);
+      return widget;
+    };
+    const no = button(cancel);
+    const yes = button(title);
+    addClass(yes, "primary");
+
+    const choose = () => {
+      const row = gtk.symbols.gtk_list_box_get_selected_row(list);
+      if (!row || answer !== undefined) return;
+      answer = rows[gtk.symbols.gtk_list_box_row_get_index(row)]?.target;
+    };
+    const dismiss = () => {
+      if (answer === undefined) answer = null;
+    };
+    const keys = need(gtk.symbols.gtk_event_controller_key_new(), "keyboard controller");
+    gtk.symbols.gtk_widget_add_controller(window, keys);
+    const callbacks = [
+      // Enter or a double click.
+      connect(list, "row-activated", 3, choose),
+      connect(yes, "clicked", 2, choose),
+      connect(no, "clicked", 2, dismiss),
+      connectKey(keys, (key) => {
+        if (key !== KEY_ESCAPE) return false;
+        dismiss();
+        return true;
+      }),
+      connect(window, "destroy", 2, () => {
+        destroyed = true;
+        dismiss();
+      }),
+    ];
+
+    showWave(0);
+    gtk.symbols.gtk_window_present(window);
+
+    const timer = setInterval(() => {
+      pumpEvents();
+      if (answer === undefined) {
+        // Read here rather than on notify::selected: that fires while the
+        // drop-down is still closing, and it would take the focus back.
+        const chosen = waveChoice ? gtk.symbols.gtk_drop_down_get_selected(waveChoice) : 0;
+        if (chosen !== shownWave && chosen < waves.length) showWave(chosen);
+        return;
+      }
+      clearInterval(timer);
+      if (!destroyed) gtk.symbols.gtk_window_destroy(window);
+      removeStyle();
+      pumpEvents();
+      for (const callback of callbacks) callback.close();
+      resolve(answer);
+    }, PUMP_INTERVAL_MS);
+  });
 }
 
 /**
@@ -179,27 +344,6 @@ export function createGtkFileDialogs(cancel = "Cancel"): FileDialogs | null {
       gobject.symbols.g_object_unref(dialog);
       return chosen;
     },
-    async pickTarget(title, body, labels) {
-      const shown = uniqueLabels(labels);
-      const dialog = dialogs.symbols.gtk_alert_dialog_new(null);
-      if (!dialog) return null;
-      // The device buttons, then Cancel as the last one. A dismissed dialog
-      // (Escape, click away) reports the cancel button's index.
-      const buttons = [...shown, cancel];
-      const cancelIndex = buttons.length - 1;
-      dialogs.symbols.gtk_alert_dialog_set_message(dialog, cstr(title));
-      dialogs.symbols.gtk_alert_dialog_set_detail(dialog, cstr(body));
-      setButtons(dialog as Pointer, buttons);
-      dialogs.symbols.gtk_alert_dialog_set_cancel_button(dialog, cancelIndex);
-      dialogs.symbols.gtk_alert_dialog_set_default_button(dialog, 0);
-      const index = await runDialog<number>(
-        (callback) => dialogs.symbols.gtk_alert_dialog_choose(dialog, null, null, callback, null),
-        (result) => dialogs.symbols.gtk_alert_dialog_choose_finish(dialog, result, null),
-        cancelIndex,
-      );
-      gobject.symbols.g_object_unref(dialog);
-      // The cancel button or an error (-1) is "no device chosen".
-      return index < 0 || index >= shown.length ? null : index;
-    },
+    pickTarget: (title, body, _labels, waves) => pickDevice(title, body, waves, cancel),
   };
 }

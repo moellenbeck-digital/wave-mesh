@@ -1,13 +1,10 @@
 import { CString, type JSCallback, type Pointer, ptr } from "bun:ffi";
 import {
   ALIGN,
-  CSS_PRIORITY,
   connect,
   connectKey,
   cstr,
-  gdk,
   glib,
-  gobject,
   gtk,
   KEY_ESCAPE,
   need,
@@ -19,37 +16,10 @@ import {
 import type { ManagementController } from "./management.ts";
 import { type DesktopControl, DesktopManagement, SIDEBAR } from "./management-desktop.ts";
 import { managementWords } from "./management-messages.ts";
+import { addManagementStyle } from "./management-style-gtk.ts";
 import type { ManagementWindow } from "./management-window.ts";
-import { DARK, PRODUCT } from "./product-colors.ts";
+import { PRODUCT } from "./product-colors.ts";
 
-// Scoped: GTK providers are display-global; legacy cards and unrelated windows
-// must not inherit management styling. Native focus and selection remain intact.
-const CSS = `
-window.wave-management { background: ${DARK.background}; color: ${DARK.text}; font-size: 14px; }
-.wave-management label { color: ${DARK.text}; }
-.wave-management .sidebar { background: ${DARK.sidebar}; padding: 20px 14px; }
-.wave-management .brand { font-size: 25px; font-weight: 600; margin-bottom: 22px; }
-.wave-management .heading { font-size: 21px; font-weight: 600; margin-top: 8px; margin-bottom: 4px; }
-.wave-management .muted { color: ${DARK.muted}; font-size: 12px; }
-.wave-management button { background: ${DARK.raised}; color: ${DARK.text}; border: 1px solid transparent; box-shadow: none; padding: 7px 12px; border-radius: 7px; }
-.wave-management button:hover { border-color: ${DARK.muted}; }
-.wave-management button:checked { background: ${DARK.selection}; color: ${DARK.onSelection}; }
-.wave-management button:checked label { color: ${DARK.onSelection}; }
-.wave-management button.primary { background: ${DARK.actionFill}; color: ${DARK.onAction}; }
-.wave-management button.danger { color: ${DARK.danger}; }
-.wave-management button:disabled { opacity: 0.45; }
-.wave-management button:focus-visible, .wave-management entry:focus-within, .wave-management row:focus-visible { outline: 2px solid ${DARK.accent}; outline-offset: 2px; }
-.wave-management entry, .wave-management dropdown > button { background: ${DARK.surface}; color: ${DARK.text}; border: 1px solid ${DARK.border}; }
-.wave-management entry { padding: 7px; border-radius: 7px; }
-.wave-management list { background: ${DARK.background}; color: ${DARK.text}; }
-.wave-management list row { padding: 12px; border-bottom: 1px solid ${DARK.raised}; }
-.wave-management list row:selected { background: ${DARK.selection}; color: ${DARK.onSelection}; }
-.wave-management list row:selected label { color: ${DARK.onSelection}; }
-.wave-management checkbutton { color: ${DARK.text}; }
-.wave-management .sidebar button { background: transparent; }
-.wave-management .sidebar button:checked { background: ${DARK.selection}; }
-.wave-management .result { color: ${DARK.accent}; }
-`;
 /** Controls GTK places in its fixed header or replaces with its own title label. */
 const HEADER = new Set([
   "wave-label",
@@ -105,7 +75,7 @@ export class GtkManagementWindow implements ManagementWindow {
   private readonly result: Pointer;
   private readonly title: Pointer;
   private readonly callbacks: JSCallback[] = [];
-  private readonly provider: Pointer;
+  private readonly removeStyle: () => void;
   private readonly pump: ReturnType<typeof setInterval>;
   private copiedUntil = 0;
   private copiedTimer?: ReturnType<typeof setTimeout>;
@@ -141,13 +111,7 @@ export class GtkManagementWindow implements ManagementWindow {
     gtk.symbols.gtk_window_set_default_size(this.window, 1040, 700);
     gtk.symbols.gtk_widget_set_size_request(this.window, 780, 480);
     gtk.symbols.gtk_window_set_hide_on_close(this.window, true);
-    this.provider = need(gtk.symbols.gtk_css_provider_new(), "style provider");
-    gtk.symbols.gtk_css_provider_load_from_data(this.provider, cstr(CSS), -1);
-    gtk.symbols.gtk_style_context_add_provider_for_display(
-      gdk.symbols.gdk_display_get_default(),
-      this.provider,
-      CSS_PRIORITY,
-    );
+    this.removeStyle = addManagementStyle();
     const root = box(false, 0);
     gtk.symbols.gtk_window_set_child(this.window, root);
     const sidebar = box();
@@ -498,10 +462,6 @@ export class GtkManagementWindow implements ManagementWindow {
     for (const region of [this.sidebar, this.header, this.body])
       for (const w of region.widgets.values()) for (const cb of w.callbacks) cb.close();
     for (const cb of this.callbacks) cb.close();
-    gtk.symbols.gtk_style_context_remove_provider_for_display(
-      gdk.symbols.gdk_display_get_default(),
-      this.provider,
-    );
-    gobject.symbols.g_object_unref(this.provider);
+    this.removeStyle();
   }
 }

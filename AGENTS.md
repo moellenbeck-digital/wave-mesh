@@ -1526,6 +1526,14 @@ Status des Daemons. Ohne laufendes Tray gibt es keinen Empfänger (der Absender 
 Empfänger“). Mehrere Benutzer an einer Maschine teilen sich den Port: der erste gewinnt. Kann die
 Abfrage nicht gezeigt werden (kein Benachrichtigungsdienst), gilt sie als abgelehnt.
 
+**Die Dialoge des Absenders.** Unter Linux zeichnet sie GTK selbst
+(`filedrop-dialogs-gtk.ts`, ab GTK 4.10): die Datei über `GtkFileDialog`, danach ein kleines Fenster
+mit Wave-Dropdown und der Geräteliste dieses Waves, im Stil des Hauptfensters
+(`management-style-gtk.ts`). zenity/kdialog sind nur der Rückfall. **Kein `GtkAlertDialog`**: er legt
+je Gerät einen Button nebeneinander, mit 29 Geräten wurde das Fenster breiter, als sich zeichnen
+lässt (Absturz bzw. unsichtbar, 29.12.2026), und sein Konstruktor ist variadisch, was `bun:ffi` nicht
+aufrufen kann. macOS, Windows und der Rückfall zeigen eine flache Liste mit dem Wave in Klammern.
+
 **Telefone senden nur.** iOS: Share Extension `WaveShare` (`org.wavemesh.app.share`, braucht ein
 App-ID und ein Profil im Apple-Developer-Konto, siehe `mobile/ios/upload.sh`), Geräte aus dem
 zuletzt gespeicherten Status der App. Android: `ShareActivity`, der Socket wird wie bei „Verbindung

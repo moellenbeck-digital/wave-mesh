@@ -20,11 +20,22 @@ export interface DialogCommand {
   env: Record<string, string>;
 }
 
+/** One wave of the device question: its name, and which of the labels are in it. */
+export interface TargetWave {
+  name: string;
+  /** Per device its index into the labels, and what to call it once the wave is known. */
+  devices: { index: number; label: string }[];
+}
+
 export interface FileDialogs {
   /** The files the person chose; empty when they cancelled. */
   pickFiles(title: string): Promise<string[]>;
-  /** The index of the chosen label, or null when they cancelled. */
-  pickTarget(title: string, body: string, labels: string[]): Promise<number | null>;
+  /**
+   * The index of the chosen label, or null when they cancelled. A dialog that
+   * can ask for the wave first uses `waves`; the child-process ones only know a
+   * flat list and show the labels, which name the wave themselves.
+   */
+  pickTarget(title: string, body: string, labels: string[], waves: TargetWave[]): Promise<number | null>;
 }
 
 /** Looks a program up on the PATH, null if it is not there. */

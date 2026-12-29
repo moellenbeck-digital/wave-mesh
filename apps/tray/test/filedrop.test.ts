@@ -3,7 +3,14 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { profileStatusFromSnapshot, type Status, sendFile } from "@wave/ipc";
-import { FiledropService, failureText, findTarget, formatSize, targetLabel } from "../src/filedrop.ts";
+import {
+  FiledropService,
+  failureText,
+  findTarget,
+  formatSize,
+  targetLabel,
+  targetWaves,
+} from "../src/filedrop.ts";
 import {
   type FileDialogs,
   parsePickedFiles,
@@ -390,6 +397,36 @@ describe("the service, end to end on loopback", () => {
     await t.service.receiver.close();
   });
 
+  test("the device question groups by wave, and an answer still means the same device", () => {
+    const target = (profileId: string, waveLabel: string, hostname: string, online = true) => ({
+      profileId,
+      waveLabel,
+      hostname,
+      dnsName: `${hostname}.${waveLabel}`,
+      address: "10.64.0.1",
+      online,
+      sameUser: true,
+    });
+    // Two enrolments may share a name; the profile is what tells them apart.
+    const waves = targetWaves([
+      target("p2", "work", "nas"),
+      target("p1", "home", "nas"),
+      target("p3", "work", "pi"),
+      target("p2", "work", "old", false),
+    ]);
+    expect(waves).toEqual([
+      { name: "home", devices: [{ index: 1, label: "nas" }] },
+      {
+        name: "work",
+        devices: [
+          { index: 0, label: "nas" },
+          { index: 3, label: "old — offline" },
+        ],
+      },
+      { name: "work", devices: [{ index: 2, label: "pi" }] },
+    ]);
+  });
+
   test("a cancelled file or device dialog sends nothing and says nothing", async () => {
     const none = await make({ peers: [{ hostname: "nas" }], dialogs: { pickFiles: async () => [] } });
     expect(await none.service.send()).toBe(false);
@@ -416,13 +453,14 @@ describe("the service, end to end on loopback", () => {
       directory: async () => join(work, "Downloads"),
     });
     await service.sync(current);
+    const said = {
+      title: "wave: file not sent",
+      body: "No file dialog is available here. Install zenity (or kdialog) so wave can ask what to send and to whom.",
+    };
     expect(await service.send()).toBe(false);
-    expect(shown).toEqual([
-      {
-        title: "wave: file not sent",
-        body: "No file dialog is available here. Install zenity (or kdialog) so wave can ask which file to send.",
-      },
-    ]);
+    // From a file manager the file is known, but not the device.
+    expect(await service.send([join(work, "out", "x")])).toBe(false);
+    expect(shown).toEqual([said, said]);
     await service.receiver.close();
   });
 });
