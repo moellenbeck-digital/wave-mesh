@@ -1532,7 +1532,12 @@ mit Wave-Dropdown und der Geräteliste dieses Waves, im Stil des Hauptfensters
 (`management-style-gtk.ts`). zenity/kdialog sind nur der Rückfall. **Kein `GtkAlertDialog`**: er legt
 je Gerät einen Button nebeneinander, mit 29 Geräten wurde das Fenster breiter, als sich zeichnen
 lässt (Absturz bzw. unsichtbar, 29.12.2026), und sein Konstruktor ist variadisch, was `bun:ffi` nicht
-aufrufen kann. macOS, Windows und der Rückfall zeigen eine flache Liste mit dem Wave in Klammern.
+aufrufen kann. **macOS und Windows** fragen nach dem Gerät im gleichen Aufbau und in den gleichen
+Farben (`device-picker.ts`), aber als Kindprozess: WinForms über PowerShell, AppKit über
+`osascript -l JavaScript`. Sie antworten mit `picked:<index>` oder `cancelled`; kommt gar nichts,
+ging das Fenster nicht auf, und es folgt die flache Liste mit dem Wave in Klammern, die auch
+zenity/kdialog zeigen. **Beide Fenster sind auf echter Hardware ungefahren**, geprüft sind nur Skript
+und Antworten gegen Attrappen.
 
 **Telefone senden nur.** iOS: Share Extension `WaveShare` (`org.wavemesh.app.share`, braucht ein
 App-ID und ein Profil im Apple-Developer-Konto, siehe `mobile/ios/upload.sh`), Geräte aus dem

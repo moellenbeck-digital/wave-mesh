@@ -5,9 +5,11 @@ import { MACOS_ENV_HANDLER } from "./prompt.ts";
  * The two questions of "Send file…" -- which file, and to whom -- as the
  * dialogs each platform has without installing anything:
  *
- * - macOS: `choose file` and `choose from list` through osascript.
+ * - macOS: `choose file` through osascript, the device in a window of our own
+ *   (device-picker.ts), or `choose from list` should that not open.
  * - Linux: zenity, or kdialog where that is what the desktop has.
- * - Windows: an OpenFileDialog and a small list form through PowerShell.
+ * - Windows: an OpenFileDialog through PowerShell, the device likewise, or a
+ *   small list form.
  *
  * Every dialog is a child process of its own, never the FFI of the tray: a
  * modal dialog on the thread that pumps the icon would freeze the icon for as
@@ -93,7 +95,7 @@ const osascript = (lines: string[]): string[] => [
   ...lines.flatMap((line) => ["-e", line]),
 ];
 
-const POWERSHELL = (script: string[]): string[] => [
+export const POWERSHELL = (script: string[]): string[] => [
   "powershell.exe",
   "-NoProfile",
   "-NonInteractive",
@@ -105,7 +107,7 @@ const POWERSHELL = (script: string[]): string[] => [
 
 // The process starts hidden, and a dialog of a hidden process opens behind
 // everything; an owner form with TopMost brings it to the front.
-const WINDOWS_OWNER = [
+export const WINDOWS_OWNER = [
   "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
   "Add-Type -AssemblyName System.Windows.Forms, System.Drawing",
   "$owner = New-Object System.Windows.Forms.Form",
@@ -239,7 +241,15 @@ export function createFileDialogs(
       const command = pickFilesCommand(platform, title, which);
       return command ? parsePickedFiles(await run(command)) : [];
     },
-    async pickTarget(title, body, labels) {
+    async pickTarget(title, body, labels, waves) {
+      // Loaded here: device-picker.ts builds on the pieces of this module.
+      const { devicePickerCommand, parseDevicePick } = await import("./device-picker.ts");
+      const picker = devicePickerCommand(platform, title, body, waves, cancel);
+      if (picker) {
+        const picked = parseDevicePick(await run(picker));
+        if (picked !== undefined) return picked;
+        console.error("the device window did not open; asking with the plain list");
+      }
       const shown = uniqueLabels(labels);
       const command = pickTargetCommand(platform, title, body, shown, cancel, which);
       return command ? parsePickedTarget(await run(command), shown) : null;
