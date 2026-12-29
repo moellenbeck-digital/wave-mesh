@@ -53,6 +53,7 @@ import {
   invite,
   login,
   newSession,
+  passwordFor,
   waveCard,
   waveId,
 } from "./helpers.ts";
@@ -62,6 +63,69 @@ const waveName = `t230-${run}`;
 const memberMail = `t230-member-${run}@example.test`;
 const TAG = "tag:connector";
 const tokenName = `connector-${run}`;
+/**
+ * Ein Key für ein Mitglied geht nur an ein Konto mit bestätigter Adresse (`not_member` sonst). Ein Konto aus der
+ * Einladung ist unbestätigt (siehe t202); bestätigt wird es nur über die Registrierung mit Mail aus Mailpit.
+ */
+const MAILPIT_URL = process.env.MAILPIT_URL?.replace(/\/+$/, "");
+
+interface MailpitMessage {
+  ID: string;
+  Subject: string;
+}
+
+async function mailsTo(p: Page, address: string): Promise<MailpitMessage[]> {
+  const res = await p.request.get(`${MAILPIT_URL}/api/v1/search`, { params: { query: `to:"${address}"` } });
+  expect(res.status(), "Mailpit /api/v1/search").toBe(200);
+  return ((await res.json()) as { messages?: MailpitMessage[] }).messages ?? [];
+}
+
+async function mailText(p: Page, address: string, subject: string): Promise<string> {
+  let mailId = "";
+  await expect
+    .poll(
+      async () => {
+        mailId = (await mailsTo(p, address)).find((m) => m.Subject === subject)?.ID ?? "";
+        return mailId;
+      },
+      {
+        message: `Mail „${subject}“ an ${address} in Mailpit`,
+        timeout: 30_000,
+        intervals: [500, 1_000, 2_000],
+      },
+    )
+    .not.toBe("");
+  const res = await p.request.get(`${MAILPIT_URL}/api/v1/message/${mailId}`);
+  expect(res.status(), "Mailpit /api/v1/message").toBe(200);
+  return ((await res.json()) as { Text: string }).Text;
+}
+
+/** Die Mails der Adresse wieder aus Mailpit entfernen; ist es weg oder anders eingerichtet, ist nichts zu räumen. */
+async function deleteMails(p: Page, address: string): Promise<void> {
+  if (!MAILPIT_URL) return;
+  try {
+    const ids = (await mailsTo(p, address)).map((m) => m.ID);
+    if (ids.length > 0) await p.request.delete(`${MAILPIT_URL}/api/v1/messages`, { data: { IDs: ids } });
+  } catch {
+    // nichts aufzuräumen
+  }
+}
+
+/** Registriert ein Konto und bestätigt die Adresse über die Mail (wie t150/t202); angemeldet wird nicht. */
+async function registerVerified(page: Page, email: string, password: string): Promise<void> {
+  await page.goto("/signup");
+  await page.locator('[data-field="email"]').fill(email);
+  await page.locator('[data-field="password"]').fill(password);
+  await page.locator('[data-action="signup-submit"]').click();
+  await expect(page.locator('[data-signup="sent"]')).toBeVisible();
+  const text = await mailText(page, email, "Confirm your wave-mesh account");
+  const found = text.match(/https?:\/\/\S+\/signup\/confirm\?token=[\w-]+/);
+  expect(found, "Bestätigungslink im Mailtext").toBeTruthy();
+  const url = new URL(found?.[0] ?? "");
+  await page.goto(`${url.pathname}${url.search}`);
+  await page.locator('[data-action="signup-confirm"]').click();
+  await expect(page.locator('a[data-signup="login"]')).toBeVisible();
+}
 
 interface Device {
   hostname: string;
@@ -235,7 +299,7 @@ async function issueKey(request: APIRequestContext, bearer: string, email: strin
       failOnStatusCode: false,
     },
   );
-  expect(res.status()).toBe(201);
+  expect(res.status(), await res.text()).toBe(201);
   const body = (await res.json()) as { authKey: string };
   expect(body.authKey).toMatch(/^wavekey-\S{20,}$/);
   return body.authKey;
@@ -326,6 +390,7 @@ async function cleanup(): Promise<void> {
       memberAccountDeleted = true;
     });
   }
+  if (member?.page) await attempt(() => deleteMails(member.page, memberMail));
 }
 
 test.describe("Filedrop: Netmap trägt die Benutzer-ID der Geräte", () => {
@@ -342,7 +407,16 @@ test.describe("Filedrop: Netmap trägt die Benutzer-ID der Geräte", () => {
     const card = await createWave(owner.page, waveName, `${waveName}.wave.internal`);
     id = await waveId(card);
     const wave = { id, name: waveName };
-    await accept(member.page, await invite(owner.page, card, memberMail, "member"), memberMail);
+    // Mit Postfach: ein bestätigtes Konto (Voraussetzung für den Connector-Key). Es meldet sich erst an, wenn die
+    // Einladung offen ist, und nimmt sie beim ersten Login automatisch an (t202). Ohne Postfach entsteht das
+    // Konto mit der Einladung; der Connector (N3) entfällt dann mit Begründung.
+    if (MAILPIT_URL) {
+      await registerVerified(member.page, memberMail, passwordFor(memberMail));
+      await invite(owner.page, card, memberMail, "member");
+      await login(member.page, memberMail, passwordFor(memberMail));
+    } else {
+      await accept(member.page, await invite(owner.page, card, memberMail, "member"), memberMail);
+    }
 
     const people = await membersOf(owner.page);
     ownerId = people.userId;
@@ -360,6 +434,7 @@ test.describe("Filedrop: Netmap trägt die Benutzer-ID der Geräte", () => {
     }
 
     // Der Connector braucht keinen Browser: ein Key mit Tag, ausgestellt für das Mitglied.
+    if (!MAILPIT_URL) return;
     const bearer = await createToken(owner.page, tokenName);
     const authKey = await issueKey(request, bearer, memberMail, deviceC.hostname);
     const res = await register(request, deviceC, id, authKey);
@@ -418,6 +493,10 @@ test.describe("Filedrop: Netmap trägt die Benutzer-ID der Geräte", () => {
   test("N3 Gerät mit tag:connector steht in der Netmap ohne userId", { tag: "@t230" }, async ({
     request,
   }) => {
+    test.skip(
+      !MAILPIT_URL,
+      "MAILPIT_URL fehlt: ohne bestätigtes Mitgliedskonto stellt die API keinen Key aus.",
+    );
     const map = await netmapOf(request, deviceA, id);
     const c = peerOf(map, deviceC);
     expect(c).toBeTruthy();
