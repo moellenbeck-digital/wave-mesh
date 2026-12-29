@@ -31,6 +31,11 @@
  * über die Server-API aus t201 brauchte ein Server-Token, das die Oberfläche nicht kennt). Die Helfer sind kopiert,
  * nicht aus t116 herausgezogen: Das wäre ein Umbau bestehender Fälle.
  *
+ * Voraussetzung für N3: `MAILPIT_URL` (HTTP-API von Mailpit, wie t150/t202). Die API stellt einen Key nur für ein Konto
+ * mit bestätigter Adresse aus; ein Konto aus der Einladung ist unbestätigt, das bestätigte entsteht über die
+ * Registrierung mit Mail. Fehlt `MAILPIT_URL`, entfällt N3 mit Hinweis (übersprungen, der Lauf ist dann nicht grün zu
+ * melden), N1, N2, N4 und N5 laufen trotzdem.
+ *
  * Testdaten: Der Eigentümer (APP_USER) legt eine Wave mit Lauf-Kennung an und lädt ein Mitglied mit Adresse mit
  * Lauf-Kennung ein; vier Geräte (A, B des Eigentümers, M des Mitglieds, C als Connector) und ein Service-Token.
  * Am Ende entfernt der Eigentümer Geräte und Wave, das Mitglied löscht sein Konto (`/account/delete`, seit #31).
