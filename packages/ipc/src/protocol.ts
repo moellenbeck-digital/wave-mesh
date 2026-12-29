@@ -284,6 +284,12 @@ export const ProfileStatus = z.object({
    * Absent where the platform has no gate, or from an older daemon.
    */
   forwarding: z.enum(["open", "shut"]).optional(),
+  /**
+   * A firewall of this machine that drops files sent to it in this wave
+   * (filedrop, #230), and the command that lets them in. Absent when nothing is
+   * in the way, when it could not be asked, and from an older daemon.
+   */
+  filedropFirewall: z.object({ tool: z.string(), interface: z.string(), command: z.string() }).optional(),
   peers: z
     .array(
       z.object({

@@ -6,6 +6,11 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung (Ausblick auf nächstes Release)
 
+### Verbesserungen
+
+- **Linux: wave sagt, wenn deine Firewall den Dateiempfang blockt.** Lässt ufw oder firewalld keine Dateien von anderen Geräten durch, steht im Tray-Menü „Dateiempfang blockiert…“. Ein Klick zeigt den Befehl, der sie nur aus deinen Waves durchlässt.
+- **Verständlichere Meldung beim Senden.** Ist ein Gerät nicht erreichbar, nennt wave jetzt auch dessen Firewall als möglichen Grund.
+
 ---
 
 ## ✅ Stable v0.25.0 (29.12.2026)

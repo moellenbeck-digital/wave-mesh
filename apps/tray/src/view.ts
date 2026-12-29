@@ -5,6 +5,7 @@ import {
   profileKeyOf,
   profileName,
   readNotice,
+  receiveBlock,
   type Status,
   tunnelWords,
   waveLabel,
@@ -23,6 +24,8 @@ export const Ids = {
   quit: 13,
   /** "Send file…" (#230); there only while a wave is up. */
   sendFile: 14,
+  /** Files sent here are dropped by this machine's firewall. */
+  receiveBlocked: 15,
   /** What self-updating has to say (D13): a line, and the button under it. */
   updateInfo: 20,
   update: 21,
@@ -49,6 +52,8 @@ export type Action =
   | { kind: "update" }
   /** Pick a file and a device and send it (#230). */
   | { kind: "send-file" }
+  /** Show why no files arrive here, and the command against it. */
+  | { kind: "receive-blocked" }
   /** The address is carried along: the daemon knows it, the tray should not guess. */
   | { kind: "open"; url: string }
   | { kind: "connect"; controlUrl: string }
@@ -58,11 +63,21 @@ export type Action =
 export const canSendFiles = (status: Status | null): boolean =>
   !!status?.profiles.some((profile) => profile.state === "up");
 
+/** Sending, and right under it that receiving does not work, where it does not. */
+const fileEntries = (status: Status | null): MenuEntry[] =>
+  canSendFiles(status)
+    ? [
+        { id: Ids.sendFile, label: t().sendFile },
+        ...(receiveBlock(status) ? [{ id: Ids.receiveBlocked, label: t().receiveBlocked }] : []),
+      ]
+    : [];
+
 /** Turns a clicked menu id back into something to ask the daemon for. */
 export function actionForId(status: Status | null, id: number): Action | null {
   if (id === Ids.quit) return { kind: "quit" };
   if (id === Ids.update) return status?.daemon?.update?.available ? { kind: "update" } : null;
   if (id === Ids.sendFile) return canSendFiles(status) ? { kind: "send-file" } : null;
+  if (id === Ids.receiveBlocked) return receiveBlock(status) ? { kind: "receive-blocked" } : null;
   if (id < Ids.profileBase) return null;
 
   const index = Math.floor((id - Ids.profileBase) / Ids.profileStride);
@@ -165,7 +180,7 @@ const describePath = (peer: ProfileStatus["peers"][number]): string => pathWords
  * the file entry out of its compact form, so it is there once.
  */
 export function managementEntries(status: Status | null, open: MenuEntry, settings: MenuEntry): MenuEntry[] {
-  return [open, ...(canSendFiles(status) ? [{ id: Ids.sendFile, label: t().sendFile }] : []), settings];
+  return [open, ...fileEntries(status), settings];
 }
 
 export function menuFor(
@@ -249,7 +264,7 @@ export function menuFor(
 
   // About the device, not one wave: the choice of wave is the choice of target.
   if (canSendFiles(status) && !options.compact) {
-    entries.push({ id: Ids.sendFile, label: words.sendFile }, { id: Ids.sendFile + 100, separator: true });
+    entries.push(...fileEntries(status), { id: Ids.sendFile + 100, separator: true });
   }
 
   // Last before Quit: it concerns the device, not any one wave.

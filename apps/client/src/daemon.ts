@@ -12,6 +12,7 @@ import {
   type ExposeState,
   encodeMessage,
   englishText,
+  FILEDROP_PORT,
   LineReader,
   type LocalServiceView,
   type Notice,
@@ -40,6 +41,7 @@ import {
   readPem,
   somethingListens,
 } from "./expose.ts";
+import type { HostFirewallBlock } from "./host-firewall.ts";
 import { LinkCommandError } from "./link.ts";
 import { platformLink } from "./link-platform.ts";
 import { localServiceTarget } from "./local-services.ts";
@@ -154,6 +156,14 @@ const RENEWAL_CHECK_MS = 60 * 60 * 1000;
 
 /** How often the daemon looks at whether an exposed name can be served yet. */
 const EXPOSE_CHECK_MS = 5_000;
+
+/**
+ * How often the host firewall is asked about filedrop: seldom while it lets
+ * files in, often while it does not -- then somebody may just be fixing it and
+ * wants to see the hint go.
+ */
+const FILEDROP_CHECK_MS = 5 * 60_000;
+const FILEDROP_BLOCKED_CHECK_MS = 30_000;
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -304,6 +314,10 @@ export class Daemon {
   private renewals?: ReturnType<typeof setInterval>;
   private exposing?: ReturnType<typeof setInterval>;
   private reconciling: Promise<void> | null = null;
+  /** The tunnels whose filedrop port the host firewall drops, by interface. */
+  private filedropBlocks = new Map<string, HostFirewallBlock>();
+  private filedropChecked = { at: 0, ifaces: "" };
+  private filedropChecking = false;
   private readingStatus?: Promise<Status>;
   private publishing?: Promise<void>;
   private publishAgain = false;
@@ -386,6 +400,7 @@ export class Daemon {
           events: [...runtime.events],
         }),
         localServices: this.localServiceRows(runtime),
+        ...this.filedropFirewallOf(runtime),
       })),
     );
     return {
@@ -398,6 +413,44 @@ export class Daemon {
       profiles,
       events: [...this.events],
     };
+  }
+
+  private filedropFirewallOf(runtime: Runtime): Pick<ProfileStatus, "filedropFirewall"> {
+    const iface = runtime.tunnel?.linkName;
+    const block = iface && this.filedropBlocks.get(iface);
+    return block ? { filedropFirewall: { ...block, interface: iface } } : {};
+  }
+
+  /**
+   * Whether files sent to this device get past its own firewall (#230). The
+   * tray is what receives them and says so, but only root may ask ufw. Without
+   * anyone watching the status nobody receives and nobody would read the hint,
+   * so a server or a NAS never asks.
+   */
+  async checkFiledropFirewall(now = Date.now()): Promise<void> {
+    const link = this.options.link ?? platformLink();
+    if (!link.hostFirewalls || this.filedropChecking || this.watchers.size === 0) return;
+    const ifaces = [...this.runtimes.values()].flatMap((runtime) =>
+      runtime.state === "up" && runtime.tunnel ? [runtime.tunnel.linkName] : [],
+    );
+    const key = ifaces.join(" ");
+    const every = this.filedropBlocks.size > 0 ? FILEDROP_BLOCKED_CHECK_MS : FILEDROP_CHECK_MS;
+    if (key === this.filedropChecked.ifaces && now - this.filedropChecked.at < every) return;
+    this.filedropChecking = true;
+    try {
+      const blocks = await link.hostFirewalls(ifaces, FILEDROP_PORT);
+      for (const [iface, block] of blocks) {
+        if (this.filedropBlocks.has(iface)) continue;
+        this.log(
+          `${block.tool} drops incoming TCP ${FILEDROP_PORT} on ${iface}, so no files arrive there; ` +
+            `to let them in: ${block.command}`,
+        );
+      }
+      this.filedropBlocks = blocks;
+    } finally {
+      this.filedropChecked = { at: now, ifaces: key };
+      this.filedropChecking = false;
+    }
   }
 
   private publish(): Promise<void> {
@@ -1427,7 +1480,10 @@ export class Daemon {
 
     await this.applyPermissions(path);
     if (isPipe(path)) await this.listenForAdmins(adminPipePath(path));
-    this.ticker = setInterval(() => void this.publish(), 1000);
+    this.ticker = setInterval(() => {
+      void this.checkFiledropFirewall().catch(() => {});
+      void this.publish();
+    }, 1000);
     // Hourly, and once at the start: a renewal window is days wide, so the
     // exact moment does not matter -- being there at all does.
     this.renewals = setInterval(() => void this.renewDue().catch(() => {}), RENEWAL_CHECK_MS);

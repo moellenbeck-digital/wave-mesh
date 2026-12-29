@@ -7,6 +7,7 @@ import {
   type IncomingOffer,
   listenAddresses,
   type ReceiveEvent,
+  receiveBlock,
   receiveContextFor,
   type SendFailure,
   type SendTarget,
@@ -133,6 +134,16 @@ export class FiledropService {
         timeoutMs: this.deps.answerTimeoutMs ?? FILEDROP_ANSWER_TIMEOUT_MS,
       },
       signal,
+    );
+  }
+
+  /** For a tray without its window: the reason and the command, as a notification. */
+  async explainBlocked(): Promise<void> {
+    const block = receiveBlock(this.deps.status());
+    if (!block) return;
+    await this.deps.notifier?.show(
+      t().receiveBlocked,
+      `${t().receiveBlockedWhy(block.tool)}\n${block.command}`,
     );
   }
 

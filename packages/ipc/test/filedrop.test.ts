@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { joinCommands } from "../src/filedrop/firewall.ts";
 import {
   claimFile,
   connectFailureWord,
@@ -528,6 +529,21 @@ describe("names and folders", () => {
     expect(await downloadsDir({}, "darwin", home)).toBe(join(home, "Downloads"));
     expect(await downloadsDir({ USERPROFILE: "C:\\Users\\robin" }, "win32", home)).toBe(
       join("C:\\Users\\robin", "Downloads"),
+    );
+  });
+});
+
+describe("the command against a firewall", () => {
+  test("is one line for all waves", () => {
+    expect(joinCommands(["sudo ufw allow a", "sudo ufw allow b"])).toBe(
+      "sudo ufw allow a && sudo ufw allow b",
+    );
+  });
+
+  test("creates firewalld's zone once and reloads last", () => {
+    const of = (iface: string) => `new-zone && add ${iface} && port && firewall-cmd --reload`;
+    expect(joinCommands([of("wave0"), of("wave1")])).toBe(
+      "new-zone && add wave0 && port && add wave1 && firewall-cmd --reload",
     );
   });
 });

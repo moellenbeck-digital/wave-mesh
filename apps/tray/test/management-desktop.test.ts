@@ -66,6 +66,22 @@ test("Windows directory retains selection through pushes and opens only the daem
   expect(opened).toHaveLength(1);
 });
 
+test("diagnostics lead with a firewall that blocks files, and copy the command", async () => {
+  const { view, tray, copied } = setup();
+  const has = () => view.controls(1100, 820).some((c) => c.id === "receive-command");
+  await view.activate("nav:6");
+  expect(has()).toBe(false);
+  const command = "sudo ufw allow in on wave0 to any port 47474 proto tcp";
+  const next = Status.parse(tray.status);
+  for (const profile of next.profiles.slice(0, 1))
+    profile.filedropFirewall = { tool: "ufw", interface: "wave0", command };
+  tray.accept(next);
+  expect(has()).toBe(true);
+  for (const c of view.controls(1100, 820)) expect(c.y + c.h).toBeLessThanOrEqual(820);
+  await view.activate("copy-receive-command");
+  expect(copied).toEqual([command]);
+});
+
 test("leaving needs a fresh confirmation after changing wave at the same server", async () => {
   const { view, requests } = setup();
   await view.activate("nav:7");

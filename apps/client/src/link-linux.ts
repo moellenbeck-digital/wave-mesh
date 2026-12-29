@@ -11,7 +11,7 @@ import {
   systemForwards,
   withoutInputDrop,
 } from "./forward-gate.ts";
-import { type HostFirewallBlock, linuxHostFirewall } from "./host-firewall.ts";
+import { askedOnce, type HostFirewallBlock, linuxHostFirewall } from "./host-firewall.ts";
 import {
   type CommandRunner,
   canonicalAddress,
@@ -80,6 +80,16 @@ export class LinuxLink implements LinkBackend {
 
   async hostFirewall(iface: string, port: number): Promise<HostFirewallBlock | null> {
     return linuxHostFirewall(this.tool, iface, port).catch(() => null);
+  }
+
+  async hostFirewalls(ifaces: string[], port: number): Promise<Map<string, HostFirewallBlock>> {
+    const tool = askedOnce(this.tool);
+    const blocks = new Map<string, HostFirewallBlock>();
+    for (const iface of ifaces) {
+      const block = await linuxHostFirewall(tool, iface, port).catch(() => null);
+      if (block) blocks.set(iface, block);
+    }
+    return blocks;
   }
 
   private forwardsAny(iface: string): boolean {

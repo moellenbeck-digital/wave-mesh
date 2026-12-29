@@ -76,6 +76,7 @@ const en = {
   diagnosticScope:
     "This overview uses the local service’s latest status. It is not a DNS, website or public-pier reachability test.",
   copyDiagnostics: "Copy diagnostic data",
+  copyCommand: "Copy command",
   rawEvents: "Show original technical messages",
   noEvents: "No events available for this wave yet.",
   eventScope:
@@ -259,6 +260,7 @@ const de: typeof en = {
   diagnosticScope:
     "Die Übersicht verwendet den letzten Status des lokalen Dienstes. Sie prüft weder DNS noch Webseiten oder die öffentliche Erreichbarkeit über den Pier.",
   copyDiagnostics: "Diagnosedaten kopieren",
+  copyCommand: "Befehl kopieren",
   rawEvents: "Technische Originalmeldungen anzeigen",
   noEvents: "Noch keine Ereignisse für diesen Wave vorhanden.",
   eventScope:

@@ -141,6 +141,13 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
       await filedrop.send();
       return;
     }
+    if (action.kind === "receive-blocked") {
+      if (managementWindow) {
+        management.section = 6;
+        managementWindow.open();
+      } else await filedrop.explainBlocked();
+      return;
+    }
     if (action.kind === "update") {
       // The daemon restarts on success and this tray follows it once it sees
       // the new version, so there is nothing to wait for here.

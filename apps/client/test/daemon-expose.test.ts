@@ -133,6 +133,39 @@ describe("putting a name out", () => {
     expect(list.names[0]?.firewall?.command).toBe(command);
   });
 
+  test("a firewall that drops incoming files is in the status, while somebody watches it", async () => {
+    const command = "sudo ufw allow in on wave0 to any port 47474 proto tcp";
+    let blocked = true;
+    const asked: string[][] = [];
+    const { daemon } = await startUp(fixture, {}, [], false, {
+      hostFirewalls: async (ifaces: string[], port: number) => {
+        expect(port).toBe(47474);
+        asked.push(ifaces);
+        return new Map(blocked ? ifaces.map((iface) => [iface, { tool: "ufw" as const, command }]) : []);
+      },
+    });
+    const now = Date.now();
+    await daemon.checkFiledropFirewall(now);
+    expect(asked).toEqual([]);
+
+    (daemon as unknown as { watchers: Set<() => void> }).watchers.add(() => {});
+    await daemon.checkFiledropFirewall(now);
+    await daemon.checkFiledropFirewall(now + 1000);
+    expect(asked).toEqual([["wave0"]]);
+    expect((await daemon.status()).profiles[0]?.filedropFirewall).toEqual({
+      tool: "ufw",
+      interface: "wave0",
+      command,
+    });
+
+    blocked = false;
+    await daemon.checkFiledropFirewall(now + 31_000);
+    expect((await daemon.status()).profiles[0]?.filedropFirewall).toBeUndefined();
+    // Nothing in the way: asked seldom from here on.
+    await daemon.checkFiledropFirewall(now + 62_000);
+    expect(asked).toHaveLength(2);
+  });
+
   test("the listener opens by itself once a certificate covers the name, and the whole path works", async () => {
     const svc = await service();
     const { daemon, statePath, control: server } = await setUp();

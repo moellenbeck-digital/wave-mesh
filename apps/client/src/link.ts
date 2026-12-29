@@ -205,6 +205,12 @@ export interface LinkBackend {
    * when nothing is in the way, and where the platform is not asked at all.
    */
   hostFirewall(iface: string, port: number): Promise<HostFirewallBlock | null>;
+  /**
+   * The same for several interfaces at once, only the blocked ones in the
+   * answer. The firewall is asked once, not once per wave. Absent where
+   * {@link hostFirewall} has nothing to ask either.
+   */
+  hostFirewalls?(ifaces: string[], port: number): Promise<Map<string, HostFirewallBlock>>;
 }
 
 export interface DnsSettings {

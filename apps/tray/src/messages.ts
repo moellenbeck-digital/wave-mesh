@@ -93,6 +93,9 @@ const en = {
 
   // ---- filedrop.ts (#230) ----
   sendFile: "Send file…",
+  receiveBlocked: "Files cannot be received…",
+  receiveBlockedWhy: (tool: string) =>
+    `The firewall of this device (${tool}) blocks files that others send to it. This command, run in a terminal, lets them in, only from your waves:`,
   filedrop: {
     cancel: "Cancel",
     pickFileTitle: "Choose the file to send",
@@ -122,7 +125,7 @@ const en = {
       timeout: (what: string, to: string) => `${to} did not answer in time, so ${what} counts as declined.`,
       offline: (_what: string, to: string) => `${to} is offline.`,
       unreachable: (_what: string, to: string) =>
-        `${to} cannot be reached: it is offline, or the access rules of the wave do not let you reach it.`,
+        `${to} cannot be reached: it is offline, a firewall there blocks files, or the access rules of the wave do not let you reach it.`,
       noReceiver: (_what: string, to: string) =>
         `${to} is online, but the wave tray is not running there, so nothing can receive the file.`,
       unknownPeer: (_what: string, to: string) => `${to} does not know this device in its wave.`,
@@ -206,6 +209,9 @@ const de: typeof en = {
   promptLater: "Später",
 
   sendFile: "Datei senden…",
+  receiveBlocked: "Dateiempfang blockiert…",
+  receiveBlockedWhy: (tool: string) =>
+    `Die Firewall dieses Geräts (${tool}) blockt Dateien, die andere ihm senden. Dieser Befehl lässt sie im Terminal durch, nur aus deinen Waves:`,
   filedrop: {
     cancel: "Abbrechen",
     pickFileTitle: "Datei zum Senden wählen",
@@ -236,7 +242,7 @@ const de: typeof en = {
         `${to} hat nicht rechtzeitig geantwortet, daher gilt ${what} als abgelehnt.`,
       offline: (_what: string, to: string) => `${to} ist offline.`,
       unreachable: (_what: string, to: string) =>
-        `${to} ist nicht erreichbar: offline, oder die Zugriffsregeln des Waves erlauben dir den Zugriff nicht.`,
+        `${to} ist nicht erreichbar: offline, eine Firewall dort blockt Dateien, oder die Zugriffsregeln des Waves erlauben dir den Zugriff nicht.`,
       noReceiver: (_what: string, to: string) =>
         `${to} ist online, aber dort läuft das wave-Tray nicht, also kann niemand die Datei annehmen.`,
       unknownPeer: (_what: string, to: string) => `${to} kennt dieses Gerät in seinem Wave nicht.`,

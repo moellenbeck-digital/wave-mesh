@@ -1,9 +1,9 @@
-import { profileKeyOf, profileName, readNotice } from "@wave/ipc";
+import { profileKeyOf, profileName, readNotice, receiveBlock } from "@wave/ipc";
 import { diagnosticView, summarizeEvents } from "./diagnostics-view.ts";
 import type { ManagementController } from "./management.ts";
 import { managementWords } from "./management-messages.ts";
 import { directoryRows } from "./management-view.ts";
-import { locale } from "./messages.ts";
+import { locale, t } from "./messages.ts";
 
 export interface DesktopControl {
   id: string;
@@ -299,6 +299,15 @@ export class DesktopManagement {
         receivedAt: m.tray.receivedAt,
         version: m.tray.status?.daemon?.version,
       });
+      // First, because the tray menu leads here for exactly this.
+      const block = available ? receiveBlock(m.tray.status) : null;
+      if (block) {
+        label("receive-blocked", t().receiveBlockedWhy(block.tool), 44);
+        add("receive-command", "text", block.command, x, y, w, 60);
+        y += 60 + GAP;
+        add("copy-receive-command", "button", words.copyCommand, x + w - 240, y, 240, ROW);
+        y += ROW + GAP;
+      }
       label("diag-heading", words.diagnosticSummary, 26);
       add("summary", "text", diag.rows.map((r) => r.join(": ")).join("\r\n"), x, y, w, 134);
       y += 134 + GAP;
@@ -525,6 +534,11 @@ export class DesktopManagement {
     }
     if (id === "approval" && m.joiningProfile?.authUrl) {
       this.openUrl(m.joiningProfile.authUrl);
+      return;
+    }
+    if (id === "copy-receive-command") {
+      const block = receiveBlock(m.tray.status);
+      if (block) this.copy(block.command);
       return;
     }
     if (id === "copy-diagnostics") {

@@ -1539,6 +1539,14 @@ ging das Fenster nicht auf, und es folgt die flache Liste mit dem Wave in Klamme
 zenity/kdialog zeigen. **Beide Fenster sind auf echter Hardware ungefahren**, geprüft sind nur Skript
 und Antworten gegen Attrappen.
 
+**Eine Host-Firewall wird angesagt, nicht geöffnet** (wie bei `wave expose`, `host-firewall.ts`). ufw
+mit `DROP` verwirft TCP 47474 auf `waveN`; das Tray lauscht, der Absender sieht „nicht erreichbar“
+(29.12.2026). Nur root darf ufw fragen, also prüft der Daemon (`checkFiledropFirewall()`, nur solange
+jemand den Status beobachtet; alle 5 min, blockiert alle 30 s) und legt `filedropFirewall` in den
+Status; das Tray zeigt „Dateiempfang blockiert…“ unter „Datei senden…“ und den Befehl unter
+„Diagnose“. `joinCommands()` macht aus den Befehlen aller Waves eine Zeile. macOS und Windows werden
+nicht gefragt.
+
 **Telefone senden nur.** iOS: Share Extension `WaveShare` (`org.wavemesh.app.share`, braucht ein
 App-ID und ein Profil im Apple-Developer-Konto, siehe `mobile/ios/upload.sh`), Geräte aus dem
 zuletzt gespeicherten Status der App. Android: `ShareActivity`, der Socket wird wie bei „Verbindung

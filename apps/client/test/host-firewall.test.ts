@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { firewalldCommand, linuxHostFirewall, ufwAllows, ufwCommand } from "../src/host-firewall.ts";
+import {
+  askedOnce,
+  firewalldCommand,
+  linuxHostFirewall,
+  ufwAllows,
+  ufwCommand,
+} from "../src/host-firewall.ts";
 import type { CommandResult, CommandRunner } from "../src/link.ts";
 
 // What `ufw status verbose` prints on a desktop with a deny policy, including
@@ -61,6 +67,19 @@ const runner =
   };
 
 describe("linuxHostFirewall", () => {
+  test("several interfaces are one question to ufw", async () => {
+    let asked = 0;
+    const tool = askedOnce((binary) => async (args) => {
+      asked++;
+      return runner({
+        "ufw status verbose": { stdout: status("47474/tcp on wave1         ALLOW IN    Anywhere") },
+      })(binary)(args);
+    });
+    expect(await linuxHostFirewall(tool, "wave0", 47474)).not.toBeNull();
+    expect(await linuxHostFirewall(tool, "wave1", 47474)).toBeNull();
+    expect(asked).toBe(1);
+  });
+
   test("an active ufw that drops the port gives its rule", async () => {
     const tool = runner({ "ufw status verbose": { stdout: status("") } });
     expect(await linuxHostFirewall(tool, "wave1", 443)).toEqual({

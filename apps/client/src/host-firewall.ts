@@ -79,6 +79,17 @@ export function firewalldCommand(zone: string | null, port: number, iface: strin
   ].join(" && ");
 }
 
+/** Runs the same command once and answers it from memory after that; for one round of questions, not longer. */
+export function askedOnce(tool: (binary: string) => CommandRunner): (binary: string) => CommandRunner {
+  const answers = new Map<string, ReturnType<CommandRunner>>();
+  return (binary) => (args) => {
+    const key = [binary, ...args].join(" ");
+    const answer = answers.get(key) ?? tool(binary)(args);
+    answers.set(key, answer);
+    return answer;
+  };
+}
+
 /**
  * Asks ufw, then firewalld. Null when neither is installed and running, when
  * one of them lets the port in, and when they cannot be asked (not root) --

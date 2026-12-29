@@ -77,6 +77,17 @@ describe("the menu", () => {
     expect(menuFor(status(), { compact: true }).some((e) => e.id === Ids.sendFile)).toBe(false);
   });
 
+  test("a firewall that drops incoming files is said right under it", () => {
+    const blocked = status();
+    for (const profile of blocked.profiles)
+      profile.filedropFirewall = { tool: "ufw", interface: "wave0", command: "sudo ufw allow x" };
+    const ids = menuFor(blocked).map((entry) => entry.id);
+    expect(ids.indexOf(Ids.receiveBlocked)).toBe(ids.indexOf(Ids.sendFile) + 1);
+    expect(actionForId(blocked, Ids.receiveBlocked)).toEqual({ kind: "receive-blocked" });
+    expect(menuFor(status()).some((entry) => entry.id === Ids.receiveBlocked)).toBe(false);
+    expect(actionForId(status(), Ids.receiveBlocked)).toBeNull();
+  });
+
   test("it is in German too", () => {
     setLocale("de");
     try {
