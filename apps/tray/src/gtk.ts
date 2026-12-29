@@ -168,6 +168,8 @@ export const glib = dlopen("libglib-2.0.so.0", {
   g_main_context_iteration: { args: [P, bool], returns: bool },
   /** GTK derives the Wayland app_id from this, which is what window rules match. */
   g_set_prgname: { args: [P], returns: V },
+  /** Frees a string GLib handed us transfer-full, e.g. g_file_get_path's path. */
+  g_free: { args: [P], returns: V },
 });
 
 export const gobject = dlopen("libgobject-2.0.so.0", {

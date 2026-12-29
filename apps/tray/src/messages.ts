@@ -101,6 +101,8 @@ const en = {
     offlineMark: "offline",
     noTargets: "No other device is reachable in your waves, so there is nobody to send to.",
     noDaemon: "wave is not running, so there is no wave to send through.",
+    noDialog:
+      "No file dialog is available here. Install zenity (or kdialog) so wave can ask which file to send.",
     incomingTitle: (from: string) => `File from ${from}`,
     incomingBody: (name: string, size: string, from: string) =>
       `${from} wants to send you ${name} (${size}). It would be saved in your Downloads folder.`,
@@ -212,6 +214,8 @@ const de: typeof en = {
     offlineMark: "offline",
     noTargets: "In deinen Waves ist kein anderes Gerät erreichbar, es gibt also niemanden zum Senden.",
     noDaemon: "wave läuft nicht, es gibt also kein Wave zum Senden.",
+    noDialog:
+      "Hier gibt es keinen Dateidialog. Installiere zenity (oder kdialog), damit wave nach der Datei fragen kann.",
     incomingTitle: (from: string) => `Datei von ${from}`,
     incomingBody: (name: string, size: string, from: string) =>
       `${from} möchte dir ${name} (${size}) schicken. Sie würde in deinem Downloads-Ordner gespeichert.`,

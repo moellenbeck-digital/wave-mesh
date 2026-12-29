@@ -401,4 +401,28 @@ describe("the service, end to end on loopback", () => {
     expect(cancelled.shown).toEqual([]);
     await cancelled.service.receiver.close();
   });
+
+  test("with no dialog at all, Send file… says so rather than ending in silence", async () => {
+    // A desktop with neither GTK nor zenity/kdialog: dialogs is null. Unlike a
+    // cancelled dialog, this must be said -- it is the "nothing happens" bug.
+    const shown: Array<{ title: string; body: string }> = [];
+    const current = status([{ hostname: "nas", userId: ME }]);
+    const service = new FiledropService({
+      status: () => current,
+      prompt: null,
+      notifier: { show: async (title, body) => void shown.push({ title, body }) },
+      dialogs: null,
+      port: 0,
+      directory: async () => join(work, "Downloads"),
+    });
+    await service.sync(current);
+    expect(await service.send()).toBe(false);
+    expect(shown).toEqual([
+      {
+        title: "wave: file not sent",
+        body: "No file dialog is available here. Install zenity (or kdialog) so wave can ask which file to send.",
+      },
+    ]);
+    await service.receiver.close();
+  });
 });

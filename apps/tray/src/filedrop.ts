@@ -170,7 +170,16 @@ export class FiledropService {
     }
 
     let chosen = files;
-    if (chosen.length === 0) chosen = (await this.deps.dialogs?.pickFiles(words.pickFileTitle)) ?? [];
+    if (chosen.length === 0) {
+      // No dialog at all is not the same as a cancelled one: there is nothing
+      // to ask with, so say so instead of ending in silence (the symptom on a
+      // desktop with neither GTK nor zenity/kdialog).
+      if (!this.deps.dialogs) {
+        await say(words.titleFailed, words.noDialog);
+        return false;
+      }
+      chosen = (await this.deps.dialogs.pickFiles(words.pickFileTitle)) ?? [];
+    }
     if (chosen.length === 0) return false;
     const what = chosen.length === 1 ? basename(chosen[0] ?? "") : words.files(chosen.length);
 

@@ -30,6 +30,28 @@ export interface TrayOptions {
 
 const open = (target: string) => openUrl(target);
 
+/**
+ * The "Send file…" dialogs. On Linux the tray already binds GTK, so the native
+ * GtkFileDialog is tried first -- no zenity or kdialog needed, and the
+ * compositor's own portal dialog on wlroots. The module is imported lazily so
+ * libgtk-4 is never opened on a platform that has no GTK. Everything else, and
+ * Linux without a usable GTK, falls back to createFileDialogs (osascript on
+ * macOS, PowerShell on Windows, zenity/kdialog on Linux).
+ */
+async function fileDialogs(): Promise<ReturnType<typeof createFileDialogs>> {
+  const cancel = t().filedrop.cancel;
+  if (process.platform === "linux") {
+    try {
+      const { createGtkFileDialogs } = await import("./filedrop-dialogs-gtk.ts");
+      const native = createGtkFileDialogs(cancel);
+      if (native) return native;
+    } catch {
+      // GTK not loadable here; the zenity/kdialog fallback below still applies.
+    }
+  }
+  return createFileDialogs(process.platform, undefined, cancel);
+}
+
 export async function runTray(options: TrayOptions = {}): Promise<void> {
   // Once, before anything is worded. The tray runs as the person in their
   // session, so its environment -- or, under launchd and the Task Scheduler,
@@ -151,7 +173,7 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
     status: () => controller.status,
     prompt,
     notifier: await createNotifier(),
-    dialogs: createFileDialogs(process.platform, undefined, t().filedrop.cancel),
+    dialogs: await fileDialogs(),
     log: (message) => console.error(message),
   });
   const offered = new Set<string>();
@@ -308,7 +330,7 @@ export async function runSend(options: SendOptions): Promise<number> {
       status: () => status,
       prompt: null,
       notifier: say,
-      dialogs: createFileDialogs(process.platform, undefined, t().filedrop.cancel),
+      dialogs: await fileDialogs(),
     });
     return (await service.send(options.files, options.to)) ? 0 : 1;
   } finally {
