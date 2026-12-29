@@ -12,7 +12,7 @@ import { setLocale, t } from "./messages.ts";
 import { createNotifier } from "./notify.ts";
 import { openUrl } from "./open-url.ts";
 import { createUpdatePrompt, promptText } from "./prompt.ts";
-import { actionForId, iconFor, menuFor, tooltipFor } from "./view.ts";
+import { actionForId, iconFor, managementEntries, menuFor, tooltipFor } from "./view.ts";
 import { createTrayWindow, NoWindowBackend, type TrayWindow } from "./window.ts";
 import { windowView } from "./window-view.ts";
 
@@ -221,8 +221,11 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
       tooltip: tooltipFor(unreachable ? null : status, unreachable),
       entries: managementWindow
         ? [
-            { id: manageMenuId, label: managementWords().openApp },
-            { id: settingsMenuId, label: managementWords().navigation[3] },
+            ...managementEntries(
+              status,
+              { id: manageMenuId, label: managementWords().openApp },
+              { id: settingsMenuId, label: managementWords().navigation[3] },
+            ),
             ...entries,
           ]
         : entries,

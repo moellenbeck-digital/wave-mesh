@@ -159,6 +159,15 @@ function tooltipBase(status: Status | null, unreachable: Unreachable): string {
 /** The menu shows no RTT: a label that changes every second is one nobody can read. */
 const describePath = (peer: ProfileStatus["peers"][number]): string => pathWords(peer, locale()).text;
 
+/**
+ * What stands above the waves where there is a management window: opening it,
+ * sending a file while a wave is up, and the settings. {@link menuFor} leaves
+ * the file entry out of its compact form, so it is there once.
+ */
+export function managementEntries(status: Status | null, open: MenuEntry, settings: MenuEntry): MenuEntry[] {
+  return [open, ...(canSendFiles(status) ? [{ id: Ids.sendFile, label: t().sendFile }] : []), settings];
+}
+
 export function menuFor(
   status: Status | null,
   options: { unreachable?: Unreachable; compact?: boolean } = {},
@@ -239,7 +248,7 @@ export function menuFor(
   }
 
   // About the device, not one wave: the choice of wave is the choice of target.
-  if (canSendFiles(status)) {
+  if (canSendFiles(status) && !options.compact) {
     entries.push({ id: Ids.sendFile, label: words.sendFile }, { id: Ids.sendFile + 100, separator: true });
   }
 

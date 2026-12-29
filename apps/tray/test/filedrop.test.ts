@@ -21,7 +21,7 @@ import {
 } from "../src/filedrop-dialogs.ts";
 import { setLocale } from "../src/messages.ts";
 import { macosDialog, NotificationPrompt, type Notifications, type UpdatePrompt } from "../src/prompt.ts";
-import { actionForId, Ids, menuFor } from "../src/view.ts";
+import { actionForId, Ids, managementEntries, menuFor } from "../src/view.ts";
 
 /** Filedrop in the tray (#230): the menu entry, the dialogs, who is asked, and what the person is told. */
 
@@ -67,6 +67,14 @@ describe("the menu", () => {
   test("the entry is an action only where it is offered", () => {
     expect(actionForId(status(), Ids.sendFile)).toEqual({ kind: "send-file" });
     expect(actionForId(status([], "stopped"), Ids.sendFile)).toBeNull();
+  });
+
+  test("with a management window it stands above the settings, and only there", () => {
+    const top = (s: Status | null) =>
+      managementEntries(s, { id: 30, label: "Open" }, { id: 31, label: "Settings" }).map((e) => e.label);
+    expect(top(status())).toEqual(["Open", "Send file…", "Settings"]);
+    expect(top(status([], "stopped"))).toEqual(["Open", "Settings"]);
+    expect(menuFor(status(), { compact: true }).some((e) => e.id === Ids.sendFile)).toBe(false);
   });
 
   test("it is in German too", () => {
