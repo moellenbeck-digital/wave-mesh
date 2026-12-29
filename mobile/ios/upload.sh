@@ -86,6 +86,10 @@ xcodebuild -project Wave.xcodeproj -scheme Wave -configuration Release \
   MARKETING_VERSION="$marketing_version" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   -quiet archive
 
+# What goes to the store carries the release's version in the app and in both
+# extensions; otherwise stop before anything is uploaded.
+./check-version.sh "$work"/wave-mesh.xcarchive/Products/Applications/*.app
+
 destination=upload
 [[ "${UPLOAD:-1}" == 0 ]] && destination=export
 cat >"$work/export.plist" <<PLIST

@@ -164,8 +164,13 @@ jobs:
       - name: UI tests
         run: |
           cd mobile/ios
-          xcodebuild -scheme Wave -destination "id=${{ steps.sim.outputs.id }}" -resultBundlePath ui-tests.xcresult test | tail -60
+          xcodebuild -scheme Wave -destination "id=${{ steps.sim.outputs.id }}" -resultBundlePath ui-tests.xcresult \
+            -derivedDataPath "$RUNNER_TEMP/dd" MARKETING_VERSION="$(node marketing-version.mjs)" test | tail -60
           exit "${PIPESTATUS[0]}"
+      # The version is the release's (package.json), in the app and in both
+      # extensions: the store refuses an upload where they differ.
+      - name: The app and its extensions carry the release version
+        run: ./mobile/ios/check-version.sh "$RUNNER_TEMP"/dd/Build/Products/Debug-iphonesimulator/wave-mesh.app
       - name: Keep the UI test results
         if: failure()
         uses: actions/upload-artifact@v4

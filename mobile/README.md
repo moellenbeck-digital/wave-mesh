@@ -260,6 +260,29 @@ App-Store-Profile, Archiv, Export und Upload zu App Store Connect über den
 API-Schlüssel — alles aus Umgebungsvariablen, nichts bleibt liegen. Dasselbe
 Skript läuft lokal und in CI.
 
+**Versionierung.** Die iOS-Version (`CFBundleShortVersionString`) ist immer die
+Release-Version: `version` in der Wurzel-`package.json`, ohne Vorabkennzeichen
+(`0.26.0-develop.3` wird `0.26.0`, Apple nimmt nur `X.Y.Z`). Sie wird nirgends
+von Hand gepflegt. `ios/marketing-version.mjs` leitet sie ab; `upload.sh` und die
+iOS-Tests in `testflight.yml` übergeben sie als `MARKETING_VERSION` an
+`xcodebuild`. In `ios/project.yml` steht nur der Platzhalter `0.0.0`, einmal in
+den gemeinsamen Einstellungen — er gilt damit für App, Tunnel- und
+Share-Extension, die der Store mit gleicher Version verlangt. Die Build-Nummer
+(`CURRENT_PROJECT_VERSION`) ist davon getrennt: App Store Connects nächste.
+Geprüft wird auf zwei Ebenen: `test/mobile/marketing-version.test.mjs` (läuft in
+`bun test`) prüft die Verdrahtung, `ios/check-version.sh` liest die fertige App
+samt Extensions aus (`upload.sh` am Archiv vor dem Upload, `testflight.yml` am
+Simulator-Build) und schlägt bei jeder Abweichung von `package.json` fehl.
+Lokal prüfen (macOS):
+
+```bash
+node mobile/ios/marketing-version.mjs                       # die erwartete Version
+cd mobile/ios && xcodegen generate
+xcodebuild -project Wave.xcodeproj -target Wave -showBuildSettings \
+  MARKETING_VERSION="$(node marketing-version.mjs)" | grep MARKETING_VERSION
+./check-version.sh <Pfad zu wave-mesh.app>                  # App + beide Extensions
+```
+
 Fest und nie mehr änderbar, sobald die App im Store ist:
 
 | | iOS | Android |

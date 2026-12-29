@@ -17,13 +17,16 @@ settings:
   base:
     DEVELOPMENT_TEAM: L6R92A4Y7C
     CODE_SIGN_STYLE: Automatic
-    # Shown in the store and in Settings. upload.sh overrides it with the
-    # release version (ios/marketing-version.mjs: package.json without a
-    # pre-release suffix), so nothing here is bumped by hand; this value only
-    # serves a local build and must not fall below the last release. The
-    # build number is set by the build (App Store Connect's next), so every
-    # upload is new to App Store Connect.
-    MARKETING_VERSION: "0.25.1"
+    # Shown in the store and in Settings. A placeholder, not a version: the
+    # build overrides it with the release version (ios/marketing-version.mjs:
+    # package.json without a pre-release suffix; upload.sh and the iOS tests in
+    # testflight.yml pass it to xcodebuild), so nothing here is bumped by hand
+    # and it cannot fall behind. Only a build that skips that, e.g. from Xcode,
+    # shows 0.0.0. It stands once, here, and so holds for the app and both
+    # extensions: the store refuses an upload where they differ. The build
+    # number is set by the build (App Store Connect's next), so every upload
+    # is new to App Store Connect.
+    MARKETING_VERSION: "0.0.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
