@@ -42,7 +42,7 @@ test("publication review cannot authorize edited inputs, another wave, offline w
   });
   model.section = 2;
   model.piers.set("one", { list, checkedAt: Date.now() });
-  model.draft("one").name = "app";
+  model.startEdit("one", "app", 2);
   model.reviewPublication("one");
   model.draft("one").localUrl = "http://localhost:4000";
   await model.publishReviewed("one");
@@ -102,6 +102,75 @@ test("manual DNS remains visible after refreshing a partial publication", async 
   });
   await model.publish("one", { name: "app", localUrl: "http://localhost:3000", port: "443" });
   expect(model.results.get("one")).toContain("_acme-challenge.app = proof");
+});
+
+test("a saved service empties its form; a refused one keeps it", async () => {
+  let refuse = true;
+  const sent: Request[] = [];
+  const saved = [
+    { name: "app", localUrl: "http://localhost:3000", state: "listening", url: null, detail: null },
+  ];
+  const { model } = setup(async (request) => {
+    sent.push(request);
+    return refuse
+      ? { type: "error", message: "busy", notice: null }
+      : ({ type: "local-services", services: saved } as Response);
+  });
+  model.section = 4;
+  model.startNew("one").draft.name = "app";
+  await model.savePrivate("one");
+  expect(model.editor("one")?.draft.name).toBe("app");
+  refuse = false;
+  await model.savePrivate("one");
+  expect(model.editor("one")).toBeUndefined();
+  expect(model.startNew("one").draft).toEqual({ name: "", localUrl: "http://localhost:3000", port: "443" });
+  // Adding never overwrites: the daemon would replace the entry of that name.
+  model.draft("one", true).name = " App ";
+  await model.savePrivate("one");
+  expect(sent).toHaveLength(2);
+  expect(model.results.get("one")).toContain("already exists");
+  // Editing the same entry is the way to change it.
+  const edit = model.startEdit("one", "app");
+  expect(edit?.draft.localUrl).toBe("http://localhost:3000");
+  await model.savePrivate("one");
+  expect(sent).toHaveLength(3);
+});
+
+test("a claimed name empties the public form even when its certificate fails", async () => {
+  const { model } = setup(async (request) => {
+    if (request.command === "expose") return { type: "exposed", exposed };
+    if (request.command === "cert") return { type: "error", message: "DNS unavailable", notice: null };
+    if (request.command === "exposed") return { type: "exposed-list", list };
+    return { type: "certs", certs: [] };
+  });
+  model.section = 2;
+  model.piers.set("one", { list: { ...list, names: [] }, checkedAt: Date.now() });
+  model.startNew("one").draft.name = "app";
+  model.reviewPublication("one");
+  await model.publishReviewed("one");
+  expect(model.editor("one")).toBeUndefined();
+  expect(model.results.get("one")).toBe("DNS unavailable");
+  // The same name again is an edit, not a new service.
+  model.startNew("one").draft.name = "app";
+  model.reviewPublication("one");
+  expect(model.publicationReview).toBeNull();
+});
+
+test("a certificate form closes once issued, not while DNS records are missing", async () => {
+  let waiting = true;
+  const { model } = setup(async (request) => {
+    if (request.command === "cert" && waiting)
+      return { type: "cert-waiting", waiting: { name: "x.one.example", records: [] } };
+    if (request.command === "exposed") return { type: "exposed-list", list };
+    return { type: "certs", certs: [] };
+  });
+  model.section = 3;
+  model.startNew("one").draft.name = "x.one.example";
+  await model.certificate("one", "x.one.example");
+  expect(model.editor("one")?.draft.name).toBe("x.one.example");
+  waiting = false;
+  await model.certificate("one", "x.one.example");
+  expect(model.editor("one")).toBeUndefined();
 });
 
 test("pushes do not fetch piers or discard drafts", () => {

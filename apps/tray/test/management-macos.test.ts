@@ -2,7 +2,7 @@ import { CString, ptr } from "bun:ffi";
 import { describe, expect, test } from "bun:test";
 import { ExposedList, type Request, Status } from "@wave/ipc";
 import { TrayController } from "../src/controller.ts";
-import { ManagementController } from "../src/management.ts";
+import { ManagementController, SERVICES } from "../src/management.ts";
 import type { Id } from "../src/objc.ts";
 
 describe.if(process.platform === "darwin")("native management lifecycle", () => {
@@ -36,13 +36,13 @@ describe.if(process.platform === "darwin")("native management lifecycle", () => 
     );
     const model = new ManagementController(tray, () => {});
     model.section = 2;
+    model.startNew("one");
     const window = new MacosManagementWindow(model, () => {});
     const native = window as unknown as {
       window: Id;
       fields: Map<string, Id>;
       controls: Map<number, Id>;
       profiles: Id;
-      tabs: Id;
       action(tag: number): void;
       updateChannel: Id;
       output: Id;
@@ -66,11 +66,10 @@ describe.if(process.platform === "darwin")("native management lifecycle", () => 
         for (let i = 0; i < 50; i++) window.prepare();
         expect(native.fields.get("name")).toBe(field);
         expect(value()).toBe("unfinished-entry");
-        expect(Number(msg(native.tabs, "segmentCount"))).toBe(2);
         native.action(107);
         window.prepare();
         expect(model.section).toBe(7);
-        expect(Number(msg(native.controls.get(100) as Id, "state"))).toBe(1);
+        expect(Number(msg(native.controls.get(140) as Id, "state"))).toBe(1);
         expect(native.connectionFields.get(122)?.text).toBe("10.64.0.2"); // Never a service's address.
         expect(native.connectionFields.get(123)?.text).toBe("fd00::2");
         expect(Number(msg(native.leaveExplanation, "isHidden"))).toBe(1);
@@ -86,11 +85,11 @@ describe.if(process.platform === "darwin")("native management lifecycle", () => 
         window.prepare();
         expect(model.section).toBe(0);
         expect(value()).toBe("unfinished-entry");
-        native.action(106);
+        native.action(145);
         window.prepare();
         expect(model.section).toBe(3);
-        expect(Number(msg(native.controls.get(106) as Id, "isEnabled"))).toBe(1);
-        native.action(108);
+        expect(Number(msg(native.controls.get(145) as Id, "isEnabled"))).toBe(1);
+        native.action(144);
         window.prepare();
         expect(value()).toBe("unfinished-entry");
         msgInt(native.profiles, "selectItemAtIndex:", 1);
@@ -144,7 +143,7 @@ describe.if(process.platform === "darwin")("native management lifecycle", () => 
         native.action(36);
         expect(tray.pending.has("one")).toBe(true);
         // One stable native empty-state row across heartbeat pushes.
-        model.section = 0;
+        model.section = SERVICES;
         window.prepare();
         const emptyRow = native.rowViews.get("empty")?.view;
         window.prepare();

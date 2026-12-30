@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAND_COLOUR, markPixmap } from "./icon.ts";
 import type { ManagementController } from "./management.ts";
-import { type DesktopControl, DesktopManagement, SIDEBAR } from "./management-desktop.ts";
+import { type DesktopControl, DesktopManagement, PRIMARY, SIDEBAR } from "./management-desktop.ts";
 import { type ButtonLook, type Frame, ManagementTheme } from "./management-win32-theme.ts";
 import type { ManagementWindow } from "./management-window.ts";
 import {
@@ -35,7 +35,6 @@ const CHILD = 0x40000000,
   VSCROLL = 0x200000;
 /** Fields get a frame painted by the parent and sit borderless inside it. */
 const FRAMED = new Set(["edit", "text", "list"]);
-const PRIMARY = new Set(["publish", "join", "save-private", "certificate-request", "save-update", "open"]);
 const MUTED = (id: string) => id.endsWith("help") || id === "scope" || id === "diag-scope";
 const HEADING = new Set(["heading", "settings-title"]);
 /** Height of a directory row: name and, below it, state and host. */
@@ -85,7 +84,7 @@ const LB = { add: 0x180, reset: 0x184, selected: 0x188, select: 0x186, top: 0x18
  * shared with GTK and names controls, not styles. */
 function look(spec: DesktopControl): ButtonLook {
   if (spec.x < SIDEBAR) return spec.kind === "check" ? "nav" : "nav-action";
-  if (spec.kind === "check") return /^(mode-|share:)/.test(spec.id) ? "segment" : "toggle";
+  if (spec.kind === "check") return "toggle";
   if (PRIMARY.has(spec.id)) return "primary";
   if (spec.id === "remove" || spec.id === "leave") return "danger";
   return "action";
@@ -489,11 +488,11 @@ export class WindowsManagementWindow implements ManagementWindow {
             (spec.id === "brand"
               ? 0xd // SS_OWNERDRAW; native static text retains its accessible name.
               : kind === "label"
-                ? // SS_NOPREFIX: "Geräte & Dienste" is not a mnemonic. One-line
+                ? // SS_NOPREFIX: an "&" in a label is not a mnemonic. One-line
                   // labels are centred vertically on the row and end in an ellipsis.
                   0x80 | (spec.h <= 34 ? 0x200 | 0x4000 : 0)
                 : kind === "button" || kind === "check"
-                  ? // BS_OWNERDRAW, checkboxes and segments included: the
+                  ? // BS_OWNERDRAW, checkboxes included: the
                     // native ones keep the system's light colours on a dark
                     // window. The BUTTON keeps keyboard, click and its name.
                     0xb

@@ -1,11 +1,12 @@
 import { locale } from "./messages.ts";
 
 const en = {
-  navigation: ["Devices & services", "Sharing from this Mac", "Diagnostics", "Settings"] as string[],
+  navigation: ["Devices", "Services", "Sharing from this Mac", "Diagnostics", "Settings"] as string[],
   openApp: "Open wavemesh…",
   addWave: "Add a wave…",
   details: "Connection details",
-  backToDirectory: "Back to devices & services",
+  backToDevices: "Back to devices",
+  backToServices: "Back to services",
   deviceIdentity: "This device in the wave",
   deviceName: "Device name",
   dnsName: "DNS name",
@@ -22,7 +23,6 @@ const en = {
   privateTab: "Inside the wave",
   publicTab: "Public via pier",
   certificates: "Certificates",
-  back: "Back to sharing",
   openShort: "Open",
   statusHelp: "About connection status",
   pathStatus: {
@@ -34,10 +34,19 @@ const en = {
   },
   copy: "Copy",
   copied: "Copied to clipboard",
-  newService: "New service…",
+  addService: "+ New service",
+  addCertificate: "+ New certificate",
+  newServiceTitle: "New service",
+  newCertificateTitle: "New certificate",
+  edit: "Edit",
+  editTitle: (name: string) => `Edit “${name}”`,
+  saveChanges: "Save changes",
+  requestCertificate: "Request certificate",
+  renew: "Renew certificate",
+  nameExists: (name: string) => `“${name}” already exists. To change it, select it and choose Edit.`,
   serviceCount: (n: number) => `${n} services`,
-  noMatches: "No matching devices or services. Try a different search.",
-  noServices: "No services in this wave yet. Switch to Devices or share a service from this Mac.",
+  noMatches: "No matches. Try a different search.",
+  noServices: "No services in this wave yet. Share a service from this Mac.",
   noDevices: "No devices in this wave yet.",
   serviceHint:
     "The connection status describes the device. It does not verify the application or its sign-in.",
@@ -104,7 +113,8 @@ const en = {
     "The local target accepts connections. This does not verify the public path or application sign-in.",
   targetFailed: "Cannot connect to the local target",
   approval: "Open browser approval again",
-  search: "Find devices and services",
+  searchDevices: "Find devices",
+  searchServices: "Find services",
   find: "Find",
   privateHelp:
     "Only devices allowed by this wave can reach these services. The backend stays on localhost. HTTP travels through the encrypted tunnel; this does not provide a browser HTTPS secure context.",
@@ -120,7 +130,6 @@ const en = {
   openService: "Open service",
   title: "Manage wave",
   wave: "Wave",
-  section: "View",
   refresh: "Refresh",
   join: "Join in browser",
   server: "Control server",
@@ -145,6 +154,8 @@ const en = {
   publicHelp:
     "Anyone on the internet can reach this service through the pier. The service must provide its own sign-in. Use an HTTP(S) address with an explicit port, for example http://localhost:3000.",
   selected: "Published service",
+  sharedService: "Service",
+  sharedCertificate: "Certificate",
   none: "None",
   unknown: "Not checked yet. Refresh to load the pier configuration.",
   noPier: "No pier configured. Open permissions in the browser to configure one.",
@@ -160,6 +171,7 @@ const en = {
   noCertificates: "No certificates for this wave.",
   certificatesNotLoaded: "Certificates have not been loaded yet. Choose Refresh.",
   noOwnServices: "This device offers no private services.",
+  noPublicServices: "This device publishes no services.",
   ownServices: "Services on this device",
   invalidServer: "Enter an HTTP(S) control-server URL without credentials, query or fragment.",
   invalidPort: "The listener port must be an integer from 1 to 65535.",
@@ -184,11 +196,12 @@ const en = {
 };
 
 const de: typeof en = {
-  navigation: ["Geräte & Dienste", "Freigaben dieses Macs", "Diagnose", "Einstellungen"],
+  navigation: ["Geräte", "Dienste", "Freigaben dieses Macs", "Diagnose", "Einstellungen"],
   openApp: "wavemesh öffnen…",
   addWave: "Wave hinzufügen…",
   details: "Verbindungsdetails",
-  backToDirectory: "Zurück zu Geräte & Dienste",
+  backToDevices: "Zurück zu den Geräten",
+  backToServices: "Zurück zu den Diensten",
   deviceIdentity: "Dieses Gerät im Wave",
   deviceName: "Gerätename",
   dnsName: "DNS-Name",
@@ -205,7 +218,6 @@ const de: typeof en = {
   privateTab: "Im Wave",
   publicTab: "Öffentlich über Pier",
   certificates: "Zertifikate",
-  back: "Zurück zu den Freigaben",
   openShort: "Öffnen",
   statusHelp: "Hinweise zum Verbindungsstatus",
   pathStatus: {
@@ -217,10 +229,19 @@ const de: typeof en = {
   },
   copy: "Kopieren",
   copied: "In die Zwischenablage kopiert",
-  newService: "Neuer Dienst…",
+  addService: "+ Neuer Dienst",
+  addCertificate: "+ Neues Zertifikat",
+  newServiceTitle: "Neuer Dienst",
+  newCertificateTitle: "Neues Zertifikat",
+  edit: "Bearbeiten",
+  editTitle: (name) => `„${name}“ bearbeiten`,
+  saveChanges: "Änderungen speichern",
+  requestCertificate: "Zertifikat anfordern",
+  renew: "Zertifikat erneuern",
+  nameExists: (name) => `„${name}“ gibt es schon. Zum Ändern wähle es aus und klicke auf „Bearbeiten“.`,
   serviceCount: (n) => `${n} Dienste`,
-  noMatches: "Keine passenden Geräte oder Dienste. Versuche einen anderen Suchbegriff.",
-  noServices: "Noch keine Dienste in diesem Wave. Wechsle zu Geräte oder gib einen Dienst dieses Macs frei.",
+  noMatches: "Keine Treffer. Versuche einen anderen Suchbegriff.",
+  noServices: "Noch keine Dienste in diesem Wave. Gib einen Dienst dieses Macs frei.",
   noDevices: "Noch keine Geräte in diesem Wave.",
   serviceHint:
     "Der Verbindungsstatus beschreibt das Gerät. Er prüft weder die Anwendung noch ihre Anmeldung.",
@@ -289,7 +310,8 @@ const de: typeof en = {
     "Das lokale Ziel nimmt Verbindungen an. Damit sind weder der öffentliche Weg noch die Anmeldung am Dienst geprüft.",
   targetFailed: "Keine Verbindung zum lokalen Ziel",
   approval: "Browserfreigabe erneut öffnen",
-  search: "Geräte und Dienste suchen",
+  searchDevices: "Geräte suchen",
+  searchServices: "Dienste suchen",
   find: "Suchen",
   privateHelp:
     "Nur Geräte, die dieser Wave erlaubt, erreichen diese Dienste. Das Ziel bleibt auf localhost. HTTP läuft durch den verschlüsselten Tunnel; das ersetzt keinen HTTPS-Sicherheitskontext im Browser.",
@@ -305,7 +327,6 @@ const de: typeof en = {
   openService: "Dienst öffnen",
   title: "Wave verwalten",
   wave: "Wave",
-  section: "Ansicht",
   refresh: "Aktualisieren",
   join: "Im Browser beitreten",
   server: "Control-Server",
@@ -330,6 +351,8 @@ const de: typeof en = {
   publicHelp:
     "Jeder im Internet kann diesen Dienst über den Pier erreichen. Der Dienst muss eine eigene Anmeldung anbieten. Verwende eine HTTP(S)-Adresse mit Port, zum Beispiel http://localhost:3000.",
   selected: "Veröffentlichter Dienst",
+  sharedService: "Dienst",
+  sharedCertificate: "Zertifikat",
   none: "Keiner",
   unknown: "Noch nicht geprüft. Lade die Pier-Konfiguration mit „Aktualisieren“.",
   noPier: "Kein Pier eingerichtet. Öffne die Berechtigungen im Browser, um einen einzurichten.",
@@ -345,6 +368,7 @@ const de: typeof en = {
   noCertificates: "Keine Zertifikate für diesen Wave.",
   certificatesNotLoaded: "Zertifikate wurden noch nicht geladen. Wähle Aktualisieren.",
   noOwnServices: "Dieses Gerät bietet keine privaten Dienste an.",
+  noPublicServices: "Dieses Gerät veröffentlicht keine Dienste.",
   ownServices: "Dienste auf diesem Gerät",
   invalidServer: "Gib eine HTTP(S)-Control-Server-Adresse ohne Zugangsdaten, Query oder Fragment ein.",
   invalidPort: "Der Listener-Port muss eine ganze Zahl zwischen 1 und 65535 sein.",
@@ -375,30 +399,30 @@ export const managementWords = (platform: NodeJS.Platform = process.platform): t
     return {
       ...words,
       navigation: [
-        words.navigation[0] ?? "",
+        ...words.navigation.slice(0, 2),
         locale() === "de" ? "Freigaben dieses Geräts" : "Sharing from this device",
-        ...words.navigation.slice(2),
+        ...words.navigation.slice(3),
       ],
       thisMac: locale() === "de" ? "Dieses Gerät · Alle Waves" : "This device · All waves",
       localDevice: locale() === "de" ? "Dieses Gerät" : "This device",
       noServices:
         locale() === "de"
-          ? "Noch keine Dienste in diesem Wave. Wechsle zu Geräte oder gib einen Dienst dieses Geräts frei."
-          : "No services in this wave yet. Switch to Devices or share a service from this device.",
+          ? "Noch keine Dienste in diesem Wave. Gib einen Dienst dieses Geräts frei."
+          : "No services in this wave yet. Share a service from this device.",
     };
   if (platform !== "win32") return words;
   return {
     ...words,
     navigation: [
-      words.navigation[0] ?? "",
+      ...words.navigation.slice(0, 2),
       locale() === "de" ? "Freigaben dieses PCs" : "Sharing from this PC",
-      ...words.navigation.slice(2),
+      ...words.navigation.slice(3),
     ],
     thisMac: locale() === "de" ? "Dieser PC · Alle Waves" : "This PC · All waves",
     localDevice: locale() === "de" ? "Dieser PC" : "This PC",
     noServices:
       locale() === "de"
-        ? "Noch keine Dienste in diesem Wave. Wechsle zu Geräte oder gib einen Dienst dieses PCs frei."
-        : "No services in this wave yet. Switch to Devices or share a service from this PC.",
+        ? "Noch keine Dienste in diesem Wave. Gib einen Dienst dieses PCs frei."
+        : "No services in this wave yet. Share a service from this PC.",
   };
 };

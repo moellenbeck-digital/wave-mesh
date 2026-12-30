@@ -118,7 +118,13 @@ if (process.argv.includes("--tour")) {
     }),
   });
 }
-model.section = process.argv.includes("--diagnostics") ? 6 : process.argv.includes("--details") ? 7 : 0;
+model.section = process.argv.includes("--diagnostics")
+  ? 6
+  : process.argv.includes("--details")
+    ? 7
+    : process.argv.includes("--services")
+      ? 8
+      : 0;
 window = new MacosManagementWindow(model, () => {});
 window.open();
 msg1(

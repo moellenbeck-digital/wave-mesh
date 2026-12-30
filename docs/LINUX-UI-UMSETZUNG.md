@@ -5,7 +5,7 @@ Docker-Nachweise wurden mit Testbuild `0.19.1+linux-ui.20261130` erhoben.
 
 ## Bedienung
 
-Das Tray öffnet ein einziges GTK4-Hauptfenster. Links stehen Geräte & Dienste,
+Das Tray öffnet ein einziges GTK4-Hauptfenster. Links stehen Geräte, Dienste,
 Freigaben dieses Geräts, Diagnose, Einstellungen und Wave hinzufügen. Der
 gewählte Wave und sein Verbindungszustand bleiben oberhalb des Arbeitsbereichs
 sichtbar; Einstellungen gelten geräteweit und zeigen keinen Wave-Filter.

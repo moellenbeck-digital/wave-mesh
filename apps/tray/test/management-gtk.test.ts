@@ -15,10 +15,10 @@ afterEach(() => setLocale("en"));
 test("Linux uses device wording in both languages without changing Mac or Windows labels", () => {
   for (const language of ["en", "de"] as const) {
     setLocale(language);
-    expect(managementWords("linux").navigation[1]).not.toContain("Mac");
-    expect(managementWords("linux").navigation[1]).not.toContain("PC");
-    expect(managementWords("darwin").navigation[1]).toContain("Mac");
-    expect(managementWords("win32").navigation[1]).toContain("PC");
+    expect(managementWords("linux").navigation[2]).not.toContain("Mac");
+    expect(managementWords("linux").navigation[2]).not.toContain("PC");
+    expect(managementWords("darwin").navigation[2]).toContain("Mac");
+    expect(managementWords("win32").navigation[2]).toContain("PC");
     const model = new ManagementController(
       new TrayController(
         async () => ({ type: "ok" }),
@@ -33,8 +33,8 @@ test("Linux uses device wording in both languages without changing Mac or Window
       () => {},
       "linux",
     );
-    expect(presentation.controls(1000, 700).find((c) => c.id === "nav:4")?.text).toBe(
-      managementWords("linux").navigation[1],
+    expect(presentation.controls(1000, 700).find((c) => c.id === "nav:4:group")?.text).toBe(
+      managementWords("linux").navigation[2],
     );
   }
 });

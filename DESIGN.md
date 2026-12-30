@@ -182,7 +182,7 @@ weiten die Karte nicht auf.
 
 Das Statusmenü öffnet ein dauerhaftes, vergrößerbares Hauptfenster. Es bleibt
 beim Browserwechsel offen. Die vier Aufgaben stehen in der Seitenleiste;
-Segmente unterscheiden Dienste/Geräte und private/öffentliche Freigaben.
+Private und öffentliche Freigaben sowie Zertifikate sind eigene Einträge der Seitenleiste.
 Die Auswahl bleibt bei Statusupdates erhalten. Benannte Formularzeilen sind
 links ausgerichtet.
 Eine Statusaktualisierung ersetzt keine Eingabefelder und setzt keine Entwürfe
@@ -368,15 +368,15 @@ Ausgewählte Navigation verwendet `selection` mit `onSelection`, Hauptaktionen
 `actionFill` mit weißem Text; Dienst-Links verwenden `accent`. Die Palette liegt
 in `design/product-colors.json` und wird auch von der Tray-Karte gelesen.
 
-Vier Aufgaben statt sechs gleichrangiger Verwaltungs-Tabs: Geräte & Dienste,
-Freigaben dieses Macs, Diagnose, Einstellungen. Im Freigabebereich unterscheiden
-zwei Segmente „Im Wave“ und „Öffentlich über Pier“. Zertifikate sind aus diesem
-Kontext erreichbar. Öffentlicher Zugriff wird vor dem Senden zusammen mit dem
+Fünf Aufgaben statt sechs gleichrangiger Verwaltungs-Tabs: Geräte, Dienste,
+Freigaben dieses Macs, Diagnose, Einstellungen. Unter der
+Gruppe „Freigaben dieses Macs“ stehen eingerückt „Im Wave“,
+„Öffentlich über Pier“ und „Zertifikate“ (seit 30.12.2026, vorher Segmente). Öffentlicher Zugriff wird vor dem Senden zusammen mit dem
 konkreten Ziel gezeigt und ausdrücklich bestätigt. Das Statusmenü enthält keine
 Geräteliste mehr. Einstellungen gelten für den Mac und zeigen keinen Wave-Filter.
 
-Native Suchfelder, Buttons und Segmente liefern Tastaturbedienung und benannte
-Accessibility-Elemente. ⌘F fokussiert in „Geräte & Dienste“ die Suche. Geräte ohne Dienste erhalten
+Native Suchfelder und Buttons liefern Tastaturbedienung und benannte
+Accessibility-Elemente. ⌘F fokussiert die Suche der zuletzt geöffneten Liste (Geräte oder Dienste). Geräte ohne Dienste erhalten
 keinen Aufklappknopf. Pfad-/Verbindungsstatus ist keine Zusicherung über die
 Gesundheit einer Webanwendung. Alle Beschriftungen gibt es auf Deutsch und Englisch.
 
@@ -389,7 +389,8 @@ Trenner (`#2b303e`) hält lange Listen lesbar. Lange Namen/Adressen werden mitti
 gekürzt, die vollständigen Werte bleiben als Tooltip und beim Kopieren erhalten.
 Die Geräteansicht verwendet dieselben Spalten; Geräteadressen bleiben sichtbar.
 
-Ansichtsschalter und Suche teilen eine Zeile. Die Erklärung zum Tunnelstatus ist
+Geräte und Dienste sind eigene Seiten mit eigener Suche (seit 30.12.2026, vorher
+ein Ansichtsschalter auf einer Seite). Die Erklärung zum Tunnelstatus ist
 über ein beschriftetes Info-Symbol abrufbar. Ein ruhender Pfad heißt „Kein
 Datenverkehr“, fehlende Pfadbestätigung „Kein bestätigter Pfad“; daraus wird kein
 laufender Verbindungsversuch oder geprüfter HTTP-Dienst abgeleitet. Kopieren
@@ -399,9 +400,9 @@ unsichtbar und werden erst für die ausgewählte Aufgabe eingeblendet.
 
 ### Verbindungsdetails
 
-Die Detailseite ist eine Unterseite von Geräte & Dienste; die Navigation behält
-hier ihre Markierung. Der Kopf bietet die eindeutige Rückaktion „Zurück zu Geräte
-& Dienste“ statt eines Links auf die bereits geöffnete Seite. Zuerst stehen
+Die Detailseite ist eine Unterseite der Liste, aus der sie geöffnet wurde; die
+Navigation behält hier ihre Markierung. Der Kopf bietet die eindeutige Rückaktion
+„Zurück zu den Geräten“ bzw. „Zurück zu den Diensten“ statt eines Links auf die bereits geöffnete Seite. Zuerst stehen
 Gerätename, DNS-Name, eigene IPv4-/IPv6-Adresse und Control-Server als beschriftete,
 selektierbare Werte mit ausgerichteten Kopieraktionen. Adressen kommen aus
 `profile.self`; die ebenfalls in `profile.addresses` enthaltenen Dienstadressen
@@ -464,7 +465,7 @@ als datierter Teststand vom 29.11.2026 erhalten.
 ## Natives Linux-Hauptfenster (30.11.2026)
 
 Linux verwendet jetzt ein persistentes GTK4-Hauptfenster mit derselben
-Aufgabenstruktur wie macOS und Windows: Geräte & Dienste, Freigaben dieses
+Aufgabenstruktur wie macOS und Windows: Geräte, Dienste, Freigaben dieses
 Geräts, Diagnose, Einstellungen und Wave hinzufügen. Das Tray-Menü ist kompakt;
 Linksklick oder „wavemesh öffnen“ präsentiert dasselbe Fenster. Schließen und
 Escape verbergen es, der Tunnel läuft weiter. Die bisherige Overlay-Karte wird
@@ -477,8 +478,9 @@ liefern die Tastaturbedienung. Strg+F fokussiert die Suche. Fenstergröße zunä
 1040 × 700, mindestens 780 × 480; der Arbeitsbereich und lange Listen scrollen,
 Sidebar und Wave-Kopf bleiben stehen. Einstellungen sind geräteweit.
 
-Im Freigabebereich markieren Segmente „Im Wave“, „Öffentlich über Pier“ und
-„Zertifikate“ die aktuelle Aufgabe. Die Veröffentlichung erhält eine eigene
+Unter „Freigaben dieses Geräts“ stehen in der Sidebar „Im Wave“, „Öffentlich über Pier“ und
+„Zertifikate“; der offene Eintrag ist markiert. Jede dieser Seiten zeigt ihre
+Einträge in einem Dropdown mit „+“ zum Anlegen und „Bearbeiten“ für die Auswahl, oder genau ein Formular. Die Veröffentlichung erhält eine eigene
 Prüfansicht mit Publikum, öffentlicher Adresse, lokalem Ziel, endgültiger
 Bestätigung und Abbrechen. Verlassen ist ebenfalls zweistufig. Eingaben bleiben
 bei Statusmeldungen und Navigation erhalten. Veraltete Daten werden benannt;

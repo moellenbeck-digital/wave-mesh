@@ -231,7 +231,7 @@ export async function runTray(options: TrayOptions = {}): Promise<void> {
             ...managementEntries(
               status,
               { id: manageMenuId, label: managementWords().openApp },
-              { id: settingsMenuId, label: managementWords().navigation[3] },
+              { id: settingsMenuId, label: managementWords().navigation[4] },
             ),
             ...entries,
           ]

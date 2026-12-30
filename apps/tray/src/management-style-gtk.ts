@@ -18,6 +18,7 @@ window.wave-management { background: ${DARK.background}; color: ${DARK.text}; fo
 .wave-management button.danger { color: ${DARK.danger}; }
 .wave-management button:disabled { opacity: 0.45; }
 .wave-management button:focus-visible, .wave-management entry:focus-within, .wave-management row:focus-visible { outline: 2px solid ${DARK.accent}; outline-offset: 2px; }
+.wave-management entry:disabled { opacity: 0.55; }
 .wave-management entry, .wave-management dropdown > button { background: ${DARK.surface}; color: ${DARK.text}; border: 1px solid ${DARK.border}; }
 .wave-management entry { padding: 7px; border-radius: 7px; }
 .wave-management list { background: ${DARK.background}; color: ${DARK.text}; }

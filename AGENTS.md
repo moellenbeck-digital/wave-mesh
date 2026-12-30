@@ -3832,14 +3832,21 @@ Geräteliste. Linux und Windows verwenden weiterhin die bisherige Tray-Karte.
 Die folgenden Kartenregeln beschreiben diese Hosts und den weiter vorhandenen
 Mac-Kartenrenderer; sie verlangen nicht, ihn zusätzlich zum Hauptfenster zu öffnen.
 
-Im Hauptfenster führen vier Sidebar-Einträge zu Geräte & Dienste, Freigaben
-dieses Macs, Diagnose und Einstellungen. Der Beitritt ist eine Aktion;
+Im Hauptfenster führt die Sidebar zu Geräte, Dienste, Diagnose und Einstellungen;
+unter „Freigaben dieses Macs“ (öffnet den ersten Unterpunkt, wird nie markiert) stehen
+„Im Wave“, „Öffentlich über Pier“ und „Zertifikate“ (`navigationEntries()` in
+`management.ts`, auf allen drei Desktops). Geräte und Dienste sind zwei Seiten mit je eigener Suche;
+die Verbindungsdetails gehören zu der, von der aus sie geöffnet wurden. Der Beitritt ist eine Aktion;
 Verlassen und Browserverwaltung stehen unter Verbindungsdetails. Einstellungen
 sind geräteweit und blenden die Wave-Auswahl aus. Dienste zeigen die vom Daemon
 fertig gelieferten URLs mit Öffnen/Kopieren; die Geräteansicht klappt Dienste
 auf. Suche filtert lokal. Der Pfad beschreibt den Tunnel, keine HTTP-Gesundheit.
 
-Private und öffentliche Freigaben behalten getrennte Entwürfe pro Profil-ID.
+Freigaben und Zertifikate zeigen entweder ihre Einträge in einem Dropdown oder genau ein Formular
+(`Editor` in `management.ts`, je Seite und Profil-ID): „+“ öffnet ein leeres,
+„Bearbeiten“ das ausgewählte, dessen Name fest ist. Nach einem Erfolg ist das
+Formular weg, nach einem Fehler bleibt es. Einen vorhandenen Namen neu anzulegen
+wird abgelehnt, denn der Daemon ersetzte den Eintrag still.
 Öffentliches Publizieren führt erst über eine Prüfung von Ziel, Wave, Name und
 Port. Ändert sich eine Eingabe danach, braucht es eine neue Bestätigung.
 Status-Pushes fragen keinen Pier ab: das könnte eine gemeinsame Zone anlegen.
@@ -4487,9 +4494,9 @@ nach IDs (`HEADER`), nicht nach `y`. Unter Windows:
   erreicht. Danach gelten `DarkMode_CFD`/`DarkMode_Explorer` für Combo,
   Listen und Scrollbalken sowie die dunkle Titelleiste per DWM-Attribut 20.
   Bei hohem Kontrast entfällt alles davon, und alle Farben kommen vom System.
-- **Buttons, Navigation, Segmente und Checkboxen sind owner-drawn**, die Liste
+- **Buttons, Navigation und Checkboxen sind owner-drawn**, die Liste
   ist `LBS_OWNERDRAWFIXED` mit zwei Zeilen. Felder sitzen randlos in einem Rahmen,
-  den der Fensterhintergrund malt. Preis: Narrator hört bei Navigation, Segmenten
+  den der Fensterhintergrund malt. Preis: Narrator hört bei Navigation
   und Checkboxen keinen „aktiviert“-Zustand mehr, nur den Namen.
 - Steuerelemente entstehen an ihrer endgültigen Stelle. Werden sie 1×1 erzeugt und
   dann verschoben, nehmen sie ein weißes Pixel mit.

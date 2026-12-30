@@ -4,6 +4,18 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔮 In Entwicklung
+
+### Verbesserungen
+
+- **Tray: Geräte und Dienste sind jetzt zwei Seiten.** Im Hauptfenster (Linux, macOS, Windows) hat jede Liste einen eigenen Eintrag in der Seitenleiste und eine eigene Suche. Der Umschalter auf der gemeinsamen Seite entfällt.
+
+- **Tray: Freigaben stehen direkt in der Seitenleiste.** „Im Wave“, „Öffentlich über Pier“ und „Zertifikate“ sind jetzt Menüpunkte unter „Freigaben dieses Geräts“ statt Umschalter auf der Seite.
+
+- **Tray: Neu und Bearbeiten sind getrennt.** Freigaben und Zertifikate zeigen zuerst ihre Einträge in einem Dropdown. „+ Neuer Dienst“ bzw. „+ Neues Zertifikat“ öffnet ein leeres Formular, „Bearbeiten“ das ausgewählte. Nach dem Speichern ist das Formular wieder leer, auch beim Hinzufügen eines Waves. Einen Namen, den es schon gibt, legst du nicht mehr aus Versehen neu an.
+
+---
+
 ## ✅ Stable v0.26.1 (30.12.2026)
 
 ### Verbesserungen (gegenüber v0.26.0)

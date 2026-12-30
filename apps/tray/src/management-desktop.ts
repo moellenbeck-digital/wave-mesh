@@ -1,6 +1,6 @@
 import { profileKeyOf, profileName, readNotice, receiveBlock } from "@wave/ipc";
 import { diagnosticView, summarizeEvents } from "./diagnostics-view.ts";
-import type { ManagementController } from "./management.ts";
+import { DEVICES, type ManagementController, navigationEntries, SERVICES } from "./management.ts";
 import { managementWords } from "./management-messages.ts";
 import { directoryRows } from "./management-view.ts";
 import { locale, t } from "./messages.ts";
@@ -18,6 +18,18 @@ export interface DesktopControl {
   h: number;
 }
 
+/** The one action a page is for. */
+export const PRIMARY = new Set([
+  "add-item",
+  "publish",
+  "review",
+  "join",
+  "save-private",
+  "certificate-request",
+  "save-update",
+  "open",
+]);
+
 /** Width of the sidebar; everything left of it is navigation. */
 export const SIDEBAR = 240;
 /** Space between the sidebar and the work area, and the work area's right margin. */
@@ -30,15 +42,43 @@ const LABEL = 212;
 /** Where the page body starts below the wave header and the page heading. */
 export const BODY = 204;
 
+/** A page is headed by the name of its sidebar entry; two pages have none. */
+export function pageTitle(section: number, words: ReturnType<typeof managementWords>): string {
+  if (section === 1) return words.addWave;
+  if (section === 7) return words.details;
+  return navigationEntries(words).find((entry) => !entry.group && entry.section === section)?.text ?? "";
+}
+
+/** What the pages share to place their controls. */
+interface Page {
+  add: (
+    id: string,
+    kind: DesktopControl["kind"],
+    text: string,
+    x: number,
+    y: number,
+    w: number,
+    h?: number,
+    extra?: Partial<DesktopControl>,
+  ) => void;
+  label: (id: string, text: string, h?: number) => void;
+  field: (id: string, text: string, value: string, enabled?: boolean) => void;
+  button: (id: string, text: string, enabled?: boolean) => void;
+  x: number;
+  w: number;
+  writable: boolean;
+  y: () => number;
+  move: (by: number) => void;
+}
+
 /** Native-host presentation state. No HWND, browser API or transport of its own. */
 export class DesktopManagement {
-  query = "";
-  mode: "services" | "devices" = "services";
+  /** Each directory keeps its own search. */
+  private readonly queries = { services: "", devices: "" };
   row = "";
   readonly expanded = new Set<string>();
   server = "https://";
   newWave = false;
-  certificateName = "";
   channel: "stable" | "insiders" | "develop" | null = null;
   autoUpdate = false;
   private updateEdited = false;
@@ -52,6 +92,10 @@ export class DesktopManagement {
     private readonly platform: NodeJS.Platform = "win32",
   ) {}
 
+  private get mode(): "services" | "devices" {
+    return this.model.section === SERVICES ? "services" : "devices";
+  }
+
   private contextChanged(): void {
     const context = `${this.model.selected}/${this.model.section}`;
     if (context === this.context) return;
@@ -59,7 +103,6 @@ export class DesktopManagement {
     this.confirmation = "";
     this.model.publicationReview = null;
     this.row = "";
-    this.certificateName = "";
   }
 
   controls(width: number, height: number): DesktopControl[] {
@@ -90,19 +133,27 @@ export class DesktopManagement {
       w = Math.max(500, width - x - GUTTER);
     const available = !m.tray.unreachable;
     const writable = available && !!key && !m.tray.pending.has(key);
-    const nav = [0, 4, 6, 5];
     add("brand", "label", "wavemesh", 24, 24, 192, 36);
-    nav.forEach((section, i) => {
-      add(`nav:${section}`, "check", words.navigation[i] ?? "", 16, 84 + i * 46, 208, 40, {
-        // Sub-pages keep their parent marked: details belong to the directory.
-        value: String(
-          section === m.section ||
-            (section === 4 && [2, 3].includes(m.section)) ||
-            (section === 0 && m.section === 7),
-        ),
-      });
+    const entries = navigationEntries(words);
+    entries.forEach(({ text, section, group, nested }, i) => {
+      const top = 80 + i * 40,
+        inset = nested ? 16 : 0;
+      // A group looks like any entry, but the mark stays on the page below it.
+      add(
+        group ? `nav:${section}:group` : `nav:${section}`,
+        "check",
+        text,
+        16 + inset,
+        top,
+        208 - inset,
+        36,
+        {
+          // Sub-pages keep their parent marked: details belong to the directory.
+          value: String(!group && section === m.navigationPage),
+        },
+      );
     });
-    add("nav:1", "button", words.addWave, 16, 84 + nav.length * 46 + 16, 208, 40);
+    add("nav:1", "button", words.addWave, 16, 80 + entries.length * 40 + 12, 208, 36);
     let y: number;
     if (m.section !== 5) {
       add("wave-label", "label", words.wave, x, 24, 92, ROW);
@@ -129,19 +180,21 @@ export class DesktopManagement {
       add("nav:7", "button", words.details, x + 150 + GAP, 100, 220, ROW, { enabled: !!key });
       add("refresh", "button", words.refresh, x + w - 150, 100, 150, ROW, { enabled: available });
       // GTK sets its own title label; this one is for hosts that place controls.
-      const headings: Record<number, string> = {
-        0: words.navigation[0] ?? "",
-        1: words.addWave,
-        2: m.publicationReview ? words.publishReview : (words.navigation[1] ?? ""),
-        3: words.certificates,
-        4: words.navigation[1] ?? "",
-        6: words.navigation[2] ?? "",
-        7: words.details,
-      };
-      add("heading", "label", headings[m.section] ?? "", x, 156, w, 32);
+      const editor = m.editor(key);
+      const heading =
+        m.section === 2 && m.publicationReview
+          ? words.publishReview
+          : editor
+            ? editor.original !== null
+              ? words.editTitle(editor.original)
+              : m.section === 3
+                ? words.newCertificateTitle
+                : words.newServiceTitle
+            : pageTitle(m.section, words);
+      add("heading", "label", heading, x, 156, w, 32);
       y = BODY;
     } else {
-      add("settings-title", "label", words.navigation[3] ?? "", x, 24, w - 150 - GAP, ROW);
+      add("settings-title", "label", pageTitle(m.section, words), x, 24, w - 150 - GAP, ROW);
       add("refresh", "button", words.refresh, x + w - 150, 24, 150, ROW, { enabled: available });
       y = 82;
     }
@@ -155,9 +208,9 @@ export class DesktopManagement {
       add(id, "label", text, x, y, w, h);
       y += h + GAP;
     };
-    const field = (id: string, text: string, value: string) => {
+    const field = (id: string, text: string, value: string, enabled = true) => {
       add(`${id}-label`, "label", text, x, y, LABEL - GAP, ROW);
-      add(id, "edit", value, x + LABEL, y, w - LABEL, ROW);
+      add(id, "edit", value, x + LABEL, y, w - LABEL, ROW, { enabled });
       y += ROW + GAP;
     };
     const button = (id: string, text: string, enabled = writable) => {
@@ -223,16 +276,10 @@ export class DesktopManagement {
       label("empty", words.empty, 80);
       return controls;
     }
-    if (m.section === 0) {
+    if (m.section === DEVICES || m.section === SERVICES) {
       const half = (w - GAP) / 2;
-      add("mode-services", "check", words.services, x, y, half, ROW, {
-        value: String(this.mode === "services"),
-      });
-      add("mode-devices", "check", words.devices, x + half + GAP, y, half, ROW, {
-        value: String(this.mode === "devices"),
-      });
-      y += ROW + GAP;
-      field("search", words.search, this.query);
+      const query = this.queries[this.mode];
+      field("search", this.mode === "services" ? words.searchServices : words.searchDevices, query);
       const rows = this.rows();
       if (!rows.some((r) => r.key === this.row)) this.row = rows[0]?.key ?? "";
       label("scope", words.serviceHint, 22);
@@ -257,7 +304,7 @@ export class DesktopManagement {
         "row-detail",
         "text",
         selected?.detail ??
-          (this.query ? words.noMatches : this.mode === "services" ? words.noServices : words.noDevices),
+          (query ? words.noMatches : this.mode === "services" ? words.noServices : words.noDevices),
         x,
         y,
         w,
@@ -325,113 +372,157 @@ export class DesktopManagement {
         Math.max(80, bottom - y),
       );
     } else {
-      const third = (w - 2 * GAP) / 3;
-      [4, 2, 3].forEach((section, i) => {
-        // A segment: it shows which of the three tasks is open.
-        add(
-          `share:${section}`,
-          "check",
-          [words.privateTab, words.publicTab, words.certificates][i] ?? "",
-          x + i * (third + GAP),
-          y,
-          third,
-          ROW,
-          { value: String(section === m.section) },
-        );
+      this.sharing(m.section, key, {
+        add,
+        label,
+        field,
+        button,
+        x,
+        w,
+        writable,
+        y: () => y,
+        move: (n) => {
+          y += n;
+        },
       });
-      y += ROW + GAP;
-      if (m.section === 3) {
-        label("cert-help", words.certHelp, 60);
-        field("certificate", words.certificate, this.certificateName);
-        button("certificate-request", words.repair);
-        add(
-          "certificates",
-          "text",
-          m
-            .certificatesFor(key)
-            .map((c) => `${c.name}\r\n${c.notAfter}\r\n${c.chainPath}`)
-            .join("\r\n\r\n") || (m.certificatesLoaded ? words.noCertificates : words.certificatesNotLoaded),
-          x,
-          y,
-          w,
-          Math.max(100, bottom - y),
-        );
-      } else {
-        const privateService = m.section === 4;
-        const supported = !privateService || m.supports("private-services");
-        const draft = m.draft(key, privateService);
-        const pier = m.piers.get(key)?.list;
-        label(
-          "sharing-help",
-          privateService ? (supported ? words.privateHelp : words.updateRequired) : words.publicHelp,
-          72,
-        );
-        const items = privateService
-          ? (m.localServices.get(key) ?? []).map((s) => ({
-              key: s.name,
-              text: `${s.name} · ${words.privateState[s.state]}`,
-            }))
-          : (pier?.names ?? []).map((s) => ({ key: s.name, text: `${s.name} · ${words.state[s.state]}` }));
-        add("service-select", "choice", words.selected, x, y, w, ROW, {
-          items: [{ key: "", text: words.newService }, ...items],
-          value: this.row,
-        });
-        y += ROW + GAP;
-        field("name", words.name, draft.name);
-        field("target", words.target, draft.localUrl);
-        if (!privateService) field("port", words.port, draft.port);
-        if (privateService) button("save-private", words.savePrivate, writable && supported);
-        else {
-          if (!pier) button("load-pier", words.checkPier);
-          else if (!pier.allowed || !pier.pier)
-            label("pier-problem", !pier.allowed ? words.notAllowed : words.noPier, 48);
-          if (m.publicationReview) {
-            label(
-              "review-summary",
-              `${words.publicAudience}\n${words.publicAddress}: https://${draft.name}.${pier?.zone ?? ""}\n${draft.localUrl} → ${draft.port}`,
-              72,
-            );
-            button("publish", words.publish, writable && !!pier?.allowed && !!pier.pier);
-            button("cancel-review", words.dismiss, true);
-          } else button("review", words.reviewPublish, writable && !!pier?.allowed && !!pier.pier);
-        }
-        if (this.row && !m.publicationReview) {
-          const service = privateService
-            ? m.localServices.get(key)?.find((s) => s.name === this.row)
-            : pier?.names.find((s) => s.name === this.row);
-          const url = service && "dnsName" in service ? `https://${service.dnsName}` : service?.url;
-          add("service-address", "text", [url, service?.detail].filter(Boolean).join("\n"), x, y, w, 58);
-          y += 58 + GAP;
-          const half = (w - GAP) / 2;
-          add("open-own-service", "button", words.openService, x, y, half, ROW, { enabled: !!url });
-          if (!privateService)
-            add("repair-service", "button", words.repair, x + half + GAP, y, half, ROW, {
-              enabled: writable,
-            });
-          y += ROW + GAP;
-          button(
-            "remove",
-            this.confirmation === "remove"
-              ? privateService
-                ? words.confirmPrivate
-                : words.confirmRemove
-              : privateService
-                ? words.removePrivate
-                : words.remove,
-          );
-          if (this.confirmation) button("cancel-confirm", words.dismiss, true);
-          if (m.supports("service-probe")) button("probe", words.probe);
-        }
-      }
     }
     return controls;
+  }
+
+  /** A sharing page is either its list, where "+" adds and Edit changes, or one form. */
+  private sharing(section: number, key: string, page: Page): void {
+    const { add, label, field, button, x, w, writable } = page;
+    const m = this.model,
+      words = managementWords(this.platform);
+    const privateService = section === 4,
+      certificates = section === 3;
+    const pier = m.piers.get(key)?.list;
+    const ready = privateService
+      ? m.supports("private-services")
+      : certificates || (!!pier?.allowed && !!pier.pier);
+    const help = certificates ? words.certHelp : privateService ? words.privateHelp : words.publicHelp;
+    const row = (buttons: [id: string, text: string, enabled: boolean][]) => {
+      const width = (w - (buttons.length - 1) * GAP) / buttons.length;
+      buttons.forEach(([id, text, enabled], i) => {
+        add(id, "button", text, x + i * (width + GAP), page.y(), width, ROW, { enabled });
+      });
+      page.move(ROW + GAP);
+    };
+
+    const editor = m.editor(key, section);
+    if (editor) {
+      const { draft, original } = editor;
+      if (m.publicationReview && section === 2) {
+        label(
+          "review-summary",
+          `${words.publicAudience}\n${words.publicAddress}: https://${draft.name}.${pier?.zone ?? ""}\n${draft.localUrl} → ${draft.port}`,
+          72,
+        );
+        row([
+          ["publish", words.publish, writable && ready],
+          ["cancel-review", words.dismiss, true],
+        ]);
+        return;
+      }
+      label("sharing-help", help, 72);
+      field("name", certificates ? words.certificate : words.name, draft.name, original === null);
+      if (!certificates) field("target", words.target, draft.localUrl);
+      if (section === 2) field("port", words.port, draft.port);
+      row([
+        certificates
+          ? ["certificate-request", words.requestCertificate, writable]
+          : privateService
+            ? ["save-private", original === null ? words.savePrivate : words.saveChanges, writable && ready]
+            : ["review", words.reviewPublish, writable && ready],
+        ["cancel-edit", words.dismiss, true],
+      ]);
+      return;
+    }
+
+    if (section === 2 && !pier) {
+      label("sharing-help", help, 72);
+      button("load-pier", words.checkPier);
+      return;
+    }
+    button("add-item", certificates ? words.addCertificate : words.addService, writable && ready);
+    if (!ready)
+      label(
+        "sharing-problem",
+        privateService ? words.updateRequired : !pier?.allowed ? words.notAllowed : words.noPier,
+        48,
+      );
+    const items = certificates
+      ? m
+          .certificatesFor(key)
+          .map((c) => ({ key: c.name, text: `${c.name} · ${words.expires}: ${c.notAfter}` }))
+      : privateService
+        ? (m.localServices.get(key) ?? []).map((s) => ({
+            key: s.name,
+            text: `${s.name} · ${words.privateState[s.state]}`,
+          }))
+        : (pier?.names ?? []).map((s) => ({ key: s.name, text: `${s.name} · ${words.state[s.state]}` }));
+    if (!items.length) {
+      const empty = certificates
+        ? m.certificatesLoaded
+          ? words.noCertificates
+          : words.certificatesNotLoaded
+        : privateService
+          ? words.noOwnServices
+          : words.noPublicServices;
+      label("sharing-empty", empty, 24);
+      label("sharing-help", help, 72);
+      return;
+    }
+    if (!items.some((item) => item.key === this.row)) this.row = items[0]?.key ?? "";
+
+    // What belongs to the selected entry stands below the dropdown.
+    const actions: [id: string, text: string, enabled: boolean][][] = [];
+    let detail: string;
+    if (certificates) {
+      const certificate = m.certificatesFor(key).find((c) => c.name === this.row);
+      detail = `${words.renews}: ${certificate?.renewAt ?? ""}\n${certificate?.chainPath ?? ""}`;
+      actions.push([["renew", words.renew, writable]]);
+    } else {
+      const local = privateService ? m.localServices.get(key)?.find((s) => s.name === this.row) : undefined;
+      const exposed = privateService ? undefined : pier?.names.find((s) => s.name === this.row);
+      const url = exposed ? `https://${exposed.dnsName}` : local?.url;
+      const service = local ?? exposed;
+      detail = [[url, service?.localUrl].filter(Boolean).join(" → "), service?.detail]
+        .filter(Boolean)
+        .join("\n");
+      actions.push([
+        ["edit-item", words.edit, writable && ready],
+        ["open-own-service", words.openService, !!url],
+      ]);
+      const more: (typeof actions)[number] = [];
+      if (exposed) more.push(["repair-service", words.repair, writable]);
+      if (m.supports("service-probe")) more.push(["probe", words.probe, writable]);
+      if (more.length) actions.push(more);
+      const confirming = this.confirmation === "remove";
+      const remove = privateService
+        ? confirming
+          ? words.confirmPrivate
+          : words.removePrivate
+        : confirming
+          ? words.confirmRemove
+          : words.remove;
+      actions.push([["remove", remove, writable]]);
+      if (confirming) actions[actions.length - 1]?.push(["cancel-confirm", words.dismiss, true]);
+    }
+    const name = certificates ? words.sharedCertificate : words.sharedService;
+    add("sharing-select-label", "label", name, x, page.y(), LABEL - GAP, ROW);
+    add("sharing-select", "choice", name, x + LABEL, page.y(), w - LABEL, ROW, { items, value: this.row });
+    page.move(ROW + GAP);
+    add("service-address", "text", detail, x, page.y(), w, 58);
+    page.move(58 + GAP);
+    for (const buttons of actions) row(buttons);
   }
 
   private rows() {
     return directoryRows(
       this.model.profile,
       this.mode,
-      this.query,
+      this.queries[this.mode],
       this.expanded,
       !!this.model.tray.unreachable,
     );
@@ -443,9 +534,8 @@ export class DesktopManagement {
       m.selected = value || null;
       this.contextChanged();
     }
-    if (id === "search") this.query = value;
+    if (id === "search") this.queries[this.mode] = value;
     if (id === "server") this.server = value;
-    if (id === "certificate") this.certificateName = value;
     if (id === "channel") {
       this.channel = ["stable", "insiders", "develop"].includes(value)
         ? (value as typeof this.channel)
@@ -453,25 +543,15 @@ export class DesktopManagement {
       this.updateEdited = true;
     }
     if (id === "directory") this.row = value;
-    if (m.selected && ["name", "target", "port"].includes(id)) {
-      const draft = m.draft(m.selected, m.section === 4);
+    if (id === "sharing-select") {
+      if (this.row !== value) this.confirmation = "";
+      this.row = value;
+    }
+    const draft = m.editor(m.selected)?.draft;
+    if (draft) {
       if (id === "name") draft.name = value;
       if (id === "target") draft.localUrl = value;
       if (id === "port") draft.port = value;
-    }
-    if (id === "service-select" && m.selected) {
-      this.row = value;
-      this.confirmation = "";
-      m.publicationReview = null;
-      const service =
-        m.section === 4
-          ? m.localServices.get(m.selected)?.find((s) => s.name === value)
-          : m.piers.get(m.selected)?.list.names.find((s) => s.name === value);
-      Object.assign(m.draft(m.selected, m.section === 4), {
-        name: service?.name ?? "",
-        localUrl: service?.localUrl ?? "http://localhost:3000",
-        port: service && "port" in service ? String(service.port) : "443",
-      });
     }
   }
 
@@ -479,18 +559,17 @@ export class DesktopManagement {
     this.contextChanged();
     const m = this.model,
       key = m.selected;
-    if (id.startsWith("nav:") || id.startsWith("share:")) {
+    if (id.startsWith("nav:")) {
       m.section = Number(id.split(":")[1]);
       this.contextChanged();
       return;
     }
-    if (id === "mode-services" || id === "mode-devices") {
-      this.mode = id === "mode-services" ? "services" : "devices";
-      this.row = "";
-      return;
-    }
     if (id === "cancel-confirm") {
       this.confirmation = "";
+      return;
+    }
+    if (id === "cancel-edit" && key) {
+      m.closeEditor(key);
       return;
     }
     if (id === "cancel-review") {
@@ -553,7 +632,11 @@ export class DesktopManagement {
     }
     if (m.tray.unreachable) return;
     if (id === "join") {
-      await m.join(this.server, this.newWave);
+      const { server } = this;
+      if ((await m.join(server, this.newWave)) && this.server === server) {
+        this.server = "https://";
+        this.newWave = false;
+      }
       return;
     }
     if (id === "cancel-join" && m.joiningProfile) {
@@ -570,7 +653,7 @@ export class DesktopManagement {
       await m.command("device", { command: "update", install: true }, 15 * 60_000);
       return;
     }
-    if (id === "refresh" && [0, 5, 6, 7].includes(m.section)) {
+    if (id === "refresh" && [DEVICES, SERVICES, 5, 6, 7].includes(m.section)) {
       await m.refreshDevice();
       return;
     }
@@ -584,7 +667,14 @@ export class DesktopManagement {
       return;
     }
     if (m.tray.pending.has(key)) return;
-    const draft = m.draft(key, m.section === 4);
+    if (id === "add-item") {
+      this.confirmation = "";
+      m.startNew(key);
+    }
+    if (id === "edit-item") {
+      this.confirmation = "";
+      m.startEdit(key, this.row);
+    }
     if (id === "toggle")
       await m.command(
         key,
@@ -592,14 +682,21 @@ export class DesktopManagement {
         15 * 60_000,
       );
     if (id === "review") m.reviewPublication(key);
-    if (id === "publish") await m.publishReviewed(key);
-    if (id === "certificate-request") await m.certificate(key, this.certificateName);
+    if (id === "publish") {
+      this.row = m.draft(key).name.trim();
+      await m.publishReviewed(key);
+    }
+    if (id === "certificate-request") await m.certificate(key, m.editor(key)?.draft.name ?? "");
+    if (id === "renew") await m.certificate(key, this.row);
     if (id === "repair-service") {
       const service = m.piers.get(key)?.list.names.find((s) => s.name === this.row);
       if (service) await m.certificate(key, service.dnsName);
     }
-    if (id === "save-private" && m.supports("private-services"))
-      await m.serve(key, draft.name, draft.localUrl);
+    if (id === "save-private" && m.supports("private-services")) {
+      // The list shows what was just saved.
+      this.row = m.draft(key, true).name.trim().toLowerCase();
+      await m.savePrivate(key);
+    }
     if (id === "probe" && this.row && m.supports("service-probe"))
       await m.command(key, {
         command: "probe-service",

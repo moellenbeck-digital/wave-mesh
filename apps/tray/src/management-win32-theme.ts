@@ -19,7 +19,7 @@ const rect = (left: number, top: number, right: number, bottom: number): Uint8Ar
 
 /** How an owner-drawn BUTTON looks. The native control keeps focus, keyboard
  * handling and its accessible name; only the pixels are ours. */
-export type ButtonLook = "nav" | "nav-action" | "segment" | "toggle" | "primary" | "danger" | "action";
+export type ButtonLook = "nav" | "nav-action" | "toggle" | "primary" | "danger" | "action";
 /** A rounded field frame, in device pixels. */
 export type Frame = { x: number; y: number; w: number; h: number };
 
@@ -219,25 +219,9 @@ export class ManagementTheme {
         } else this.round(dc, l, top, l + size, top + size, 4 * scale, c.surface, c.border);
         textBounds = rect(l + size + 10 * scale, t, r, b);
       } else {
-        const fill =
-          look === "segment"
-            ? checked
-              ? c.selection
-              : c.raised
-            : look === "primary" && !disabled
-              ? c.actionFill
-              : pressed
-                ? c.actionFill
-                : c.raised;
+        const fill = (look === "primary" && !disabled) || pressed ? c.actionFill : c.raised;
         this.round(dc, l, t, r, b, radius, fill, edge ?? fill);
-        ink =
-          (look === "segment" && checked) || fill === c.actionFill
-            ? fill === c.actionFill
-              ? c.onAction
-              : c.onSelection
-            : look === "danger"
-              ? c.danger
-              : c.text;
+        ink = fill === c.actionFill ? c.onAction : look === "danger" ? c.danger : c.text;
         flags |= DT.center;
       }
       this.text(dc, text, textBounds, disabled ? c.muted : ink, flags);

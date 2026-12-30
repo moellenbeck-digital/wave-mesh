@@ -1,7 +1,14 @@
 import { CString, ptr } from "bun:ffi";
 import { profileKeyOf, profileName, readNotice } from "@wave/ipc";
 import { diagnosticView, summarizeEvents } from "./diagnostics-view.ts";
-import type { ManagementController } from "./management.ts";
+import {
+  DEVICES,
+  type Editor,
+  type ManagementController,
+  navigationEntries,
+  SERVICES,
+} from "./management.ts";
+import { pageTitle } from "./management-desktop.ts";
 import { managementWords } from "./management-messages.ts";
 import { type DirectoryRow, directoryRows } from "./management-view.ts";
 import type { ManagementWindow } from "./management-window.ts";
@@ -16,7 +23,6 @@ import {
   msg,
   msg1,
   msg1Double,
-  msg1Int,
   msg2,
   msg3,
   msgDouble,
@@ -32,6 +38,8 @@ import { DARK } from "./product-colors.ts";
 import { nsColor, PALETTE } from "./window-macos.ts";
 import { wordmarkDarkPng } from "./wordmark-data.ts";
 
+/** Tags of the sidebar entries start here, in the order of `navigationEntries()`. */
+const NAV_TAG = 140;
 const textOf = (field: Id): string => new CString(msg(msg(field, "stringValue"), "UTF8String")).toString();
 const buttonTitle = (button: Id, text: string): void => {
   msg1(button, "setTitle:", nsString(text));
@@ -106,21 +114,20 @@ export class MacosManagementWindow implements ManagementWindow {
   private window!: Id;
   private handler!: ReturnType<typeof makeHandler>;
   private profiles!: Id;
-  private tabs!: Id;
   private directory!: Id;
   private directoryCount!: Id;
   private visibleServices = 50;
   private clip!: Id;
   private resetScroll = false;
-  private listMode!: Id;
-  private sharingTabs!: Id;
   private waveHeader!: Id;
   private connection!: Id;
   private heading!: Id;
   private review!: Id;
   private pierStatus!: Id;
   private reviewText!: Id;
-  private directoryMode: "services" | "devices" = "services";
+  /** Both directories share one pane and one search field; each keeps its own search. */
+  private directoryMode: "services" | "devices" = "devices";
+  private readonly queries = { services: "", devices: "" };
   private readonly expanded = new Set<string>();
   private readonly rowViews = new Map<string, { view: Id; signature: string; tags: number[]; status: Id }>();
   private readonly rowActions = new Map<number, () => void>();
@@ -154,6 +161,11 @@ export class MacosManagementWindow implements ManagementWindow {
   private shownKey: string | null = null;
   private chosenService!: Id;
   private chosenPrivate!: Id;
+  private chosenCertificate!: Id;
+  private certificateNames: string[] = [];
+  private certificateSignature = "";
+  /** Per sharing page: its list, its form, and the form the native fields now show. */
+  private readonly sharing = new Map<number, { list: Id; form: Id; shown?: Editor }>();
   private privateNames: string[] = [];
   private privateSignature = "";
   private names: string[] = [];
@@ -195,15 +207,18 @@ export class MacosManagementWindow implements ManagementWindow {
       msg1(wordmark, "setAccessibilityLabel:", nsString("wavemesh"));
       height(wordmark, 43);
       add(sidebar, wordmark);
-      for (const [index, title] of words.navigation.entries()) {
-        const button = this.button(sidebar, title, 100 + index);
+      for (const [index, entry] of navigationEntries(words).entries()) {
+        const button = this.button(sidebar, entry.text, NAV_TAG + index);
         msgInt(button, "setAlignment:", 0);
         msgInt(button, "setButtonType:", 1);
         msgInt(button, "setBordered:", 0);
         msgInt(button, "setWantsLayer:", 1);
         msgDouble(msg(button, "layer"), "setCornerRadius:", 6);
       }
-      this.button(sidebar, words.addWave, 104);
+      const addWave = this.button(sidebar, words.addWave, 105);
+      msgInt(addWave, "setAlignment:", 0);
+      msgInt(addWave, "setBordered:", 0);
+      tintTitle(addWave, DARK.text, 12);
       activate(msgDouble(msg(sidebar, "widthAnchor"), "constraintEqualToConstant:", 184));
       pin(sidebar, "leadingAnchor", content, "leadingAnchor", 16);
       pin(sidebar, "topAnchor", content, "topAnchor", 18);
@@ -256,12 +271,8 @@ export class MacosManagementWindow implements ManagementWindow {
 
       const overview = this.pane(document);
       const searchRow = this.actions(overview);
-      this.listMode = this.segment(searchRow, [words.services, words.devices], 15);
-      activate(msgDouble(msg(this.listMode, "widthAnchor"), "constraintEqualToConstant:", 164));
       const search = autorelease(msg(msg(cls("NSSearchField"), "alloc"), "init"));
       this.target(search, 14);
-      msg1(search, "setPlaceholderString:", nsString(words.search));
-      msg1(search, "setAccessibilityLabel:", nsString(words.search));
       msgInt(search, "setSendsWholeSearchString:", 0);
       msgInt(search, "setSendsSearchStringImmediately:", 1);
       height(search, 30);
@@ -298,51 +309,75 @@ export class MacosManagementWindow implements ManagementWindow {
       this.button(joinActions, words.cancel, 22);
       this.button(join, words.approval, 23);
 
+      // Each sharing page is either its list or one form: "+" opens an empty
+      // one, Edit the selected entry.
       const publicPane = this.pane(document);
-      this.tabs = this.segment(publicPane, [words.privateTab, words.publicTab], 2);
-      add(publicPane, label(words.publicHelp));
       this.pierStatus = label("");
       add(publicPane, this.pierStatus);
-      this.chosenService = this.popup(publicPane, words.selected, 30);
-      this.field(publicPane, "name", words.name, "");
-      this.field(publicPane, "target", words.target, "http://localhost:3000");
-      this.field(publicPane, "port", words.port, "443");
-      const publicActions = this.actions(publicPane);
+      const publicList = stack();
+      add(publicPane, publicList);
+      this.button(this.actions(publicList), words.addService, 38);
+      this.chosenService = this.popup(publicList, words.selected, 30);
+      const serviceActions = this.actions(publicList);
+      this.button(serviceActions, words.edit, 39);
+      this.button(serviceActions, words.openService, 34);
+      this.button(serviceActions, words.probe, 35);
+      const publicMore = this.actions(publicList);
+      this.button(publicMore, words.repair, 32);
+      this.button(publicMore, words.remove, 33);
+      const publicForm = stack();
+      add(publicPane, publicForm);
+      add(publicForm, label(words.publicHelp));
+      this.field(publicForm, "name", words.name, "");
+      this.field(publicForm, "target", words.target, "");
+      this.field(publicForm, "port", words.port, "");
+      const publicActions = this.actions(publicForm);
       this.button(publicActions, words.reviewPublish, 31);
-      this.button(publicActions, words.probe, 35);
+      this.button(publicActions, words.dismiss, 41);
       this.review = stack();
-      add(publicPane, this.review);
+      add(publicForm, this.review);
       add(this.review, label(words.publishReview, 18));
       this.reviewText = label("");
       add(this.review, this.reviewText);
       const reviewActions = this.actions(this.review);
       this.button(reviewActions, words.publish, 36);
       this.button(reviewActions, words.dismiss, 37);
-      const serviceActions = this.actions(publicPane);
-      this.button(serviceActions, words.openService, 34);
-      this.button(serviceActions, words.remove, 33);
-      const certActions = this.actions(publicPane);
-      this.button(certActions, words.repair, 32);
-      this.button(certActions, words.certificates, 106);
+      this.sharing.set(2, { list: publicList, form: publicForm });
 
       const certificates = this.pane(document);
-      this.button(certificates, words.back, 108);
-      add(certificates, label(words.certHelp));
-      this.field(certificates, "certificate", words.certificate, "");
-      this.button(this.actions(certificates), words.repair, 40);
+      const certificateList = stack();
+      add(certificates, certificateList);
+      this.button(this.actions(certificateList), words.addCertificate, 42);
+      this.chosenCertificate = this.popup(certificateList, words.certificate, 46);
+      this.button(this.actions(certificateList), words.renew, 44);
+      const certificateForm = stack();
+      add(certificates, certificateForm);
+      add(certificateForm, label(words.certHelp));
+      this.field(certificateForm, "certificate", words.certificate, "");
+      const certificateActions = this.actions(certificateForm);
+      this.button(certificateActions, words.requestCertificate, 40);
+      this.button(certificateActions, words.dismiss, 43);
+      this.sharing.set(3, { list: certificateList, form: certificateForm });
 
       const privatePane = this.pane(document);
-      this.sharingTabs = this.segment(privatePane, [words.privateTab, words.publicTab], 3);
-      add(privatePane, label(words.privateHelp));
-      this.chosenPrivate = this.popup(privatePane, words.name, 60);
-      this.field(privatePane, "private-name", words.name, "");
-      this.field(privatePane, "private-target", words.target, "http://localhost:3000");
-      const privateActions = this.actions(privatePane);
-      this.button(privateActions, words.savePrivate, 61);
-      this.button(privateActions, words.probe, 64);
-      const privateMore = this.actions(privatePane);
+      const privateList = stack();
+      add(privatePane, privateList);
+      this.button(this.actions(privateList), words.addService, 65);
+      this.chosenPrivate = this.popup(privateList, words.name, 60);
+      const privateMore = this.actions(privateList);
+      this.button(privateMore, words.edit, 66);
       this.button(privateMore, words.openService, 63);
-      this.button(privateMore, words.removePrivate, 62);
+      this.button(privateMore, words.probe, 64);
+      this.button(this.actions(privateList), words.removePrivate, 62);
+      const privateForm = stack();
+      add(privatePane, privateForm);
+      add(privateForm, label(words.privateHelp));
+      this.field(privateForm, "private-name", words.name, "");
+      this.field(privateForm, "private-target", words.target, "");
+      const privateActions = this.actions(privateForm);
+      this.button(privateActions, words.savePrivate, 61);
+      this.button(privateActions, words.dismiss, 67);
+      this.sharing.set(4, { list: privateList, form: privateForm });
 
       const updates = this.pane(document);
       add(updates, label(words.thisMac, 16));
@@ -471,24 +506,6 @@ export class MacosManagementWindow implements ManagementWindow {
     add(parent, row);
     return row;
   }
-  private segment(parent: Id, titles: string[], tag: number): Id {
-    const view = autorelease(msg(msg(cls("NSSegmentedControl"), "alloc"), "init"));
-    this.target(view, tag);
-    msgInt(view, "setSegmentCount:", titles.length);
-    msgInt(view, "setTrackingMode:", 0);
-    msgInt(view, "setSegmentStyle:", 1);
-    msgInt(view, "setSegmentDistribution:", 1);
-    msg1(view, "setSelectedSegmentBezelColor:", nsColor(DARK.actionFill));
-    msg1(view, "setAccessibilityLabel:", nsString(managementWords().section));
-    titles.forEach((title, index) => {
-      msg1Int(view, "setLabel:forSegment:", nsString(title), index);
-    });
-    height(view, 30);
-    if (Number(msg(parent, "orientation")) === 0) msg1(parent, "addArrangedSubview:", view);
-    else add(parent, view);
-    return view;
-  }
-
   private pane(parent: Id): Id {
     const view = stack();
     add(parent, view);
@@ -511,7 +528,8 @@ export class MacosManagementWindow implements ManagementWindow {
     );
     this.target(button, tag);
     msg1(button, "setAccessibilityLabel:", nsString(title));
-    if ([20, 31, 36, 40, 61].includes(tag)) msg1(button, "setBezelColor:", nsColor(DARK.actionFill));
+    if ([20, 31, 36, 38, 40, 42, 61, 65].includes(tag))
+      msg1(button, "setBezelColor:", nsColor(DARK.actionFill));
     height(button, 28);
     if (Number(msg(parent, "orientation")) === 0) msg1(parent, "addArrangedSubview:", button);
     else add(parent, button);
@@ -557,17 +575,42 @@ export class MacosManagementWindow implements ManagementWindow {
     msg1(this.fields.get(key) as Id, "setStringValue:", nsString(value));
   }
   private saveDraft(): void {
-    if (this.shownKey) {
-      this.model.drafts.set(this.shownKey, {
-        name: this.read("name"),
-        localUrl: this.read("target"),
-        port: this.read("port"),
-      });
-      this.model.privateDrafts.set(this.shownKey, {
-        name: this.read("private-name"),
-        localUrl: this.read("private-target"),
-        port: "80",
-      });
+    const draftOf = (section: number) => this.sharing.get(section)?.shown?.draft;
+    const exposed = draftOf(2),
+      certificate = draftOf(3),
+      local = draftOf(4);
+    if (exposed) {
+      exposed.name = this.read("name");
+      exposed.localUrl = this.read("target");
+      exposed.port = this.read("port");
+    }
+    if (certificate) certificate.name = this.read("certificate");
+    if (local) {
+      local.name = this.read("private-name");
+      local.localUrl = this.read("private-target");
+    }
+  }
+
+  /** Lists or forms, and a form's values once when it is opened, never on a push. */
+  private showEditors(key: string | null): void {
+    const words = managementWords();
+    for (const [section, page] of this.sharing) {
+      const editor = this.model.editor(key, section);
+      msgInt(page.list, "setHidden:", editor ? 1 : 0);
+      msgInt(page.form, "setHidden:", editor ? 0 : 1);
+      if (page.shown === editor) continue;
+      page.shown = editor;
+      const name = section === 2 ? "name" : section === 3 ? "certificate" : "private-name";
+      this.write(name, editor?.draft.name ?? "");
+      msgInt(this.fields.get(name) as Id, "setEnabled:", editor && editor.original !== null ? 0 : 1);
+      if (section !== 3)
+        this.write(section === 2 ? "target" : "private-target", editor?.draft.localUrl ?? "");
+      if (section === 2) this.write("port", editor?.draft.port ?? "");
+      if (section === 4)
+        buttonTitle(
+          this.controls.get(61) as Id,
+          editor && editor.original !== null ? words.saveChanges : words.savePrivate,
+        );
     }
   }
 
@@ -601,30 +644,38 @@ export class MacosManagementWindow implements ManagementWindow {
       const key = this.model.selected;
       const profile = this.model.profile;
       const name = this.names[Number(msg(this.chosenService, "indexOfSelectedItem"))];
+      const certificateName =
+        this.certificateNames[Number(msg(this.chosenCertificate, "indexOfSelectedItem"))];
       const privateName = this.privateNames[Number(msg(this.chosenPrivate, "indexOfSelectedItem"))];
       if (tag !== 13 && tag !== 33 && tag !== 62) this.confirmation = null;
       if (tag === 1)
         this.model.selected = this.profileKeys[Number(msg(this.profiles, "indexOfSelectedItem"))] ?? null;
-      if (tag === 2 || tag === 3)
-        this.model.section =
-          Number(msg(tag === 2 ? this.tabs : this.sharingTabs, "selectedSegment")) === 0 ? 4 : 2;
-      if (tag >= 100 && tag <= 103) this.model.section = [0, 4, 6, 5][tag - 100] ?? 0;
-      if (tag === 104) this.model.section = 1;
-      if (tag === 106) this.model.section = 3;
-      if (tag === 107) this.model.section = this.model.section === 7 ? 0 : 7;
-      if (tag === 108) this.model.section = 2;
-      if (tag === 14 || tag === 15) this.visibleServices = 50;
+      const page = navigationEntries(managementWords())[tag - NAV_TAG]?.section;
+      if (page !== undefined) this.model.section = page;
+      if (tag === 105) this.model.section = 1;
+      if (tag === 107) this.model.section = this.model.section === 7 ? this.model.directory : 7;
+      if (tag === 14) this.visibleServices = 50;
       if (tag === 17) this.visibleServices += 50;
       if (tag === 18) this.showDirectoryHelp = !this.showDirectoryHelp;
-      if (tag === 15)
-        this.directoryMode = Number(msg(this.listMode, "selectedSegment")) === 0 ? "services" : "devices";
       if (tag === 16) {
-        this.model.section = 0;
+        this.model.section = this.model.directory;
         msg1(this.window, "makeFirstResponder:", this.fields.get("search") as Id);
       }
       if (tag === 37) this.reviewDraft = null;
-      if (tag === 20)
-        void this.model.join(this.read("server"), Number(msg(this.controls.get(21) as Id, "state")) === 1);
+      if (tag === 20) {
+        const server = this.read("server");
+        void this.model
+          .join(server, Number(msg(this.controls.get(21) as Id, "state")) === 1)
+          .then((joined) => {
+            if (!joined || this.destroyed) return;
+            withAutoreleasePool(() => {
+              if (this.read("server") !== server) return;
+              this.write("server", "https://control.wave-mesh.net");
+              msgInt(this.controls.get(21) as Id, "setState:", 0);
+            });
+          });
+      }
+      if (key && [41, 43, 67].includes(tag)) this.model.closeEditor(key);
       if (tag === 12 && profile) this.openUrl(profile.controlUrl);
       const joining = this.model.joiningProfile;
       if (tag === 22 && joining && !this.model.tray.unreachable) {
@@ -661,21 +712,10 @@ export class MacosManagementWindow implements ManagementWindow {
             this.confirmation = "leave";
           }
         }
-        if (tag === 30 && !name) {
-          this.write("name", "");
-          this.write("target", "http://localhost:3000");
-          this.write("port", "443");
-          this.saveDraft();
-        }
-        if (tag === 30 && name) {
-          const service = this.model.piers.get(key)?.list.names.find((n) => n.name === name);
-          if (service) {
-            this.write("name", service.name);
-            this.write("target", service.localUrl ?? "");
-            this.write("port", String(service.port));
-            this.saveDraft();
-          }
-        }
+        if ([38, 42, 65].includes(tag)) this.model.startNew(key);
+        if (tag === 39 && name) this.model.startEdit(key, name);
+        if (tag === 66 && privateName) this.model.startEdit(key, privateName);
+        if (tag === 44 && certificateName) void this.model.certificate(key, certificateName);
         if (tag === 31) this.model.reviewPublication(key);
         if (tag === 36) void this.model.publishReviewed(key);
         if (tag === 32 && name) {
@@ -702,20 +742,7 @@ export class MacosManagementWindow implements ManagementWindow {
             name: privateName,
             scope: "private",
           });
-        if (tag === 60 && !privateName) {
-          this.write("private-name", "");
-          this.write("private-target", "http://localhost:3000");
-          this.saveDraft();
-        }
-        if (tag === 60 && privateName) {
-          const service = this.model.localServices.get(key)?.find((n) => n.name === privateName);
-          if (service) {
-            this.write("private-name", service.name);
-            this.write("private-target", service.localUrl);
-            this.saveDraft();
-          }
-        }
-        if (tag === 61) void this.model.serve(key, this.read("private-name"), this.read("private-target"));
+        if (tag === 61) void this.model.savePrivate(key);
         if (tag === 62 && privateName) {
           if (this.confirmation === "private") {
             this.confirmation = null;
@@ -727,7 +754,7 @@ export class MacosManagementWindow implements ManagementWindow {
           if (service?.url) this.openUrl(service.url);
         }
         if (tag === 50 && this.model.section !== 5)
-          void ([0, 6, 7].includes(this.model.section)
+          void ([DEVICES, SERVICES, 6, 7].includes(this.model.section)
             ? this.model.refreshDevice()
             : this.model.section === 4
               ? this.model.refreshLocal(key)
@@ -767,19 +794,8 @@ export class MacosManagementWindow implements ManagementWindow {
       this.shownKey = key;
       this.confirmation = null;
       this.reviewDraft = null;
-      const draft = key
-        ? this.model.draft(key)
-        : { name: "", localUrl: "http://localhost:3000", port: "443" };
-      this.write("name", draft.name);
-      this.write("target", draft.localUrl);
-      this.write("port", draft.port);
-      this.write("certificate", "");
-      const privateDraft = key
-        ? this.model.draft(key, true)
-        : { name: "", localUrl: "http://localhost:3000" };
-      this.write("private-name", privateDraft.name);
-      this.write("private-target", privateDraft.localUrl);
     }
+    this.showEditors(key);
     msgInt(this.profiles, "selectItemAtIndex:", key ? this.profileKeys.indexOf(key) : -1);
     if (this.lastSection !== this.model.section) {
       this.resetScroll = true;
@@ -787,44 +803,51 @@ export class MacosManagementWindow implements ManagementWindow {
       this.confirmation = null;
       this.reviewDraft = null;
     }
-    msgInt(this.tabs, "setSelectedSegment:", 1);
-    msgInt(this.sharingTabs, "setSelectedSegment:", 0);
-    msgInt(this.listMode, "setSelectedSegment:", this.directoryMode === "services" ? 0 : 1);
+    const mode = this.model.directory === SERVICES ? "services" : "devices";
+    if (mode !== this.directoryMode) {
+      this.queries[this.directoryMode] = this.read("search");
+      this.directoryMode = mode;
+      this.visibleServices = 50;
+      this.write("search", this.queries[mode]);
+    }
+    const search = this.fields.get("search") as Id;
+    const searchLabel = nsString(mode === "services" ? words.searchServices : words.searchDevices);
+    msg1(search, "setPlaceholderString:", searchLabel);
+    msg1(search, "setAccessibilityLabel:", searchLabel);
+    const directoryOpen = this.model.section === DEVICES || this.model.section === SERVICES;
+    // Panes are indexed by section; both directories are the first one.
+    const shownPane = directoryOpen ? 0 : this.model.section;
     this.panes.forEach((pane, index) => {
-      msgInt(pane, "setHidden:", index === this.model.section ? 0 : 1);
+      msgInt(pane, "setHidden:", index === shownPane ? 0 : 1);
     });
-    const selectedNavigation = [0, 1, 2, 3].find((i) =>
-      i === 0
-        ? [0, 7].includes(this.model.section)
-        : i === 1
-          ? [2, 3, 4].includes(this.model.section)
-          : i === 2
-            ? this.model.section === 6
-            : this.model.section === 5,
-    );
-    for (let i = 0; i < 4; i++) {
-      const button = this.controls.get(100 + i) as Id;
-      msgInt(button, "setState:", i === selectedNavigation ? 1 : 0);
-      msg1(button, "setContentTintColor:", nsColor(i === selectedNavigation ? DARK.onSelection : DARK.text));
+    for (const [index, entry] of navigationEntries(words).entries()) {
+      const selected = !entry.group && entry.section === this.model.navigationPage;
+      const button = this.controls.get(NAV_TAG + index) as Id;
+      msgInt(button, "setState:", selected ? 1 : 0);
+      msg1(button, "setContentTintColor:", nsColor(selected ? DARK.onSelection : DARK.text));
       msg1(
         msg(button, "layer"),
         "setBackgroundColor:",
-        msg(nsColor(i === selectedNavigation ? DARK.selection : DARK.sidebar), "CGColor"),
+        msg(nsColor(selected ? DARK.selection : DARK.sidebar), "CGColor"),
       );
-      tintTitle(button, i === selectedNavigation ? DARK.onSelection : DARK.text, 12);
+      tintTitle(button, selected ? DARK.onSelection : DARK.text, entry.nested ? 26 : 12);
     }
-    const title =
-      this.model.section === 1
-        ? words.addWave
+    const editor = this.model.editor(key);
+    const title = !editor
+      ? pageTitle(this.model.section, words)
+      : editor.original !== null
+        ? words.editTitle(editor.original)
         : this.model.section === 3
-          ? words.certificates
-          : this.model.section === 7
-            ? words.details
-            : (words.navigation[selectedNavigation ?? 0] ?? "");
+          ? words.newCertificateTitle
+          : words.newServiceTitle;
     msg1(this.heading, "setStringValue:", nsString(title));
     buttonTitle(
       this.controls.get(107) as Id,
-      this.model.section === 7 ? words.backToDirectory : words.details,
+      this.model.section !== 7
+        ? words.details
+        : mode === "services"
+          ? words.backToServices
+          : words.backToDevices,
     );
     msgInt(this.leaveExplanation, "setHidden:", this.confirmation === "leave" ? 0 : 1);
     msgInt(this.controls.get(109) as Id, "setHidden:", this.confirmation === "leave" ? 0 : 1);
@@ -924,7 +947,7 @@ export class MacosManagementWindow implements ManagementWindow {
       this.model.section === 5
         ? this.model.tray.pending.has("device")
         : !!key && this.model.tray.pending.has(key);
-    for (const tag of [10, 13, 31, 32, 33, 36, 40, 50, 61])
+    for (const tag of [10, 13, 31, 32, 33, 36, 38, 40, 42, 50, 61, 65])
       msgInt(this.controls.get(tag) as Id, "setEnabled:", key && !blocked && !busy ? 1 : 0);
     msgInt(
       this.controls.get(20) as Id,
@@ -964,7 +987,7 @@ export class MacosManagementWindow implements ManagementWindow {
     msg1(this.pierStatus, "setStringValue:", nsString(pierStatus));
     msgInt(this.pierStatus, "setHidden:", pierStatus ? 0 : 1);
     if (!cache?.list.allowed || !cache.list.pier)
-      for (const tag of [31, 36]) msgInt(this.controls.get(tag) as Id, "setEnabled:", 0);
+      for (const tag of [31, 36, 38]) msgInt(this.controls.get(tag) as Id, "setEnabled:", 0);
     const updater = this.model.tray.status?.daemon?.update;
     if (updater && !this.updateInitialized) {
       this.updateInitialized = true;
@@ -997,41 +1020,56 @@ export class MacosManagementWindow implements ManagementWindow {
     if (namesSignature !== this.namesSignature) {
       this.namesSignature = namesSignature;
       const selected = this.names[Number(msg(this.chosenService, "indexOfSelectedItem"))];
-      this.names = ["", ...(cache?.list.names.map((n) => n.name) ?? [])];
+      this.names = cache?.list.names.map((n) => n.name) ?? [];
       msg(this.chosenService, "removeAllItems");
-      msg1(this.chosenService, "addItemWithTitle:", nsString(words.newService));
       for (const entry of cache?.list.names ?? [])
         msg1(this.chosenService, "addItemWithTitle:", nsString(entry.dnsName));
       if (selected && this.names.includes(selected))
         msgInt(this.chosenService, "selectItemAtIndex:", this.names.indexOf(selected));
     }
-    for (const tag of [32, 33, 34, 35])
+    for (const tag of [32, 33, 34, 35, 39])
       msgInt(
         this.controls.get(tag) as Id,
         "setEnabled:",
-        !blocked && !busy && Number(msg(this.chosenService, "indexOfSelectedItem")) > 0 ? 1 : 0,
+        !blocked && !busy && Number(msg(this.chosenService, "indexOfSelectedItem")) >= 0 ? 1 : 0,
       );
     const privateServices = key ? (this.model.localServices.get(key) ?? []) : [];
     const privateSignature = JSON.stringify([key, privateServices.map((s) => [s.name, s.url])]);
     if (privateSignature !== this.privateSignature) {
       this.privateSignature = privateSignature;
       const selected = this.privateNames[Number(msg(this.chosenPrivate, "indexOfSelectedItem"))];
-      this.privateNames = ["", ...privateServices.map((s) => s.name)];
+      this.privateNames = privateServices.map((s) => s.name);
       msg(this.chosenPrivate, "removeAllItems");
-      msg1(this.chosenPrivate, "addItemWithTitle:", nsString(words.newService));
       for (const service of privateServices)
         msg1(this.chosenPrivate, "addItemWithTitle:", nsString(service.url ?? service.name));
       if (selected && this.privateNames.includes(selected))
         msgInt(this.chosenPrivate, "selectItemAtIndex:", this.privateNames.indexOf(selected));
     }
-    for (const tag of [62, 63, 64])
+    for (const tag of [62, 63, 64, 66])
       msgInt(
         this.controls.get(tag) as Id,
         "setEnabled:",
-        !blocked && !busy && Number(msg(this.chosenPrivate, "indexOfSelectedItem")) > 0 ? 1 : 0,
+        !blocked && !busy && Number(msg(this.chosenPrivate, "indexOfSelectedItem")) >= 0 ? 1 : 0,
       );
+    const ownCertificates = key ? this.model.certificatesFor(key) : [];
+    const certificateSignature = JSON.stringify([key, ownCertificates.map((c) => c.name)]);
+    if (certificateSignature !== this.certificateSignature) {
+      this.certificateSignature = certificateSignature;
+      const selected = this.certificateNames[Number(msg(this.chosenCertificate, "indexOfSelectedItem"))];
+      this.certificateNames = ownCertificates.map((c) => c.name);
+      msg(this.chosenCertificate, "removeAllItems");
+      for (const name of this.certificateNames)
+        msg1(this.chosenCertificate, "addItemWithTitle:", nsString(name));
+      if (selected && this.certificateNames.includes(selected))
+        msgInt(this.chosenCertificate, "selectItemAtIndex:", this.certificateNames.indexOf(selected));
+    }
+    msgInt(
+      this.controls.get(44) as Id,
+      "setEnabled:",
+      !blocked && !busy && Number(msg(this.chosenCertificate, "indexOfSelectedItem")) >= 0 ? 1 : 0,
+    );
     if (!this.model.supports("private-services"))
-      for (const tag of [61, 62, 63, 64]) msgInt(this.controls.get(tag) as Id, "setEnabled:", 0);
+      for (const tag of [61, 62, 63, 64, 65, 66]) msgInt(this.controls.get(tag) as Id, "setEnabled:", 0);
     if (!this.model.supports("service-probe"))
       for (const tag of [35, 64]) msgInt(this.controls.get(tag) as Id, "setEnabled:", 0);
     const result = blocked
@@ -1039,7 +1077,7 @@ export class MacosManagementWindow implements ManagementWindow {
       : busy || (this.model.section === 1 && this.model.tray.pending.has("join"))
         ? words.working
         : ((this.model.resultSections.get("device") === this.model.section &&
-          [0, 6, 7].includes(this.model.section)
+          [DEVICES, SERVICES, 6, 7].includes(this.model.section)
             ? this.model.results.get("device")
             : this.model.section === 1
               ? this.model.results.get("join")
@@ -1063,7 +1101,7 @@ export class MacosManagementWindow implements ManagementWindow {
       for (const expanded of this.expanded)
         if (expanded.startsWith(`${key}/`) && !alive.has(expanded)) this.expanded.delete(expanded);
     }
-    if (this.model.section === 0)
+    if (directoryOpen)
       this.renderDirectory(
         directoryRows(profile, this.directoryMode, this.read("search"), this.expanded, blocked),
       );
@@ -1073,7 +1111,8 @@ export class MacosManagementWindow implements ManagementWindow {
     );
     let output = words.empty;
     if (profile && key) {
-      if (this.model.section === 0) {
+      // An open form stands alone; the entries belong to the list.
+      if (directoryOpen || editor) {
         output = "";
       } else if (this.model.section === 7) {
         output = readNotice(profile, locale()) ?? "";

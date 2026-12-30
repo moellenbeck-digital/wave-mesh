@@ -13,8 +13,8 @@ import {
   pumpEvents,
   setClipboard,
 } from "./gtk.ts";
-import type { ManagementController } from "./management.ts";
-import { type DesktopControl, DesktopManagement, SIDEBAR } from "./management-desktop.ts";
+import { type ManagementController, SERVICES } from "./management.ts";
+import { type DesktopControl, DesktopManagement, PRIMARY, SIDEBAR } from "./management-desktop.ts";
 import { managementWords } from "./management-messages.ts";
 import { addManagementStyle } from "./management-style-gtk.ts";
 import type { ManagementWindow } from "./management-window.ts";
@@ -31,6 +31,8 @@ const HEADER = new Set([
   "heading",
   "settings-title",
 ]);
+/** Left edge of an entry that belongs to no group. */
+const NAV_LEFT = 16;
 const box = (vertical = true, spacing = 10) =>
   need(gtk.symbols.gtk_box_new(vertical ? ORIENTATION.vertical : ORIENTATION.horizontal, spacing), "box");
 const addClass = (widget: Pointer, name: string) => gtk.symbols.gtk_widget_add_css_class(widget, cstr(name));
@@ -114,7 +116,7 @@ export class GtkManagementWindow implements ManagementWindow {
     this.removeStyle = addManagementStyle();
     const root = box(false, 0);
     gtk.symbols.gtk_window_set_child(this.window, root);
-    const sidebar = box();
+    const sidebar = box(true, 4);
     addClass(sidebar, "sidebar");
     gtk.symbols.gtk_widget_set_size_request(sidebar, 212, -1);
     gtk.symbols.gtk_widget_set_hexpand(sidebar, false);
@@ -179,7 +181,7 @@ export class GtkManagementWindow implements ManagementWindow {
   }
   private activate(id: string) {
     if (this.applying) return;
-    if (id.startsWith("nav:") || id.startsWith("share:")) this.copiedUntil = 0;
+    if (id.startsWith("nav:")) this.copiedUntil = 0;
     const widget = [this.sidebar, this.header, this.body]
       .flatMap((r) => [...r.widgets.values()])
       .find((w) => w.spec.id === id);
@@ -204,22 +206,16 @@ export class GtkManagementWindow implements ManagementWindow {
       const specs = this.presentation.controls(1040, 820);
       const section = this.model.section;
       const side = specs.filter((s) => s.x < SIDEBAR);
-      for (const s of side) if (s.id === "nav:0" && section === 7) s.value = "true";
       this.reconcile(
         this.sidebar,
         side.map((s) => [s]),
       );
-      for (const spec of specs)
-        if (spec.id.startsWith("share:")) {
-          spec.kind = "check";
-          spec.value = String(Number(spec.id.slice(6)) === section);
-        }
       const byId = new Map(specs.map((s) => [s.id, s]));
       if (section === 7) {
         const back = byId.get("nav:7");
         if (back) {
-          back.id = "nav:0";
-          back.text = words.backToDirectory;
+          back.id = `nav:${this.model.directory}`;
+          back.text = this.model.directory === SERVICES ? words.backToServices : words.backToDevices;
         }
       }
       const header =
@@ -232,29 +228,16 @@ export class GtkManagementWindow implements ManagementWindow {
             ].map((row) => row.filter((s): s is DesktopControl => !!s));
       if (section === 5 && byId.get("refresh")) header.push([byId.get("refresh") as DesktopControl]);
       this.reconcile(this.header, header);
-      const titles: Record<number, string> = {
-        0: words.navigation[0] ?? "",
-        1: words.addWave,
-        2: words.navigation[1] ?? "",
-        3: words.certificates,
-        4: words.navigation[1] ?? "",
-        5: words.navigation[3] ?? "",
-        6: words.navigation[2] ?? "",
-        7: words.details,
-      };
-      gtk.symbols.gtk_label_set_text(this.title, cstr(titles[section] ?? ""));
-      const reviewing = section === 2 && !!this.model.publicationReview;
+      const title = byId.get("heading") ?? byId.get("settings-title");
+      gtk.symbols.gtk_label_set_text(this.title, cstr(title?.text ?? ""));
       const content = specs.filter(
         (s) =>
           s.x >= SIDEBAR &&
           // By identity, not position: the header and the title are GTK's own.
           !HEADER.has(s.id) &&
-          s.id !== "result" &&
-          (!reviewing ||
-            s.id.startsWith("share:") ||
-            ["review-summary", "publish", "cancel-review"].includes(s.id)),
+          !s.id.startsWith("nav:") &&
+          s.id !== "result",
       );
-      if (reviewing) gtk.symbols.gtk_label_set_text(this.title, cstr(words.publishReview));
       const rows: DesktopControl[][] = [];
       for (const spec of content.sort((a, b) => a.y - b.y || a.x - b.x)) {
         const row = rows.at(-1);
@@ -324,10 +307,9 @@ export class GtkManagementWindow implements ManagementWindow {
       control = need(gtk.symbols.gtk_drop_down_new_from_strings(ptr(new BigUint64Array([0n]))), "dropdown");
     else if (spec.kind === "list") control = need(gtk.symbols.gtk_list_box_new(), "list");
     else if (spec.kind === "check")
-      control =
-        spec.id.startsWith("nav:") || spec.id.startsWith("share:") || spec.id.startsWith("mode-")
-          ? need(gtk.symbols.gtk_toggle_button_new(), "navigation")
-          : need(gtk.symbols.gtk_check_button_new_with_label(cstr(spec.text)), "checkbox");
+      control = spec.id.startsWith("nav:")
+        ? need(gtk.symbols.gtk_toggle_button_new(), "navigation")
+        : need(gtk.symbols.gtk_check_button_new_with_label(cstr(spec.text)), "checkbox");
     else if (spec.kind === "button") control = need(gtk.symbols.gtk_button_new(), "button");
     else control = label();
     let widget = control;
@@ -362,25 +344,18 @@ export class GtkManagementWindow implements ManagementWindow {
         }),
       );
     else if (spec.kind === "button" || spec.kind === "check") {
-      const toggle =
-        spec.kind === "check" &&
-        !spec.id.startsWith("nav:") &&
-        !spec.id.startsWith("share:") &&
-        !spec.id.startsWith("mode-");
+      const toggle = spec.kind === "check" && !spec.id.startsWith("nav:");
       w.callbacks.push(connect(control, toggle ? "toggled" : "clicked", 2, () => this.activate(w.spec.id)));
     }
-    if (["publish", "join", "save-private", "certificate-request", "save-update", "open"].includes(spec.id))
-      addClass(control, "primary");
+    if (PRIMARY.has(spec.id)) addClass(control, "primary");
     if (["remove", "leave"].includes(spec.id)) addClass(control, "danger");
     if (spec.id === "brand") addClass(control, "brand");
+    // Entries of a group stand in from the others, as the shared layout places them.
+    if (spec.id.startsWith("nav:") && spec.kind === "check")
+      gtk.symbols.gtk_widget_set_margin_start(widget, spec.x - NAV_LEFT);
     if (spec.kind === "text") gtk.symbols.gtk_label_set_selectable(control, true);
     if (spec.id.endsWith("help") || ["scope", "diag-scope"].includes(spec.id)) addClass(control, "muted");
-    if (
-      spec.kind === "check" &&
-      !spec.id.startsWith("nav:") &&
-      !spec.id.startsWith("share:") &&
-      !spec.id.startsWith("mode-")
-    )
+    if (spec.kind === "check" && !spec.id.startsWith("nav:"))
       gtk.symbols.gtk_widget_set_halign(widget, ALIGN.start);
     gtk.symbols.gtk_widget_set_valign(widget, ALIGN.center);
     return w;
@@ -431,7 +406,7 @@ export class GtkManagementWindow implements ManagementWindow {
         w.rows[items.findIndex((i) => i.key === spec.value)]?.widget ?? null,
       );
     } else if (spec.kind === "check") {
-      if (spec.id.startsWith("nav:") || spec.id.startsWith("share:") || spec.id.startsWith("mode-")) {
+      if (spec.id.startsWith("nav:")) {
         gtk.symbols.gtk_button_set_label(w.control, cstr(spec.text));
         if (spec.id.startsWith("nav:")) {
           const child = gtk.symbols.gtk_button_get_child(w.control);
@@ -442,8 +417,12 @@ export class GtkManagementWindow implements ManagementWindow {
         gtk.symbols.gtk_check_button_set_label(w.control, cstr(spec.text));
         gtk.symbols.gtk_check_button_set_active(w.control, spec.value === "true");
       }
-    } else if (spec.kind === "button") gtk.symbols.gtk_button_set_label(w.control, cstr(spec.text));
-    else if (spec.id === "brand")
+    } else if (spec.kind === "button") {
+      gtk.symbols.gtk_button_set_label(w.control, cstr(spec.text));
+      // "Add a wave…" lines up with the entries above it.
+      const child = spec.x < SIDEBAR ? gtk.symbols.gtk_button_get_child(w.control) : null;
+      if (child) gtk.symbols.gtk_label_set_xalign(child, 0);
+    } else if (spec.id === "brand")
       gtk.symbols.gtk_label_set_markup(
         w.control,
         cstr(

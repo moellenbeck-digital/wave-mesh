@@ -21,13 +21,55 @@ export interface PierCache {
   checkedAt: number;
 }
 
+/** An open form. While there is none, a sharing page shows its list. */
+export interface Editor {
+  key: string;
+  /** The entry being changed; null while a new one is being added. */
+  original: string | null;
+  draft: ServiceDraft;
+}
+const PUBLIC = 2,
+  CERTIFICATES = 3,
+  PRIVATE = 4;
+
+/** Pages of the management window: the two directories, one list each. */
+export const DEVICES = 0;
+export const SERVICES = 8;
+
+export interface NavigationEntry {
+  text: string;
+  /** The page it opens. */
+  section: number;
+  /** Heads the entries below it: opens the first of them and is never marked itself. */
+  group?: boolean;
+  /** Belongs to the group above it. */
+  nested?: boolean;
+}
+
+/** The sidebar, the same on all three desktops. Titles of pages come from here too. */
+export function navigationEntries(words: ReturnType<typeof managementWords>): NavigationEntry[] {
+  const [devices = "", services = "", sharing = "", diagnostics = "", settings = ""] = words.navigation;
+  return [
+    { text: devices, section: DEVICES },
+    { text: services, section: SERVICES },
+    { text: sharing, section: 4, group: true },
+    { text: words.privateTab, section: 4, nested: true },
+    { text: words.publicTab, section: 2, nested: true },
+    { text: words.certificates, section: 3, nested: true },
+    { text: diagnostics, section: 6 },
+    { text: settings, section: 5 },
+  ];
+}
+
 /** State belongs to the workflow, never to widgets or the currently selected wave. */
 export class ManagementController {
   selected: string | null = null;
-  section = 0;
+  private page: number = DEVICES;
+  /** The directory last open: connection details are a page below it. */
+  directory: typeof DEVICES | typeof SERVICES = DEVICES;
   joiningServer: string | null = null;
-  readonly drafts = new Map<string, ServiceDraft>();
-  readonly privateDrafts = new Map<string, ServiceDraft>();
+  /** One form per wave and page, so it survives navigation and status pushes. */
+  private readonly editors = new Map<string, Editor>();
   readonly localServices = new Map<string, LocalServiceView[]>();
   readonly piers = new Map<string, PierCache>();
   readonly results = new Map<string, string>();
@@ -46,6 +88,17 @@ export class ManagementController {
     private readonly changed: () => void,
   ) {}
 
+  get section(): number {
+    return this.page;
+  }
+  set section(value: number) {
+    this.page = value;
+    if (value === DEVICES || value === SERVICES) this.directory = value;
+  }
+  /** The sidebar page the current one belongs to; joining has none. */
+  get navigationPage(): number {
+    return this.page === 7 ? this.directory : this.page;
+  }
   get profile() {
     return this.tray.status?.profiles.find((p) => profileKeyOf(p) === this.selected);
   }
@@ -76,25 +129,96 @@ export class ManagementController {
     }
     // Retain drafts through transport outages; remove only when the daemon confirms leaving.
     if (!this.tray.unreachable) {
-      for (const key of this.drafts.keys()) if (!keys.has(key)) this.drafts.delete(key);
+      for (const [id, editor] of this.editors) if (!keys.has(editor.key)) this.editors.delete(id);
       for (const key of this.piers.keys()) if (!keys.has(key)) this.piers.delete(key);
-      for (const key of this.privateDrafts.keys()) if (!keys.has(key)) this.privateDrafts.delete(key);
       for (const key of this.localServices.keys()) if (!keys.has(key)) this.localServices.delete(key);
     }
   }
 
+  editor(key: string | null, section = this.section): Editor | undefined {
+    return key ? this.editors.get(`${section}/${key}`) : undefined;
+  }
+
+  /** Opens an empty form. */
+  startNew(key: string, section = this.section): Editor {
+    return this.openEditor(key, section, null, { name: "", localUrl: "http://localhost:3000", port: "443" });
+  }
+
+  /** Opens an existing service with its current values. Its name is its identity and stays. */
+  startEdit(key: string, name: string, section = this.section): Editor | undefined {
+    const local = section === PRIVATE ? this.localServices.get(key)?.find((s) => s.name === name) : undefined;
+    const exposed =
+      section === PUBLIC ? this.piers.get(key)?.list.names.find((s) => s.name === name) : undefined;
+    if (!local && !exposed) return undefined;
+    return this.openEditor(key, section, name, {
+      name,
+      localUrl: (local ?? exposed)?.localUrl ?? "",
+      port: String(exposed?.port ?? 443),
+    });
+  }
+
+  private openEditor(key: string, section: number, original: string | null, draft: ServiceDraft): Editor {
+    this.publicationReview = null;
+    this.clearResult(key, section);
+    const editor = { key, original, draft };
+    this.editors.set(`${section}/${key}`, editor);
+    return editor;
+  }
+
+  closeEditor(key: string, section = this.section): void {
+    this.publicationReview = null;
+    this.clearResult(key, section);
+    this.editors.delete(`${section}/${key}`);
+  }
+
+  private clearResult(key: string, section: number): void {
+    if (this.resultSections.get(key) === section) this.results.delete(key);
+  }
+
+  /** After a success the form is done with, unless something was typed since it was sent. */
+  private finishEditor(key: string, section: number, sent: Partial<ServiceDraft>): void {
+    const draft = this.editor(key, section)?.draft;
+    if (!draft) return;
+    if (Object.entries(sent).every(([field, value]) => draft[field as keyof ServiceDraft] === value))
+      this.editors.delete(`${section}/${key}`);
+  }
+
   draft(key: string, privateService = false): ServiceDraft {
-    const drafts = privateService ? this.privateDrafts : this.drafts;
-    let draft = drafts.get(key);
-    if (!draft) {
-      draft = { name: "", localUrl: "http://localhost:3000", port: "443" };
-      drafts.set(key, draft);
-    }
-    return draft;
+    const section = privateService ? PRIVATE : PUBLIC;
+    return (this.editor(key, section) ?? this.startNew(key, section)).draft;
+  }
+
+  /** The daemon replaces an entry of the same name; adding must not do that silently. */
+  private refuseDuplicate(key: string, section: number, names: string[]): boolean {
+    const editor = this.editor(key, section);
+    const name = editor?.draft.name.trim().toLowerCase();
+    if (!editor || editor.original !== null || !name || !names.includes(name)) return false;
+    this.results.set(key, managementWords().nameExists(name));
+    this.resultSections.set(key, section);
+    this.changed();
+    return true;
   }
 
   reviewPublication(key: string): void {
+    const names = this.piers.get(key)?.list.names ?? [];
+    if (
+      this.refuseDuplicate(
+        key,
+        PUBLIC,
+        names.flatMap((n) => [n.name, n.dnsName]),
+      )
+    )
+      return;
+    this.clearResult(key, PUBLIC);
     this.publicationReview = { key, ...this.draft(key) };
+  }
+
+  /** Adds or changes the private service in the open form. */
+  async savePrivate(key: string): Promise<void> {
+    const names = (this.localServices.get(key) ?? []).map((s) => s.name);
+    if (this.refuseDuplicate(key, PRIVATE, names)) return;
+    const { name, localUrl } = this.draft(key, true);
+    await this.serve(key, name, localUrl);
   }
 
   /** A confirmation authorizes exactly the reviewed inputs in the current wave. */
@@ -158,7 +282,8 @@ export class ManagementController {
     return result;
   }
 
-  async join(server: string, newWave: boolean): Promise<void> {
+  /** Whether the join went through, so that the form can be emptied. */
+  async join(server: string, newWave: boolean): Promise<boolean> {
     let url: URL;
     try {
       url = new URL(server.trim());
@@ -174,14 +299,15 @@ export class ManagementController {
       this.results.set("join", managementWords().invalidServer);
       this.resultSections.set("join", 1);
       this.changed();
-      return;
+      return false;
     }
     this.joiningServer = url.toString().replace(/\/$/, "");
-    await this.command(
+    const response = await this.command(
       "join",
       { command: "login", controlUrl: url.toString().replace(/\/$/, ""), newWave },
       15 * 60 * 1000,
     );
+    return response.type !== "error";
   }
 
   /** Explicit refresh only: querying piers can allocate a shared zone on the server. */
@@ -240,6 +366,8 @@ export class ManagementController {
       return;
     }
     // Capture every input before the first await: navigation must never redirect a mutation.
+    // Named one by one: a reviewed draft also carries the wave it was reviewed for.
+    const sent = { name: draft.name, localUrl: draft.localUrl, port: draft.port };
     const result = await this.command(key, {
       command: "expose",
       controlUrl: key,
@@ -248,6 +376,9 @@ export class ManagementController {
       port,
     });
     if (result.type !== "exposed") return;
+    // The name is claimed: whatever the certificate does next, the form is done.
+    this.finishEditor(key, PUBLIC, sent);
+    this.changed();
     // A claim without a certificate is a durable partial success. Never hide it
     // by rolling it back, and always refresh it even when issuing fails.
     if (
@@ -266,11 +397,13 @@ export class ManagementController {
 
   async certificate(key: string, name: string): Promise<void> {
     const section = this.section;
-    await this.command(
+    const response = await this.command(
       key,
       { command: "cert", controlUrl: key, ...(name.trim() ? { names: [name.trim()] } : {}) },
       15 * 60 * 1000,
     );
+    // Waiting for DNS records is not done: the same name is requested again.
+    if (section === CERTIFICATES && response.type === "certs") this.finishEditor(key, section, { name });
     this.certificateRevision++;
     await this.refreshAfterMutation(key, section);
   }
@@ -288,7 +421,10 @@ export class ManagementController {
         ? { command: "unserve", controlUrl: key, name }
         : { command: "serve", controlUrl: key, name, localUrl },
     );
-    if (response.type === "local-services") this.localServices.set(key, response.services);
+    if (response.type === "local-services") {
+      this.localServices.set(key, response.services);
+      if (localUrl !== undefined) this.finishEditor(key, PRIVATE, { name, localUrl });
+    }
     this.changed();
   }
 
