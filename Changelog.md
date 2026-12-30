@@ -4,9 +4,9 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
-## 🔮 In Entwicklung
+## ✅ Stable v0.27.0 (30.12.2026)
 
-### Verbesserungen
+### Verbesserungen (gegenüber v0.26.1)
 
 - **Tray: Geräte und Dienste sind jetzt zwei Seiten.** Im Hauptfenster (Linux, macOS, Windows) hat jede Liste einen eigenen Eintrag in der Seitenleiste und eine eigene Suche. Der Umschalter auf der gemeinsamen Seite entfällt.
 
