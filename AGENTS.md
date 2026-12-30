@@ -4218,7 +4218,7 @@ es an der Stelle, an der auch die Begründung steht.
 
 ## Images und Releases
 
-**Apple-Signierung:** Der Release-Job läuft auf `macos-latest`, baut weiterhin
+**Apple-Signierung:** Der Release-Job läuft auf `macos-15-intel`, baut weiterhin
 alle sechs Clients und signiert/notarisiert beide macOS-Archive vor den finalen
 Prüfsummen und dem Ed25519-Manifest. `scripts/sign-macos.py` prüft beide Binaries,
 Team, Zeitstempel, Hardened Runtime und Notarisierungstickets. Zugangsdaten kommen

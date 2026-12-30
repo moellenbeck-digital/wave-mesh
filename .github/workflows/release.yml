@@ -291,7 +291,11 @@ jobs:
     # Last, and after the images: a release that exists while its server images
     # do not is a version somebody will try to deploy half of.
     needs: [version, verify, e2e, images]
-    runs-on: macos-latest
+    # macOS for the Apple signing alone, and Intel on purpose: macos-latest is
+    # arm64, and on 29. and 30.12.2026 that pool had no runner to give -- the
+    # v0.26.0-develop.1 release has images and no archives because of it. Every
+    # target is cross-compiled, so the runner's own architecture is irrelevant.
+    runs-on: macos-15-intel
     timeout-minutes: 90
     permissions:
       # Only this job writes anything back to the repository, and a per-job

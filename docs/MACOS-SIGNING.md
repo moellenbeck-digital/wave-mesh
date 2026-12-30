@@ -27,7 +27,7 @@ Das tägliche 1Password-Kontingent gilt gemeinsam für alle Service-Accounts.
 
 ## Release-Ablauf
 
-Der bestehende tagbasierte Release-Job läuft jetzt auf `macos-latest`. Er baut
+Der bestehende tagbasierte Release-Job läuft auf `macos-15-intel`. Er baut
 weiterhin alle sechs Clients im selben Job, ohne große Zwischenartefakte an
 andere Jobs zu übertragen. Linux-Verifikation, E2E und Images bleiben unverändert.
 
