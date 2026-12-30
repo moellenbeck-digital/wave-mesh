@@ -3,10 +3,11 @@
  * service unit both come here; the CLI and the tray drive it over its control
  * socket and need no privileges themselves.
  */
-import { DEFAULT_SOCKET_PATH } from "@wave/ipc";
+import { DEFAULT_SOCKET_PATH, isDevVersion, VERSION } from "@wave/ipc";
 import { Daemon } from "./daemon.ts";
 import { DEFAULT_MTU } from "./engine.ts";
 import { defaultStatePath, findProfile, loadProfiles } from "./state.ts";
+import { restartTrayForVersion } from "./tray-restart.ts";
 import { isCompiledBinary, Updater } from "./update.ts";
 import { refreshTrayBinary } from "./windows-tray-binary.ts";
 
@@ -113,6 +114,16 @@ export async function runDaemon(values: DaemonArgs): Promise<void> {
   process.on("unhandledRejection", (reason) => console.error("unhandled rejection:", reason));
 
   await startDaemon(daemon);
+  // macOS (#238): the tray of whoever sits at the Mac follows the daemon's
+  // version, whether it left by itself or could not. Not awaited: the tunnels
+  // do not wait for a menu bar icon.
+  if (process.platform === "darwin" && isCompiledBinary() && !isDevVersion(VERSION)) {
+    void restartTrayForVersion({
+      statePath,
+      version: VERSION,
+      log: (message) => console.log(`tray: ${message}`),
+    }).catch((error: unknown) => console.error(`tray: ${String(error)}`));
+  }
   // A build on trial proves itself by reaching a control server. With nothing
   // to connect to there is nothing it could prove, and nothing it can break.
   const profiles = await loadProfiles(statePath).catch(() => []);
