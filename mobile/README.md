@@ -283,6 +283,10 @@ xcodebuild -project Wave.xcodeproj -target Wave -showBuildSettings \
 ./check-version.sh <Pfad zu wave-mesh.app>                  # App + beide Extensions
 ```
 
+Android folgt derselben Regel: `android/app/build.gradle.kts` liest den
+`versionName` aus der Wurzel-`package.json` und schneidet ein Vorabkennzeichen
+ab. Der `versionCode` ist davon getrennt: Plays nächster.
+
 Fest und nie mehr änderbar, sobald die App im Store ist:
 
 | | iOS | Android |

@@ -97,3 +97,13 @@ describe("project.yml and upload.sh", () => {
     }
   });
 });
+
+describe("Android", () => {
+  const gradle = read("mobile/android/app/build.gradle.kts");
+
+  test("versionName comes from the root package.json, not from a number in the build file", () => {
+    expect(gradle).toContain('file("../../package.json")');
+    expect(gradle).toContain("versionName = releaseVersion.get()");
+    expect(gradle).not.toMatch(/versionName = "/);
+  });
+});
