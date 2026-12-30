@@ -1349,6 +1349,16 @@ Was daran festliegt:
   (`Status.daemon.version`), mit Status 75 — Neustart bringt die neue Fassung.
   Es ist dieselbe Datei, aber ein eigener Prozess, und liefe sonst mit altem
   Code weiter.
+- **Unter macOS verlässt sich der Daemon darauf nicht** (#238,
+  `tray-restart.ts`): beim ersten Start einer Version startet er das Tray des
+  Konsolenbenutzers per `launchctl kickstart -k` neu. Erledigt ist eine Version
+  erst nach einem gelungenen Neustart (Marker `tray-restarted-for` neben der
+  State-Datei: `<version>` bzw. `<version> failed <n>`). Ein Fehlschlag wird
+  gezählt und wiederholt, im selben Start nach 30 s, 2, 10 und 30 min und beim
+  nächsten Start wieder, höchstens `MAX_TRAY_ATTEMPTS` (6) Mal je Version. Sitzt
+  niemand am Mac, zählt das nicht, und es wird später wieder gefragt. Bis zum
+  30.12.2026 galt schon ein gescheiterter Versuch als erledigt, und das Tray
+  blieb dann auf dem alten Build, wenn es sich nicht selbst beenden konnte.
 - **Ein lokaler Build heißt `X.Y.Z+local`.** Build-Metadaten zählen beim
   Vergleich nicht; als Vorab-Suffix sähe jeder lokale Build älter aus als das
   Release, aus dem er stammt, und würde darauf „aktualisiert".

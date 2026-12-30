@@ -88,45 +88,117 @@ const spawnRun: Run = async (command) => {
   }
 };
 
+/** Attempts per version, over all starts of the daemon, before it gives up. */
+export const MAX_TRAY_ATTEMPTS = 6;
+/** Waits between attempts within one start of the daemon. */
+export const TRAY_RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000];
+
+export type TrayRestartOutcome =
+  /** Restarted, or given up on before: nothing (more) to do for this version. */
+  | "done"
+  | "restarted"
+  /** Nobody at the Mac right now; worth asking again later. */
+  | "nobody"
+  /** launchctl refused; worth trying again later. */
+  | "failed"
+  /** The last attempt for this version failed; no more tries. */
+  | "gave-up";
+
 /**
- * Restarts the tray once for this version. Returns whether it tried.
+ * The marker says how far this version got: `<version>` when it is done with,
+ * `<version> failed <n>` after n failed attempts. Anything else (no file, an
+ * older version) is a version not tried yet.
+ */
+export function readTrayMarker(content: string | null, version: string): { done: boolean; failures: number } {
+  const [markedVersion, word, count] = (content ?? "").trim().split(/\s+/);
+  if (markedVersion !== version) return { done: false, failures: 0 };
+  if (word !== "failed") return { done: true, failures: 0 };
+  const failures = Number(count);
+  return Number.isInteger(failures) && failures > 0
+    ? { done: failures >= MAX_TRAY_ATTEMPTS, failures }
+    : { done: false, failures: 0 };
+}
+
+/**
+ * One attempt to restart the tray for this version.
  *
  * Remembered per version, not per start: a daemon that restarts for any other
- * reason must not make the icon flicker. The marker is written when the
- * attempt was made, also when there is nobody at the Mac or the command
- * failed -- a tray that starts at the next login is new anyway, and an attempt
- * that fails every time is not one to repeat on every start.
+ * reason must not make the icon flicker. Only a restart that worked marks the
+ * version done. A failed one is counted and tried again -- within this start
+ * by `followTrayVersion`, and at the next start -- up to MAX_TRAY_ATTEMPTS:
+ * a tray left on the old build shows an old menu for good, which is worse than
+ * a few `launchctl` calls, but one that fails every time is not to be repeated
+ * forever. With nobody at the console nothing is counted: the next login
+ * starts the new build anyway, and a later attempt reaches whoever comes back.
  */
-export async function restartTrayForVersion(options: TrayRestartOptions): Promise<boolean> {
-  if ((options.platform ?? process.platform) !== "darwin") return false;
+export async function restartTrayForVersion(options: TrayRestartOptions): Promise<TrayRestartOutcome> {
+  if ((options.platform ?? process.platform) !== "darwin") return "done";
   const read = options.read ?? readMarker;
   const write = options.write ?? ((path, content) => writeFileSync(path, content, { mode: 0o644 }));
   const marker = join(dirname(options.statePath), TRAY_MARKER);
-  if (read(marker)?.trim() === options.version) return false;
+  const state = readTrayMarker(read(marker), options.version);
+  if (state.done) return "done";
 
   const uid = "uid" in options ? options.uid : consoleUserId();
-  let tried = false;
   if (uid === undefined) {
     options.log("no user at the console; the tray starts with the next login");
+    return "nobody";
+  }
+  const run = options.run ?? spawnRun;
+  let failure: string | null = null;
+  for (const command of trayRestartCommands(uid)) {
+    const result = await run(command);
+    if (result.code === 0) continue;
+    if (command[1] === "bootstrap") continue;
+    failure = `${command.join(" ")} failed (${result.code}): ${result.output.trim()}`;
+    break;
+  }
+  const failures = state.failures + (failure ? 1 : 0);
+  const outcome: TrayRestartOutcome = !failure
+    ? "restarted"
+    : failures >= MAX_TRAY_ATTEMPTS
+      ? "gave-up"
+      : "failed";
+  if (failure) {
+    options.log(
+      outcome === "gave-up"
+        ? `${failure}; giving up after ${failures} attempts, the tray stays on its build until it restarts`
+        : `${failure}; trying again later (attempt ${failures} of ${MAX_TRAY_ATTEMPTS})`,
+    );
   } else {
-    tried = true;
-    const run = options.run ?? spawnRun;
-    let restarted = true;
-    for (const command of trayRestartCommands(uid)) {
-      const result = await run(command);
-      if (result.code === 0) continue;
-      // The bootstrap of a job that is already loaded is the normal case.
-      if (command[1] === "bootstrap") continue;
-      options.log(`${command.join(" ")} failed (${result.code}): ${result.output.trim()}`);
-      restarted = false;
-      break;
-    }
-    if (restarted) options.log(`restarted the tray for ${options.version}`);
+    options.log(`restarted the tray for ${options.version}`);
   }
   try {
-    write(marker, `${options.version}\n`);
+    write(marker, failure ? `${options.version} failed ${failures}\n` : `${options.version}\n`);
   } catch (error) {
     options.log(`could not remember the tray restart: ${String(error)}`);
   }
-  return tried;
+  return outcome;
+}
+
+export interface FollowTrayOptions extends TrayRestartOptions {
+  delays?: number[];
+  /** Resolves after `ms`; must not keep the process alive. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const unrefSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms).unref?.();
+  });
+
+/**
+ * Restarts the tray for this version, and tries again a few times while it
+ * failed or nobody was at the Mac. The waits do not hold the daemon open.
+ */
+export async function followTrayVersion(options: FollowTrayOptions): Promise<TrayRestartOutcome> {
+  const delays = options.delays ?? TRAY_RETRY_DELAYS_MS;
+  const sleep = options.sleep ?? unrefSleep;
+  let outcome = await restartTrayForVersion(options);
+  for (const delay of delays) {
+    if (outcome !== "failed" && outcome !== "nobody") break;
+    await sleep(delay);
+    outcome = await restartTrayForVersion(options);
+  }
+  return outcome;
 }

@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { DARWIN_TRAY_PLIST } from "../src/install.ts";
 import {
   consoleUserId,
+  followTrayVersion,
+  MAX_TRAY_ATTEMPTS,
+  readTrayMarker,
   restartTrayForVersion,
   TRAY_MARKER,
   trayRestartCommands,
@@ -67,7 +70,7 @@ describe("restartTrayForVersion", () => {
 
   test("restarts the tray of the console user on the first start of a version", async () => {
     const h = harness();
-    expect(await restartTrayForVersion(h.options)).toBe(true);
+    expect(await restartTrayForVersion(h.options)).toBe("restarted");
     expect(h.commands).toEqual(trayRestartCommands(501));
     expect(h.files.get(MARKER)).toBe("0.25.2\n");
     expect(h.logs).toEqual(["restarted the tray for 0.25.2"]);
@@ -77,7 +80,7 @@ describe("restartTrayForVersion", () => {
     const h = harness();
     await restartTrayForVersion(h.options);
     h.commands.length = 0;
-    expect(await restartTrayForVersion(h.options)).toBe(false);
+    expect(await restartTrayForVersion(h.options)).toBe("done");
     expect(h.commands).toEqual([]);
   });
 
@@ -85,7 +88,7 @@ describe("restartTrayForVersion", () => {
     const h = harness();
     await restartTrayForVersion(h.options);
     h.commands.length = 0;
-    expect(await restartTrayForVersion({ ...h.options, version: "0.25.3" })).toBe(true);
+    expect(await restartTrayForVersion({ ...h.options, version: "0.25.3" })).toBe("restarted");
     expect(h.commands).toEqual(trayRestartCommands(501));
     expect(h.files.get(MARKER)).toBe("0.25.3\n");
   });
@@ -93,39 +96,59 @@ describe("restartTrayForVersion", () => {
   test("restarts a tray that has no marker yet, an installation from before this existed", async () => {
     const h = harness();
     h.files.set(MARKER, "0.25.1\n");
-    expect(await restartTrayForVersion(h.options)).toBe(true);
+    expect(await restartTrayForVersion(h.options)).toBe("restarted");
   });
 
   test("a job that is already loaded is no failure: bootstrap answers 5", async () => {
     const h = harness((command) =>
       command[1] === "bootstrap" ? { code: 5, output: "Bootstrap failed: 5" } : ok,
     );
-    expect(await restartTrayForVersion(h.options)).toBe(true);
+    expect(await restartTrayForVersion(h.options)).toBe("restarted");
     expect(h.commands.map((command) => command[1])).toEqual(["bootstrap", "kickstart"]);
     expect(h.logs).toEqual(["restarted the tray for 0.25.2"]);
   });
 
-  test("says so when the restart fails, and does not try again at every start", async () => {
-    const h = harness((command) =>
-      command[1] === "kickstart" ? { code: 113, output: "Could not find service" } : ok,
-    );
-    await restartTrayForVersion(h.options);
+  const failing = () =>
+    harness((command) => (command[1] === "kickstart" ? { code: 113, output: "Could not find service" } : ok));
+
+  test("a failed restart is said, counted and not taken for done", async () => {
+    const h = failing();
+    expect(await restartTrayForVersion(h.options)).toBe("failed");
     expect(h.logs).toHaveLength(1);
     expect(h.logs[0]).toContain("kickstart -k gui/501/net.wave.tray failed (113): Could not find service");
+    expect(h.logs[0]).toContain(`attempt 1 of ${MAX_TRAY_ATTEMPTS}`);
+    expect(h.files.get(MARKER)).toBe("0.25.2 failed 1\n");
+  });
+
+  test("the next start tries a failed version again, and a success marks it done", async () => {
+    const h = harness();
+    h.files.set(MARKER, "0.25.2 failed 2\n");
+    expect(await restartTrayForVersion(h.options)).toBe("restarted");
     expect(h.files.get(MARKER)).toBe("0.25.2\n");
   });
 
-  test("with nobody at the console there is nothing to restart; the next login starts a new tray", async () => {
-    const h = harness();
-    expect(await restartTrayForVersion({ ...h.options, uid: undefined })).toBe(false);
+  test(`after ${MAX_TRAY_ATTEMPTS} failed attempts it gives up on the version`, async () => {
+    const h = failing();
+    h.files.set(MARKER, `0.25.2 failed ${MAX_TRAY_ATTEMPTS - 1}\n`);
+    expect(await restartTrayForVersion(h.options)).toBe("gave-up");
+    expect(h.logs[0]).toContain("giving up");
+    h.commands.length = 0;
+    expect(await restartTrayForVersion(h.options)).toBe("done");
     expect(h.commands).toEqual([]);
-    expect(h.files.get(MARKER)).toBe("0.25.2\n");
+    expect(await restartTrayForVersion({ ...h.options, version: "0.25.3" })).toBe("failed");
+  });
+
+  test("with nobody at the console nothing is restarted, counted or marked", async () => {
+    const h = harness();
+    expect(await restartTrayForVersion({ ...h.options, uid: undefined })).toBe("nobody");
+    expect(h.commands).toEqual([]);
+    expect(h.files.has(MARKER)).toBe(false);
   });
 
   test("Linux and Windows are left alone", async () => {
     for (const platform of ["linux", "win32"] as const) {
       const h = harness();
-      expect(await restartTrayForVersion({ ...h.options, platform })).toBe(false);
+      expect(await restartTrayForVersion({ ...h.options, platform })).toBe("done");
       expect(h.commands).toEqual([]);
       expect(h.files.size).toBe(0);
     }
@@ -139,7 +162,82 @@ describe("restartTrayForVersion", () => {
         throw new Error("read-only");
       },
     };
-    expect(await restartTrayForVersion(failing)).toBe(true);
+    expect(await restartTrayForVersion(failing)).toBe("restarted");
     expect(h.logs.some((line) => line.includes("could not remember the tray restart"))).toBe(true);
+  });
+});
+
+describe("readTrayMarker", () => {
+  test("reads done, counted failures and anything else as not tried", () => {
+    expect(readTrayMarker("0.25.2\n", "0.25.2")).toEqual({ done: true, failures: 0 });
+    expect(readTrayMarker("0.25.2 failed 3\n", "0.25.2")).toEqual({ done: false, failures: 3 });
+    expect(readTrayMarker(`0.25.2 failed ${MAX_TRAY_ATTEMPTS}`, "0.25.2")).toEqual({
+      done: true,
+      failures: MAX_TRAY_ATTEMPTS,
+    });
+    expect(readTrayMarker("0.25.1\n", "0.25.2")).toEqual({ done: false, failures: 0 });
+    expect(readTrayMarker(null, "0.25.2")).toEqual({ done: false, failures: 0 });
+    expect(readTrayMarker("0.25.2 failed nonsense", "0.25.2")).toEqual({ done: false, failures: 0 });
+  });
+});
+
+describe("followTrayVersion", () => {
+  const STATE = "/var/lib/wave/state.json";
+  const MARKER = `/var/lib/wave/${TRAY_MARKER}`;
+
+  const setup = (answers: Array<number | "nobody">) => {
+    const files = new Map<string, string>();
+    const waits: number[] = [];
+    let attempt = 0;
+    let current: number | "nobody" = answers[0] ?? 0;
+    return {
+      files,
+      waits,
+      options: {
+        statePath: STATE,
+        version: "0.25.2",
+        platform: "darwin" as NodeJS.Platform,
+        get uid() {
+          return current === "nobody" ? undefined : 501;
+        },
+        run: async (command: string[]) =>
+          command[1] === "kickstart" ? { code: current as number, output: "" } : { code: 0, output: "" },
+        log: () => {},
+        read: (path: string) => files.get(path) ?? null,
+        write: (path: string, content: string) => void files.set(path, content),
+        delays: [10, 20, 30],
+        sleep: async (ms: number) => {
+          waits.push(ms);
+          attempt += 1;
+          current = answers[attempt] ?? 0;
+        },
+      },
+    };
+  };
+
+  test("tries again after a failure until the restart works", async () => {
+    const h = setup([113, 113, 0]);
+    expect(await followTrayVersion(h.options)).toBe("restarted");
+    expect(h.waits).toEqual([10, 20]);
+    expect(h.files.get(MARKER)).toBe("0.25.2\n");
+  });
+
+  test("waits for someone to sit down at the Mac", async () => {
+    const h = setup(["nobody", "nobody", 0]);
+    expect(await followTrayVersion(h.options)).toBe("restarted");
+    expect(h.waits).toEqual([10, 20]);
+  });
+
+  test("does not wait at all when the first attempt works", async () => {
+    const h = setup([0]);
+    expect(await followTrayVersion(h.options)).toBe("restarted");
+    expect(h.waits).toEqual([]);
+  });
+
+  test("stops after its waits and leaves the count for the next start", async () => {
+    const h = setup([113, 113, 113, 113]);
+    expect(await followTrayVersion(h.options)).toBe("failed");
+    expect(h.waits).toEqual([10, 20, 30]);
+    expect(h.files.get(MARKER)).toBe("0.25.2 failed 4\n");
   });
 });

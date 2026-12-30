@@ -7,7 +7,7 @@ import { DEFAULT_SOCKET_PATH, isDevVersion, VERSION } from "@wave/ipc";
 import { Daemon } from "./daemon.ts";
 import { DEFAULT_MTU } from "./engine.ts";
 import { defaultStatePath, findProfile, loadProfiles } from "./state.ts";
-import { restartTrayForVersion } from "./tray-restart.ts";
+import { followTrayVersion } from "./tray-restart.ts";
 import { isCompiledBinary, Updater } from "./update.ts";
 import { refreshTrayBinary } from "./windows-tray-binary.ts";
 
@@ -118,7 +118,7 @@ export async function runDaemon(values: DaemonArgs): Promise<void> {
   // version, whether it left by itself or could not. Not awaited: the tunnels
   // do not wait for a menu bar icon.
   if (process.platform === "darwin" && isCompiledBinary() && !isDevVersion(VERSION)) {
-    void restartTrayForVersion({
+    void followTrayVersion({
       statePath,
       version: VERSION,
       log: (message) => console.log(`tray: ${message}`),
