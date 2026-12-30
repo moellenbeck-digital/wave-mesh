@@ -167,4 +167,44 @@ class FiledropTest {
         assertEquals("a.wave.example.com", targets.first().waveLabel)
         assertTrue(targets.first().online)
     }
+
+    private fun target(wave: String, host: String, online: Boolean = true) =
+        ShareTarget(wave, host, "$host.$wave", "10.0.0.${host.length}", online)
+
+    @Test
+    fun theDropDownHasEachWaveOnceByName() {
+        val waves = ShareTargets.byWave(
+            listOf(target("work", "a"), target("Home", "b"), target("work", "c"), target("alpha", "d")),
+        )
+        assertEquals(listOf("alpha", "Home", "work"), waves.map { it.label })
+    }
+
+    @Test
+    fun aWaveListsOnlyItsOwnDevicesInTheOrderTheyCame() {
+        // ShareTargets.from has put the online ones first; the grouping keeps that.
+        val waves = ShareTargets.byWave(
+            listOf(target("work", "x"), target("home", "y"), target("work", "z", online = false), target("home", "w", online = false)),
+        )
+        assertEquals(listOf("x", "z"), waves.first { it.label == "work" }.targets.map { it.hostname })
+        assertEquals(listOf("y", "w"), waves.first { it.label == "home" }.targets.map { it.hostname })
+        assertEquals(listOf(true, false), waves.first { it.label == "work" }.targets.map { it.online })
+    }
+
+    @Test
+    fun theFirstWaveIsChosenUntilAnotherIs() {
+        val waves = ShareTargets.byWave(listOf(target("work", "a"), target("home", "b")))
+        assertEquals("home", ShareTargets.selected(waves, null)?.label)
+        assertEquals("work", ShareTargets.selected(waves, "work")?.label)
+        // A name that is gone (say, the status changed) falls back to the first.
+        assertEquals("home", ShareTargets.selected(waves, "gone")?.label)
+    }
+
+    @Test
+    fun oneWaveStillMakesAChoiceAndNoDeviceMakesNone() {
+        val one = ShareTargets.byWave(listOf(target("work", "a")))
+        assertEquals(1, one.size)
+        assertEquals("work", ShareTargets.selected(one, null)?.label)
+        assertEquals(emptyList<ShareWave>(), ShareTargets.byWave(emptyList()))
+        assertEquals(null, ShareTargets.selected(emptyList(), null))
+    }
 }

@@ -277,4 +277,21 @@ object ShareTargets {
             }
         }
         .sortedWith(compareBy<ShareTarget> { !it.online }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.hostname })
+
+    /**
+     * The waves for the drop-down (#241), as the tray's picker has them: each wave
+     * once, by name, and its devices in the order they came (online first). A wave
+     * with no device is not here; there is nothing to choose in it.
+     */
+    fun byWave(targets: List<ShareTarget>): List<ShareWave> = targets
+        .groupBy { it.waveLabel }
+        .map { (label, devices) -> ShareWave(label, devices) }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+
+    /** The wave called [label], or the first one when there is none of that name (or none was chosen yet). */
+    fun selected(waves: List<ShareWave>, label: String?): ShareWave? =
+        waves.firstOrNull { it.label == label } ?: waves.firstOrNull()
 }
+
+/** One wave in the drop-down and the devices the list shows once it is chosen. */
+data class ShareWave(val label: String, val targets: List<ShareTarget>)

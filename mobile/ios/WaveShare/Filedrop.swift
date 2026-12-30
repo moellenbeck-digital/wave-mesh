@@ -112,6 +112,34 @@ enum ShareTargets {
             return $0.hostname.localizedCaseInsensitiveCompare($1.hostname) == .orderedAscending
         }
     }
+
+    /// The waves for the drop-down (#241), as the tray's picker has them: each
+    /// wave once, by name, and its devices in the order they came (online
+    /// first). A wave with no device is not here; there is nothing to choose in it.
+    static func byWave(_ targets: [ShareTarget]) -> [ShareWave] {
+        var labels: [String] = []
+        var devices: [String: [ShareTarget]] = [:]
+        for target in targets {
+            if devices[target.waveLabel] == nil { labels.append(target.waveLabel) }
+            devices[target.waveLabel, default: []].append(target)
+        }
+        return labels
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            .map { ShareWave(label: $0, targets: devices[$0] ?? []) }
+    }
+
+    /// The wave called `label`, or the first one when there is none of that
+    /// name (or none was chosen yet).
+    static func selected(_ waves: [ShareWave], label: String?) -> ShareWave? {
+        waves.first { $0.label == label } ?? waves.first
+    }
+}
+
+/// One wave in the drop-down and the devices the list shows once it is chosen.
+struct ShareWave: Identifiable, Equatable {
+    let label: String
+    let targets: [ShareTarget]
+    var id: String { label }
 }
 
 enum FiledropResult: Equatable {
