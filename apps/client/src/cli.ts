@@ -503,6 +503,7 @@ async function main(): Promise<number> {
   }
   if (command === "install" || command === "uninstall") {
     const { daemonAnswers, homeOf, runInstall, uninstall } = await import("./install.ts");
+    const { consoleUserId } = await import("./tray-restart.ts");
     // Windows has no sudo: an elevated prompt keeps the account it was started
     // from, so USERNAME is the person whose session the tray belongs in.
     const user = process.platform === "win32" ? process.env.USERNAME : process.env.SUDO_USER;
@@ -529,7 +530,14 @@ async function main(): Promise<number> {
           ? `${process.env.USERDOMAIN}\\${user}`
           : undefined,
       userHome: home ?? (process.env.SUDO_USER ? `/home/${process.env.SUDO_USER}` : undefined),
-      userId: process.env.SUDO_UID ? Number(process.env.SUDO_UID) : undefined,
+      // Without sudo (a root shell, a package's postinstall) there is no
+      // SUDO_UID, and on macOS the tray would then be installed but neither
+      // loaded nor restarted: the one at the console is the person it is for.
+      userId: process.env.SUDO_UID
+        ? Number(process.env.SUDO_UID)
+        : process.platform === "darwin"
+          ? consoleUserId()
+          : undefined,
     };
     if (command === "uninstall") return uninstall(target);
     // --json: the one object goes to stdout and everything a person would
