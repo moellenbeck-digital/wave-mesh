@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung
 
+---
+
+## 🔬 Development v0.26.0-develop.1 (30.12.2026)
+
 ### Fehlerbehebungen
 
 - **macOS: Das Tray-Symbol läuft nach einem Update in der neuen Version.** Bisher blieb in der Menüleiste das alte Menü stehen (zum Beispiel ohne „Datei senden…“), bis man sich abmeldete. Jetzt startet der Dienst das Tray nach jedem Update selbst neu, auch bei Selbst-Update und bei `wave install` ohne `sudo`. Bei einer vorhandenen Installation greift das mit dem ersten Update auf diese Version.
