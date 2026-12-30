@@ -4,6 +4,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// The store version follows the release, as on iOS (ios/marketing-version.mjs):
+// the root package.json's version, cut to X.Y.Z. Nothing here is bumped by hand.
+val releaseVersion = providers
+    .fileContents(rootProject.layout.projectDirectory.file("../../package.json"))
+    .asText
+    .map { text ->
+        Regex("\"version\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)(?:[-+][0-9A-Za-z.+-]*)?\"").find(text)?.groupValues?.get(1)
+            ?: error("package.json has no semantic version (X.Y.Z[-pre-release])")
+    }
+
 android {
     namespace = "org.wavemesh.app"
     // Compose needs the newest SDK to compile against; what the app opts in to
@@ -29,7 +39,7 @@ android {
             .orElse(providers.environmentVariable("WAVE_VERSION_CODE"))
             .map { it.toInt() }
             .getOrElse(1)
-        versionName = "0.19.1"
+        versionName = releaseVersion.get()
     }
 
     // The upload key, for the Play upload workflow only. It arrives as a file
