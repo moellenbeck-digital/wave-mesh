@@ -4,9 +4,9 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
-## 🔮 In Entwicklung
+## ✅ Stable v0.26.1 (30.12.2026)
 
-### Verbesserungen
+### Verbesserungen (gegenüber v0.26.0)
 
 - **macOS: Das Tray kommt auch dann auf die neue Version, wenn der erste Neustart scheitert.** Der Dienst versucht es nach einem Update mehrmals, statt nach einem Fehlschlag aufzugeben, und wartet, wenn gerade niemand angemeldet ist.
 - **macOS und Windows: Updates installieren ohne Administratorrechte.** `wave update` und „Update jetzt installieren“ im Tray funktionieren jetzt auch für Standardkonten in der Gruppe `wave`. Der Dienst installiert weiterhin nur ein signiertes, neueres Release aus deinem Kanal. Den Update-Kanal oder automatische Updates ändern bleibt Administratoren vorbehalten.
