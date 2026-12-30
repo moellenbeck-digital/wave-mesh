@@ -1264,9 +1264,17 @@ Was daran festliegt:
 - **Nur der Daemon installiert, und nur die installierte Kopie.** CLI und Tray
   dürfen über IPC ein Update *anstoßen*, aber nie sagen, welches — sonst ließe
   jedes Mitglied der Socket-Gruppe root ein Binary seiner Wahl ausführen.
-- **Auf macOS und Windows ist das Anstoßen root bzw. Administratoren vorbehalten.**
-  Dort ist der Zugang offen für die Gruppe `wave` (Standardkonten, nicht erhöhte
-  Prozesse), und `update` mit `install`, `channel` oder `autoUpdate` fragt den
+- **Installieren darf jeder, der den Socket benutzen darf; die Einstellungen
+  nicht.** `wave update` (und „Update jetzt installieren“ im Tray) stößt nur an:
+  welches Release, ob signiert, ob im zugewiesenen Kanal und ob neuer, entscheidet
+  der Daemon — wer anstößt, holt bloß vor, was Auto-Update ohnehin täte. Kanal und
+  Auto-Update dagegen bestimmen, welche Binaries root künftig ausführt bzw. dass er
+  keine mehr bekommt (keine Sicherheitsupdates). Bis zum 30.12.2026 war auch das
+  Installieren gesperrt, und ein Standardkonto bekam für ein Angebot, das der Tray
+  anzeigte, nur eine Ablehnung.
+- **Auf macOS und Windows sind Kanal und Auto-Update root bzw. Administratoren
+  vorbehalten.** Dort ist der Zugang offen für die Gruppe `wave` (Standardkonten,
+  nicht erhöhte Prozesse), und `update` mit `channel` oder `autoUpdate` fragt den
   Aufrufer: macOS per `LOCAL_PEERCRED` (uid 0, `peer.ts`), Windows über eine
   **zweite Pipe** `…\wave-waved-admin`, deren ACL nur SYSTEM und erhöhte
   Administratoren öffnen lässt — wer durchkommt, ist einer. Den Pipe-Client zu

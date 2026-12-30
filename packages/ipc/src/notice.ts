@@ -60,7 +60,7 @@ const en = {
   "update-not-installed-copy": (p: Params) =>
     `${p.path} is not the installed copy; only ${p.installed}, where \`wave install\` puts it, updates itself`,
   "update-admin-only": () =>
-    "installing an update or changing its settings needs root or an Administrator: run it as root (sudo wave update) or from an elevated prompt",
+    "changing the update channel or automatic updates needs root or an Administrator: run it as root (sudo wave update …) or from an elevated prompt",
   "cert-hook-removed": () =>
     "--hook was removed: a command run as root on every renewal was too much to hand out. Reload the service yourself when the certificate changes, e.g. with a systemd path unit or launchd WatchPaths on the certificate file",
   "update-busy": () => "an update is already being installed",
@@ -114,7 +114,7 @@ const de: typeof en = {
   "update-not-installed-copy": (p) =>
     `${p.path} ist nicht die installierte Kopie; nur ${p.installed}, wohin \`wave install\` es legt, aktualisiert sich selbst`,
   "update-admin-only": () =>
-    "ein Update zu installieren oder seine Einstellungen zu ändern ist root oder einem Administrator vorbehalten: als root ausführen (sudo wave update) oder in einer Eingabeaufforderung mit Administratorrechten",
+    "den Update-Kanal oder automatische Updates zu ändern ist root oder einem Administrator vorbehalten: als root ausführen (sudo wave update …) oder in einer Eingabeaufforderung mit Administratorrechten",
   "cert-hook-removed": () =>
     "--hook gibt es nicht mehr: ein Befehl, der bei jeder Erneuerung als root läuft, war zu viel Vollmacht. Lade den Dienst selbst neu, wenn sich das Zertifikat ändert, z. B. mit einer systemd-Path-Unit oder launchd-WatchPaths auf die Zertifikatsdatei",
   "update-busy": () => "ein Update wird schon installiert",

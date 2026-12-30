@@ -6,9 +6,9 @@ import { Daemon } from "../src/daemon.ts";
 import type { Updater } from "../src/update.ts";
 
 /**
- * @t184 `wave update` as someone who is not root: a clear refusal in their
- * language, the update status still on screen, a failing exit status, and
- * nothing changed.
+ * @t184 `wave update` as someone who is not root: installing goes through; a
+ * change to the settings gets a clear refusal in their language, the update
+ * status still on screen, a failing exit status, and nothing changed.
  */
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
@@ -68,20 +68,20 @@ async function wave(socket: string, args: string[], lang = "en") {
 }
 
 describe("@t184 wave update as a non-admin", () => {
-  test("@t184 an install is refused with a message, the status is shown, the exit status is 1", async () => {
+  test("@t184 a plain `wave update` asks the daemon to install, no Administrator needed", async () => {
     const { socket, calls } = await daemonFor(false);
-    const { out, err, code } = await wave(socket, ["update"]);
+    const { err, code } = await wave(socket, ["update"]);
+    expect(err).not.toContain("Administrator");
+    expect(code).toBe(0);
+    expect(calls).toEqual(["install"]);
+  });
+
+  test("@t184 a channel change is refused with a message, the status is shown, the exit status is 1", async () => {
+    const { socket, calls } = await daemonFor(false);
+    const { out, err, code } = await wave(socket, ["update", "--channel", "insiders"]);
     expect(code).toBe(1);
     expect(err).toContain("needs root or an Administrator");
     expect(out).toContain("9.9.9");
-    expect(calls).toEqual([]);
-  });
-
-  test("@t184 a channel change is refused the same way", async () => {
-    const { socket, calls } = await daemonFor(false);
-    const { err, code } = await wave(socket, ["update", "--channel", "insiders"]);
-    expect(code).toBe(1);
-    expect(err).toContain("needs root or an Administrator");
     expect(calls).toEqual([]);
   });
 

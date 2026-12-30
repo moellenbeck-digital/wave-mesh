@@ -1762,13 +1762,16 @@ export class Daemon {
           return;
         }
         const { channel, autoUpdate, install } = parsed.data;
-        // Installing runs a new binary as root, and the channel and the
-        // switch decide what that binary will be. With the socket open to a
-        // group of ordinary accounts that is root's to ask, not the group's:
-        // anyone who cannot be shown to be root or an Administrator gets the
-        // status and the reason, and nothing changes.
+        // Installing is free for whoever may use the socket: the daemon alone
+        // picks the release, checks its signature, its channel and that it is
+        // newer -- asking only brings forward what automatic updates would do
+        // anyway. The channel and the switch are different: they decide which
+        // binaries root will run from now on, or that it runs none. With the
+        // socket open to a group of ordinary accounts (macOS, Windows) that is
+        // root's to say; anyone who cannot be shown to be root or an
+        // Administrator gets the status and the reason, and nothing changes.
         if (
-          (install || channel !== undefined || autoUpdate !== undefined) &&
+          (channel !== undefined || autoUpdate !== undefined) &&
           !(await this.callerIsAdmin(socket, client))
         ) {
           const said = notice("update-admin-only");

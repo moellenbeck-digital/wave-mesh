@@ -8,6 +8,7 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ### Verbesserungen
 
+- **macOS und Windows: Updates installieren ohne Administratorrechte.** `wave update` und „Update jetzt installieren“ im Tray funktionieren jetzt auch für Standardkonten in der Gruppe `wave`. Der Dienst installiert weiterhin nur ein signiertes, neueres Release aus deinem Kanal. Den Update-Kanal oder automatische Updates ändern bleibt Administratoren vorbehalten.
 - **iOS und Android: „Mit wave senden“ fragt zuerst nach dem Wave.** Über der Geräteliste steht ein Auswahlfeld mit deinen Waves, auch wenn du nur einen hast. Die Liste zeigt dann nur die Geräte des gewählten Waves, wie im Tray am Computer. Beim Öffnen ist der erste Wave gewählt.
 
 ---

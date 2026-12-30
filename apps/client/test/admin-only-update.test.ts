@@ -16,9 +16,10 @@ import {
 import type { Updater } from "../src/update.ts";
 
 /**
- * @t184 Installing an update, or changing how updates work, is root's. With the
- * socket open to a group of ordinary accounts (macOS, Windows) the daemon asks
- * who is calling, and a caller it cannot place gets the status and a refusal.
+ * @t184 Changing how updates work is root's. With the socket open to a group of
+ * ordinary accounts (macOS, Windows) the daemon asks who is calling, and a
+ * caller it cannot place gets the status and a refusal. Installing the release
+ * the daemon picks itself is free for everyone who may use the socket.
  */
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -82,9 +83,8 @@ function ask(path: string, request: unknown): Promise<Record<string, unknown>> {
 const noticeOf = (answer: Record<string, unknown>): string | undefined =>
   (answer.notice as { code?: string } | null)?.code;
 
-describe("@t184 update needs root or an Administrator where the socket is a group's", () => {
+describe("@t184 update settings need root or an Administrator where the socket is a group's", () => {
   const requests: Array<[string, Record<string, unknown>]> = [
-    ["an install", { command: "update", install: true }],
     ["a channel change", { command: "update", channel: "insiders" }],
     ["handing the channel back to the servers", { command: "update", channel: null }],
     ["switching automatic updates", { command: "update", autoUpdate: false }],
@@ -106,7 +106,9 @@ describe("@t184 update needs root or an Administrator where the socket is a grou
 
   test("@t184 a caller that cannot be told is refused too (fail closed)", async () => {
     const unknown = await daemonWith(async () => null);
-    expect(noticeOf(await ask(unknown.path, { command: "update", install: true }))).toBe("update-admin-only");
+    expect(noticeOf(await ask(unknown.path, { command: "update", autoUpdate: false }))).toBe(
+      "update-admin-only",
+    );
     expect(unknown.calls).toEqual([]);
 
     const broken = await daemonWith(async () => {
@@ -126,6 +128,25 @@ describe("@t184 update needs root or an Administrator where the socket is a grou
     expect(installed.type).toBe("update");
     expect(noticeOf(installed)).toBeUndefined();
     expect(calls).toEqual(['configure {"channel":"insiders","autoUpdate":true}', "install"]);
+  });
+
+  test("@t184 installing what the daemon picks is free for everyone, settings in the same request are not", async () => {
+    const { path, calls } = await daemonWith(async () => false);
+    const installed = await ask(path, { command: "update", install: true });
+    expect(installed.type).toBe("update");
+    expect(noticeOf(installed)).toBeUndefined();
+    expect(calls).toEqual(["install"]);
+    const mixed = await ask(path, { command: "update", install: true, channel: "develop" });
+    expect(noticeOf(mixed)).toBe("update-admin-only");
+    expect(calls).toEqual(["install"]);
+  });
+
+  test("@t184 an install needs no answer to who is calling", async () => {
+    const { path, calls } = await daemonWith(async () => {
+      throw new Error("OpenProcess failed");
+    });
+    expect(noticeOf(await ask(path, { command: "update", install: true }))).toBeUndefined();
+    expect(calls).toEqual(["install"]);
   });
 
   test("@t184 reading the update status stays free for everyone", async () => {
@@ -254,7 +275,7 @@ describe("@t184 finding out who is calling: Windows", () => {
     cleanup.push(() => daemon.stop());
     return { path, calls, logs };
   }
-  const install = { command: "update", install: true };
+  const install = { command: "update", autoUpdate: true };
 
   test("@t184 the shared pipe never says who is an Administrator", async () => {
     expect(await callerCheckFor("win32")?.({} as Socket)).toBeNull();
@@ -266,7 +287,7 @@ describe("@t184 finding out who is calling: Windows", () => {
     expect(noticeOf(await ask(path, install))).toBe("update-admin-only");
     expect(calls).toEqual([]);
     expect(noticeOf(await ask(adminPipePath(path), install))).toBeUndefined();
-    expect(calls).toEqual(["install"]);
+    expect(calls).toEqual(['configure {"autoUpdate":true}']);
   });
 
   test.if(process.platform === "win32")("@t184 and Windows lets in only who is elevated", async () => {
@@ -276,7 +297,7 @@ describe("@t184 finding out who is calling: Windows", () => {
     const answer = ask(adminPipePath(path), install);
     if (elevated) await answer;
     else await expect(answer).rejects.toThrow();
-    expect(calls).toEqual(elevated ? ["install"] : []);
+    expect(calls).toEqual(elevated ? ['configure {"autoUpdate":true}'] : []);
   });
 
   test.if(process.platform === "win32")("@t184 without its ACL the second pipe is not there", async () => {

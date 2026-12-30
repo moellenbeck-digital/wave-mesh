@@ -603,7 +603,8 @@ async function main(): Promise<number> {
     }
     const settingsOnly = Object.keys(flags).length > 0;
     // On Windows an Administrator shows that they are one by being let into the
-    // second pipe. Whoever is not asks on the first and gets the refusal.
+    // second pipe. Whoever is not asks on the first: an install goes through
+    // there, a change to the settings gets the refusal.
     const elevated =
       process.platform === "win32" ? await DaemonClient.connect(adminPipePath(values.daemon)) : null;
     const response = await (elevated ?? daemon).request(
