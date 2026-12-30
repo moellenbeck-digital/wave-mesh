@@ -8,6 +8,7 @@ enum ShareWords {
     private static func pick(_ en: String, _ de: String) -> String { german ? de : en }
 
     static var title: String { pick("Send with wave", "Mit wave senden") }
+    static var chooseWave: String { pick("Wave", "Wave") }
     static var chooseTarget: String { pick("Which device should get it?", "Welches Gerät soll sie bekommen?") }
     static var offline: String { pick("offline", "offline") }
     static var cancel: String { pick("Cancel", "Abbrechen") }
@@ -60,12 +61,21 @@ struct ShareView: View {
                 case .loading:
                     ProgressView(ShareWords.preparing)
                 case .choosing:
-                    if model.targets.isEmpty {
-                        Text(ShareWords.noTargets).padding()
-                    } else {
+                    if let wave = ShareTargets.selected(model.waves, label: model.chosenWave) {
                         List {
+                            // Also for one wave, as in the tray.
+                            Section {
+                                Picker(ShareWords.chooseWave, selection: Binding(
+                                    get: { wave.label },
+                                    set: { model.chosenWave = $0 }
+                                )) {
+                                    ForEach(model.waves) { Text($0.label).tag($0.label) }
+                                }
+                                .pickerStyle(.menu)
+                                .accessibilityIdentifier("share.wave")
+                            }
                             Section(ShareWords.chooseTarget) {
-                                ForEach(model.targets) { target in
+                                ForEach(wave.targets) { target in
                                     Button {
                                         model.send(to: target)
                                     } label: {
@@ -79,6 +89,8 @@ struct ShareView: View {
                                 }
                             }
                         }
+                    } else {
+                        Text(ShareWords.noTargets).padding()
                     }
                 case .sending(let text, let fraction):
                     VStack(spacing: 16) {

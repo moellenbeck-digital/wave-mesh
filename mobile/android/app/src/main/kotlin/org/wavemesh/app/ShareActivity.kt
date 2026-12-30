@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,17 +16,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
@@ -35,7 +41,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /// "Send with wave" in the system share sheet (#230): the files the person
-/// shared, a list of the devices in their waves, and the transfer. It reads the
+/// shared, a drop-down of their waves with the devices of the chosen one below
+/// it (#241, as in the tray), and the transfer. It reads the
 /// devices from the status the app saved last -- this activity has no tunnel of
 /// its own and nothing to ask -- and sends through the VPN network, bound
 /// explicitly because the app is kept out of its own tunnel.
@@ -50,16 +57,20 @@ class ShareActivity : ComponentActivity() {
     }
 
     private var phase by mutableStateOf<Phase>(Phase.Choosing)
-    private var targets by mutableStateOf<List<ShareTarget>>(emptyList())
+    private var waves by mutableStateOf<List<ShareWave>>(emptyList())
+    /** The label of the wave chosen in the drop-down; none yet means the first. */
+    private var chosenWave by mutableStateOf<String?>(null)
     private var uris: List<Uri> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         uris = sharedUris(intent)
-        targets = prefs(this).getString(WaveModel.LAST_STATUS, null)
-            ?.let(Status::parse)
-            ?.let(ShareTargets::from)
-            .orEmpty()
+        waves = ShareTargets.byWave(
+            prefs(this).getString(WaveModel.LAST_STATUS, null)
+                ?.let(Status::parse)
+                ?.let(ShareTargets::from)
+                .orEmpty(),
+        )
         // A long transfer is not one to let the screen end.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
@@ -78,12 +89,15 @@ class ShareActivity : ComponentActivity() {
             when (val current = phase) {
                 Phase.Choosing -> if (uris.isEmpty()) {
                     Text(stringResource(R.string.share_nothing))
-                } else if (targets.isEmpty()) {
+                } else if (waves.isEmpty()) {
                     Text(stringResource(R.string.share_no_targets))
                 } else {
+                    // Not empty, so there is always a wave; the drop-down is there for one wave too.
+                    val wave = ShareTargets.selected(waves, chosenWave)!!
+                    WavePicker(waves, wave)
                     Text(stringResource(R.string.share_choose_target))
-                    LazyColumn(Modifier.fillMaxWidth()) {
-                        items(targets, key = { it.key }) { target ->
+                    LazyColumn(Modifier.fillMaxWidth().testTag("share-devices")) {
+                        items(wave.targets, key = { it.key }) { target ->
                             ListItem(
                                 headlineContent = { Text(target.hostname) },
                                 supportingContent = {
@@ -106,6 +120,33 @@ class ShareActivity : ComponentActivity() {
             if (phase is Phase.Sending) CircularProgressIndicator()
             TextButton(onClick = { finish() }) {
                 Text(stringResource(if (phase is Phase.Finished) R.string.done else R.string.cancel))
+            }
+        }
+    }
+
+    @Composable
+    private fun WavePicker(all: List<ShareWave>, selected: ShareWave) {
+        var open by remember { mutableStateOf(false) }
+        Text(stringResource(R.string.share_choose_wave), style = MaterialTheme.typography.labelLarge)
+        Box {
+            OutlinedButton(
+                onClick = { open = true },
+                modifier = Modifier.fillMaxWidth().testTag("share-wave-picker"),
+            ) {
+                Text(selected.label, modifier = Modifier.weight(1f))
+                Text("▾")
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                for (wave in all) {
+                    DropdownMenuItem(
+                        text = { Text(wave.label) },
+                        onClick = {
+                            chosenWave = wave.label
+                            open = false
+                        },
+                        modifier = Modifier.testTag("share-wave-${wave.label}"),
+                    )
+                }
             }
         }
     }

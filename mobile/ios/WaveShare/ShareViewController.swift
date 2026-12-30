@@ -29,7 +29,9 @@ final class ShareModel: ObservableObject {
     }
 
     @Published var phase: Phase = .loading
-    @Published var targets: [ShareTarget] = []
+    @Published var waves: [ShareWave] = []
+    /// The label of the wave chosen in the drop-down; none yet means the first.
+    @Published var chosenWave: String?
     private var files: [(url: URL, name: String)] = []
     private let context: NSExtensionContext?
     private var task: Task<Void, Never>?
@@ -43,7 +45,7 @@ final class ShareModel: ObservableObject {
         if let data = UserDefaults(suiteName: WaveIdentifiers.appGroup)?.data(forKey: WaveIdentifiers.lastStatusKey),
            let status = try? JSONDecoder().decode(Status.self, from: data)
         {
-            targets = ShareTargets.from(status)
+            waves = ShareTargets.byWave(ShareTargets.from(status))
         }
         let providers = (context?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
         for provider in providers {

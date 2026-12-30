@@ -136,6 +136,7 @@
     <string name="share_nothing">Es gibt nichts zu senden: Es wurde keine Datei geteilt.</string>
     <string name="share_no_targets">In deinen Waves ist kein anderes Gerät erreichbar. Öffne wavemesh, verbinde dich und versuche es noch einmal.</string>
     <string name="share_choose_target">Welches Gerät soll sie bekommen?</string>
+    <string name="share_choose_wave">Wave</string>
     <string name="share_offline">%1$s — offline</string>
     <string name="share_sending">%1$s wird gesendet…</string>
     <string name="share_sent">%1$s wurde an %2$s gesendet.</string>

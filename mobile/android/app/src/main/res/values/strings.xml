@@ -162,6 +162,8 @@
     <string name="share_nothing">There is nothing to send: no file was shared.</string>
     <string name="share_no_targets">No other device is reachable in your waves. Open wavemesh, connect, and try again.</string>
     <string name="share_choose_target">Which device should get it?</string>
+    <!-- The drop-down over the devices: which wave they are listed from (#241) -->
+    <string name="share_choose_wave">Wave</string>
     <!-- %1$s: the wave -->
     <string name="share_offline">%1$s — offline</string>
     <!-- %1$s: the file -->

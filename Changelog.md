@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung
 
+### Verbesserungen
+
+- **iOS und Android: „Mit wave senden“ fragt zuerst nach dem Wave.** Über der Geräteliste steht ein Auswahlfeld mit deinen Waves, auch wenn du nur einen hast. Die Liste zeigt dann nur die Geräte des gewählten Waves, wie im Tray am Computer. Beim Öffnen ist der erste Wave gewählt.
+
 ---
 
 ## ✅ Stable v0.26.0 (30.12.2026)

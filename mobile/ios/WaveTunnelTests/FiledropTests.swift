@@ -48,4 +48,40 @@ final class FiledropTests: XCTestCase {
         XCTAssertEqual(targets.first?.waveLabel, "a.wave.example.com")
         XCTAssertEqual(targets.first?.online, true)
     }
+
+    private func target(_ wave: String, _ host: String, online: Bool = true) -> ShareTarget {
+        ShareTarget(waveLabel: wave, hostname: host, dnsName: "\(host).\(wave)", address: "10.0.0.\(host.count)", online: online)
+    }
+
+    func testTheDropDownHasEachWaveOnceByName() {
+        let waves = ShareTargets.byWave([target("work", "a"), target("Home", "b"), target("work", "c"), target("alpha", "d")])
+        XCTAssertEqual(waves.map(\.label), ["alpha", "Home", "work"])
+    }
+
+    func testAWaveListsOnlyItsOwnDevicesInTheOrderTheyCame() {
+        // ShareTargets.from has put the online ones first; the grouping keeps that.
+        let waves = ShareTargets.byWave([
+            target("work", "x"), target("home", "y"), target("work", "z", online: false), target("home", "w", online: false),
+        ])
+        let work = waves.first { $0.label == "work" }
+        XCTAssertEqual(work?.targets.map(\.hostname), ["x", "z"])
+        XCTAssertEqual(work?.targets.map(\.online), [true, false])
+        XCTAssertEqual(waves.first { $0.label == "home" }?.targets.map(\.hostname), ["y", "w"])
+    }
+
+    func testTheFirstWaveIsChosenUntilAnotherIs() {
+        let waves = ShareTargets.byWave([target("work", "a"), target("home", "b")])
+        XCTAssertEqual(ShareTargets.selected(waves, label: nil)?.label, "home")
+        XCTAssertEqual(ShareTargets.selected(waves, label: "work")?.label, "work")
+        // A name that is gone (say, the status changed) falls back to the first.
+        XCTAssertEqual(ShareTargets.selected(waves, label: "gone")?.label, "home")
+    }
+
+    func testOneWaveStillMakesAChoiceAndNoDeviceMakesNone() {
+        let one = ShareTargets.byWave([target("work", "a")])
+        XCTAssertEqual(one.count, 1)
+        XCTAssertEqual(ShareTargets.selected(one, label: nil)?.label, "work")
+        XCTAssertEqual(ShareTargets.byWave([]), [])
+        XCTAssertNil(ShareTargets.selected([], label: nil))
+    }
 }
