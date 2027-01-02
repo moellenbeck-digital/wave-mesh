@@ -124,7 +124,7 @@ async function signed(request: APIRequestContext, device: Device, path: string, 
 
 async function join(request: APIRequestContext, device: Device, waveId: string): Promise<void> {
   const key = await api(request, "POST", `/waves/${waveId}/device-keys`, { tag: ADMIN });
-  expect(key.status()).toBe(201);
+  expect(key.status(), `device-keys: ${await key.text()}`).toBe(201);
   const authKey = ((await key.json()) as { authKey: string }).authKey;
   const reg = await signed(
     request,
