@@ -421,10 +421,15 @@ const FW_PROTOCOL = { Any: 256, TCP: 6, UDP: 17 } as const;
  * Through the firewall's COM interface (HNetCfg.FwPolicy2), not the
  * NetSecurity cmdlets: those read every rule of the machine for each question,
  * and `Get-NetFirewallRule -Group` alone took over two seconds where COM
- * answers in about 150 ms (measured 02.01.2027, 529 rules) -- and a process
- * without the NetSecurity module starts in under one. COM knows a rule by its
- * display name, so the group's rules are removed name by name until none is
- * left: two rules may share one.
+ * answers in about 150 ms (measured 02.01.2027, 529 rules). COM knows a rule
+ * by its display name, so the group's rules are removed name by name until
+ * none is left: two rules may share one.
+ *
+ * Removing and writing the whole group again is also the fastest way to change
+ * it (measured 02.01.2027, elevated, on a live adapter): about 180 ms for 2
+ * rules and for 8 alike, where changing them in place took 119 and 342 ms --
+ * every property written is a change of its own -- and Remove-NetFirewallRule
+ * 2.4 to 3.8 s. What is left is starting the process, about 1.2 s.
  */
 export function windowsFirewallScript(iface: string, rules: FilterRule[] | null): string {
   const lines = [

@@ -414,8 +414,13 @@ Sechs Dinge sind dort anders, und jedes hat einen Grund:
   Nur die **Firewall** läuft noch über PowerShell, und zwar über COM
   (`HNetCfg.FwPolicy2`), nicht über die NetSecurity-Cmdlets: Die lesen für jede
   Frage alle Regeln der Maschine (`Get-NetFirewallRule -Group` 2,1 s bei 529
-  Regeln, COM 145 ms), und ohne das Modul startet der Prozess in unter einer
-  Sekunde.
+  Regeln, COM 145 ms). Die Gruppe zu löschen und neu zu schreiben ist auch der
+  schnellste Weg, sie zu ändern: rund 180 ms, bei 2 Regeln wie bei 8.
+  Änderungen an Ort und Stelle brauchten 119 bzw. 342 ms, weil jede
+  geschriebene Eigenschaft einzeln übernommen wird, und `Remove-NetFirewallRule`
+  2,4–3,8 s (gemessen am 02.01.2027 mit Adminrechten). Übrig bleibt der
+  Prozessstart mit rund 1,2 s beim Verbinden und beim Trennen. Weg wäre er nur
+  mit COM über `bun:ffi` (vtable-Aufrufe), was deutlich mehr Aufwand ist.
 - **Die Routen des Kernels heißen `Local`, unsere `NetMgmt`.** Windows leitet
   aus jeder Adresse On-Link-, Host- und Multicast-Routen ab; sie zu löschen
   bricht den Adapter. Das ist dieselbe Unterscheidung wie die S/I/i/m-Flags
