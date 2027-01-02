@@ -16,7 +16,7 @@ import {
   waveServiceTokens,
   waves,
 } from "../src/db/schema.ts";
-import { listAuthKeys } from "../src/waves/auth-keys.ts";
+import { claimAuthKey, listAuthKeys } from "../src/waves/auth-keys.ts";
 import { wavesOf } from "../src/waves/members.ts";
 import { ensureWaveForUser } from "../src/waves/provision.ts";
 import { createServerToken, revokeServerToken } from "../src/waves/server-tokens.ts";
@@ -74,10 +74,16 @@ beforeEach(async () => {
   await startApp();
 });
 
-const ALL = ["waves:read", "waves:write", "connector-keys:write", "service-tokens:write"];
+const ALL = [
+  "waves:read",
+  "waves:write",
+  "connector-keys:write",
+  "device-keys:write",
+  "service-tokens:write",
+];
 
-async function tokenWith(scopes: string[] = ALL, name = "provisioner") {
-  return createServerToken(db, { name, scopes, createdBy: "shell:test" });
+async function tokenWith(scopes: string[] = ALL, name = "provisioner", tags: string[] = []) {
+  return createServerToken(db, { name, scopes, tags, createdBy: "shell:test" });
 }
 
 async function call(
@@ -225,6 +231,7 @@ describe("authentication", () => {
       ["PUT", "/api/v1/server/waves/w_x/state", { state: "suspended" }],
       ["DELETE", "/api/v1/server/waves/w_x", undefined],
       ["POST", "/api/v1/server/waves/w_x/connector-keys", {}],
+      ["POST", "/api/v1/server/waves/w_x/device-keys", { tag: "tag:kiosk" }],
       ["POST", "/api/v1/server/waves/w_x/service-tokens", { name: "a", scopes: ["members:write"] }],
     ] as const) {
       const res = await call(token.token, method, path, body);
@@ -513,6 +520,174 @@ describe("connector keys", () => {
   });
 });
 
+describe("device keys", () => {
+  const pathOf = (waveId: string) => `/api/v1/server/waves/${waveId}/device-keys`;
+
+  /** A wave whose owner has no account at all: nobody has confirmed anything. */
+  async function freshWave(tags: string[] = ["tag:kiosk", "tag:edge"], scopes: string[] = ALL) {
+    const token = await tokenWith(scopes, "provisioner", tags);
+    const made = await createWaveVia(token.token);
+    return { token, waveId: made.body.waveId as string };
+  }
+
+  test("a single-use key with the tag, ten minutes by default, shown once and stored as a hash", async () => {
+    const { token, waveId } = await freshWave();
+    const res = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk" });
+    expect(res.status).toBe(201);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.body).toMatchObject({ tag: "tag:kiosk", reusable: false, waveId });
+    expect(String(res.body.authKey)).toMatch(/^wavekey-\S{20,}$/);
+    const minutes = (new Date(String(res.body.expiresAt)).getTime() - Date.now()) / 60_000;
+    expect(Math.round(minutes)).toBe(10);
+
+    const [row] = await db.select().from(waveAuthKeys);
+    expect(row).toMatchObject({
+      id: res.body.id,
+      waveId,
+      reusable: false,
+      hostname: null,
+      tags: ["tag:kiosk"],
+      issuedBy: "server-token:provisioner",
+    });
+    expect(JSON.stringify(row)).not.toContain(String(res.body.authKey));
+  });
+
+  test("it belongs to the owner, who never confirmed the account, and a device can use it once", async () => {
+    const { token, waveId } = await freshWave();
+    const res = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk", hostname: "Laden-1" });
+    expect(res.status).toBe(201);
+    expect(res.body.hostname).toBe("laden-1");
+
+    const [wave] = await db.select().from(waves).where(eq(waves.id, waveId));
+    const [owner] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, wave?.ownerUserId as string));
+    expect(owner?.emailVerified).toBe(false);
+
+    const first = await claimAuthKey(db, String(res.body.authKey));
+    expect(first).toMatchObject({
+      waveId,
+      userId: wave?.ownerUserId,
+      hostname: "laden-1",
+      tags: ["tag:kiosk"],
+    });
+    // The second device with the same key is turned away.
+    expect(await claimAuthKey(db, String(res.body.authKey))).toBeNull();
+  });
+
+  test("an expired key is refused at enrolment", async () => {
+    const { token, waveId } = await freshWave();
+    const res = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk", minutes: 1 });
+    expect(res.status).toBe(201);
+    await db
+      .update(waveAuthKeys)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(waveAuthKeys.id, String(res.body.id)));
+    expect(await claimAuthKey(db, String(res.body.authKey))).toBeNull();
+  });
+
+  test("minutes from 1 to 60 are taken, anything else is 400 invalid_minutes", async () => {
+    const { token, waveId } = await freshWave();
+    for (const minutes of [1, 60]) {
+      const ok = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk", minutes });
+      expect(ok.status).toBe(201);
+      expect(Math.round((new Date(String(ok.body.expiresAt)).getTime() - Date.now()) / 60_000)).toBe(minutes);
+    }
+    const issued = (await db.select().from(waveAuthKeys)).length;
+    for (const minutes of [0, 61, -5, 1.5, "10", null]) {
+      const res = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk", minutes });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("invalid_minutes");
+    }
+    expect((await db.select().from(waveAuthKeys)).length).toBe(issued);
+  });
+
+  test("a hostname is optional and must be one", async () => {
+    const { token, waveId } = await freshWave();
+    const bad = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk", hostname: "-no_good" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.code).toBe("invalid_hostname");
+    const none = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk" });
+    expect(none.body.hostname).toBeUndefined();
+  });
+
+  test("reusable, whatever its value, is 400 and issues nothing", async () => {
+    const { token, waveId } = await freshWave();
+    for (const reusable of [true, false]) {
+      const res = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk", reusable });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("reusable_not_allowed");
+    }
+    expect(await db.select().from(waveAuthKeys)).toHaveLength(0);
+  });
+
+  test("without a tag it is 400 and nothing is issued; a malformed tag is 422", async () => {
+    const { token, waveId } = await freshWave();
+    for (const body of [undefined, {}, { minutes: 5 }]) {
+      const res = await call(token.token, "POST", pathOf(waveId), body);
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ code: "invalid_request", field: "tag" });
+    }
+    for (const tag of ["kiosk", "", 5, null]) {
+      const res = await call(token.token, "POST", pathOf(waveId), { tag });
+      expect(res.status).toBe(422);
+      expect(res.body.code).toBe("invalid_tag");
+    }
+    expect(await db.select().from(waveAuthKeys)).toHaveLength(0);
+  });
+
+  test("a tag the token may not give is 403 tag_not_allowed; without --tags none is allowed", async () => {
+    const { token, waveId } = await freshWave(["tag:kiosk"]);
+    const other = await call(token.token, "POST", pathOf(waveId), { tag: "tag:admin" });
+    expect(other.status).toBe(403);
+    expect(other.body).toMatchObject({ code: "tag_not_allowed", tag: "tag:admin", allowed: ["tag:kiosk"] });
+
+    const bare = await tokenWith(ALL, "untagged");
+    const refused = await call(bare.token, "POST", pathOf(waveId), { tag: "tag:kiosk" });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ code: "tag_not_allowed", allowed: [] });
+    expect(await db.select().from(waveAuthKeys)).toHaveLength(0);
+  });
+
+  test("a token without device-keys:write is 403 missing_scope, and an unknown wave is 404", async () => {
+    const { token, waveId } = await freshWave();
+    const weak = await tokenWith(["waves:read", "connector-keys:write"], "weak");
+    const res = await call(weak.token, "POST", pathOf(waveId), { tag: "tag:kiosk" });
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ code: "missing_scope", scope: "device-keys:write" });
+
+    const missing = await call(token.token, "POST", pathOf("w_nope"), { tag: "tag:kiosk" });
+    expect(missing.status).toBe(404);
+    expect(missing.body.code).toBe("wave_not_found");
+  });
+
+  test("a wave in deletion is 409 wave_deleting", async () => {
+    const { token, waveId } = await freshWave();
+    await call(token.token, "DELETE", `/api/v1/server/waves/${waveId}`);
+    const res = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk" });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("wave_deleting");
+    expect(await db.select().from(waveAuthKeys)).toHaveLength(0);
+  });
+
+  test("the audit entry names tag and expiry, never the key", async () => {
+    const { token, waveId } = await freshWave();
+    const res = await call(token.token, "POST", pathOf(waveId), { tag: "tag:kiosk", minutes: 30 });
+    const entries = (await auditOf(waveId)).filter((e) => e.action === "server.device-key.create");
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.actor).toBe("server-token:provisioner");
+    expect(entries[0]?.target).toBe("sub_100");
+    expect(entries[0]?.detail).toMatchObject({
+      authKey: res.body.id,
+      tag: "tag:kiosk",
+      expiresAt: res.body.expiresAt,
+    });
+    expect(JSON.stringify(entries)).not.toContain(String(res.body.authKey));
+    expect(JSON.stringify(entries)).not.toContain("wavekey-");
+  });
+});
+
 describe("service tokens", () => {
   test("issued with scopes like W1's, shown once, and valid in the wave API of that wave", async () => {
     await accountAt("owner@example.com");
@@ -680,13 +855,14 @@ describe("pausing, resuming and deleting", () => {
   });
 
   test("a wave that is being deleted takes no state change, key or token, and its id is not reused", async () => {
-    const token = await tokenWith();
+    const token = await tokenWith(ALL, "provisioner", ["tag:kiosk"]);
     const waveId = (await createWaveVia(token.token)).body.waveId as string;
     await call(token.token, "DELETE", `/api/v1/server/waves/${waveId}`);
     const base = `/api/v1/server/waves/${waveId}`;
     for (const res of [
       await call(token.token, "PUT", `${base}/state`, { state: "active" }),
       await call(token.token, "POST", `${base}/connector-keys`, {}),
+      await call(token.token, "POST", `${base}/device-keys`, { tag: "tag:kiosk" }),
       await call(token.token, "POST", `${base}/service-tokens`, { name: "a", scopes: ["members:write"] }),
       await createWaveVia(token.token),
     ]) {

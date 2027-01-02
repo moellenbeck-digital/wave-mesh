@@ -160,6 +160,8 @@ whether such a wave's names go under the shared pier domain (shared) or its own 
   noUsableServerToken: (id: string) => `no usable server token ${id}`,
   badServerTokenScopes: (valid: string) => `give at least one scope with --scopes a,b; valid: ${valid}`,
   serverTokenNameTaken: (name: string) => `a live server token called ${name} exists already`,
+  serverTokenTags: (tags: string) => `Tags its device keys may give: ${tags}`,
+  badServerTokenTags: "--tags takes tag:<name>,…, and only together with the scope device-keys:write",
 
   // --- audit and policy -----------------------------------------------------
   newestFirst: (wave: string, suffix: string) => `${wave} (${suffix}), newest first`,
@@ -443,6 +445,8 @@ unter der eigenen (own).`,
   noUsableServerToken: (id) => `kein gültiges Server-Token ${id}`,
   badServerTokenScopes: (valid) => `Gib mindestens einen Bereich mit --scopes a,b an; gültig: ${valid}`,
   serverTokenNameTaken: (name) => `ein gültiges Server-Token namens ${name} gibt es schon`,
+  serverTokenTags: (tags) => `Tags, die seine Geräteschlüssel vergeben dürfen: ${tags}`,
+  badServerTokenTags: "--tags nimmt tag:<name>,…, und nur zusammen mit dem Bereich device-keys:write",
 
   newestFirst: (wave, suffix) => `${wave} (${suffix}), neueste zuerst`,
   nothingRecorded: "  noch nichts aufgezeichnet",

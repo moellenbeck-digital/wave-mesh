@@ -3,7 +3,12 @@ import type { Database } from "../db/client.ts";
 import { serverTokens } from "../db/schema.ts";
 import { newId } from "../ids.ts";
 import { hashKey } from "./auth-keys.ts";
-import { DEFAULT_TOKEN_TTL_DAYS, MAX_TOKEN_TTL_DAYS, TOKEN_NAME_PATTERN } from "./service-tokens.ts";
+import {
+  DEFAULT_TOKEN_TTL_DAYS,
+  MAX_TOKEN_TTL_DAYS,
+  normaliseTags,
+  TOKEN_NAME_PATTERN,
+} from "./service-tokens.ts";
 
 /**
  * Tokens of the operator API (ticket #201): `/api/v1/server/…`.
@@ -24,6 +29,7 @@ export const SERVER_TOKEN_SCOPES = [
   "waves:read",
   "waves:write",
   "connector-keys:write",
+  "device-keys:write",
   "service-tokens:write",
 ] as const;
 export type ServerTokenScope = (typeof SERVER_TOKEN_SCOPES)[number];
@@ -33,7 +39,7 @@ export const isServerScope = (value: string): value is ServerTokenScope =>
 
 export { DEFAULT_TOKEN_TTL_DAYS, MAX_TOKEN_TTL_DAYS };
 
-export type ServerTokenInputReason = "name" | "scopes" | "days" | "name-taken";
+export type ServerTokenInputReason = "name" | "scopes" | "days" | "name-taken" | "tags";
 
 export class ServerTokenInputError extends Error {
   constructor(public readonly reason: ServerTokenInputReason) {
@@ -52,6 +58,8 @@ export interface CreatedServerToken {
   id: string;
   name: string;
   scopes: ServerTokenScope[];
+  /** The tags a device key issued with it may give. */
+  tags: string[];
   /** The only time this exists in the clear. */
   token: string;
   expiresAt: Date;
@@ -59,12 +67,23 @@ export interface CreatedServerToken {
 
 export async function createServerToken(
   db: Database,
-  input: { name: string; scopes: readonly string[]; days?: number; createdBy: string },
+  input: {
+    name: string;
+    scopes: readonly string[];
+    tags?: readonly string[];
+    days?: number;
+    createdBy: string;
+  },
 ): Promise<CreatedServerToken> {
   const name = input.name.trim().toLowerCase();
   if (!TOKEN_NAME_PATTERN.test(name)) throw new ServerTokenInputError("name");
   const scopes = normaliseServerScopes(input.scopes);
   if (!scopes) throw new ServerTokenInputError("scopes");
+  // Tags only make sense for the scope that hands them out, as with service tokens.
+  const tags = normaliseTags(input.tags ?? []);
+  if (!tags || (tags.length > 0 && !scopes.includes("device-keys:write"))) {
+    throw new ServerTokenInputError("tags");
+  }
   const days = input.days ?? DEFAULT_TOKEN_TTL_DAYS;
   if (!Number.isFinite(days) || days < 1 || days > MAX_TOKEN_TTL_DAYS) {
     throw new ServerTokenInputError("days");
@@ -81,6 +100,7 @@ export async function createServerToken(
       name,
       tokenHash: hashKey(token),
       scopes,
+      tags,
       createdBy: input.createdBy,
       expiresAt,
     });
@@ -88,7 +108,7 @@ export async function createServerToken(
     if (isNameConflict(error)) throw new ServerTokenInputError("name-taken");
     throw error;
   }
-  return { id, name, scopes, token, expiresAt };
+  return { id, name, scopes, tags, token, expiresAt };
 }
 
 /** Whether an insert failed on the unique name; the driver's error is wrapped, so the chain is read. */
@@ -115,6 +135,7 @@ export interface ServerTokenRow {
   id: string;
   name: string;
   scopes: ServerTokenScope[];
+  tags: string[];
   createdBy: string;
   createdAt: Date;
   expiresAt: Date;
@@ -133,6 +154,7 @@ export async function listServerTokens(db: Database): Promise<ServerTokenRow[]> 
       id: serverTokens.id,
       name: serverTokens.name,
       scopes: serverTokens.scopes,
+      tags: serverTokens.tags,
       createdBy: serverTokens.createdBy,
       createdAt: serverTokens.createdAt,
       expiresAt: serverTokens.expiresAt,
@@ -166,6 +188,8 @@ export interface AuthenticatedServerToken {
   id: string;
   name: string;
   scopes: ServerTokenScope[];
+  /** The tags it may give a device through `device-keys`; empty means none. */
+  tags: string[];
 }
 
 export type ServerTokenRefusal = "unknown" | "revoked" | "expired";
@@ -190,5 +214,5 @@ export async function authenticateServerToken(
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > TOUCH_EVERY_MS) {
     await db.update(serverTokens).set({ lastUsedAt: new Date() }).where(eq(serverTokens.id, row.id));
   }
-  return { id: row.id, name: row.name, scopes: row.scopes as ServerTokenScope[] };
+  return { id: row.id, name: row.name, scopes: row.scopes as ServerTokenScope[], tags: row.tags };
 }

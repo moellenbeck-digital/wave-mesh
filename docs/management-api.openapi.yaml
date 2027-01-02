@@ -495,6 +495,67 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /server/waves/{serverWave}/device-keys:
+    post:
+      tags: [server-waves]
+      summary: Issue a single-use key for a device, with a mandatory tag
+      description: |
+        Needs the scope `device-keys:write`. The key is always single-use and short-lived, so the first device of a
+        customer can join by magic link with no browser login, also when the owner never confirmed the account.
+        The device belongs to the owner, so the tag is mandatory; the token may give only the tags it was made with
+        (`wave-admin server-token --tags`), a token made without any allows none (403 `tag_not_allowed`).
+        The plaintext is in this answer only. A request with `reusable` is refused.
+      operationId: createDeviceKey
+      security:
+        - serverToken: []
+      parameters:
+        - $ref: "#/components/parameters/serverWave"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tag]
+              properties:
+                tag: { type: string, example: "tag:kiosk" }
+                minutes: { type: integer, minimum: 1, maximum: 60, default: 10 }
+                hostname: { type: string, example: laden-1, description: "1 to 63 lowercase letters, digits and hyphens" }
+      responses:
+        "201":
+          description: The key
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, authKey, tag, reusable, expiresAt, waveId]
+                properties:
+                  id: { type: string }
+                  authKey: { type: string, description: "`wavekey-…`, shown once" }
+                  tag: { type: string }
+                  reusable: { type: boolean, enum: [false] }
+                  hostname: { type: string }
+                  expiresAt: { type: string, format: date-time }
+                  waveId: { type: string }
+        "400":
+          description: |
+            `invalid_request` (no `tag`), `reusable_not_allowed`, `invalid_minutes`, `invalid_hostname` or `invalid_json`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: |
+            `missing_scope` (no `device-keys:write`) or `tag_not_allowed` (the token may not give this tag).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /server/waves/{serverWave}/service-tokens:
     post:
       tags: [server-waves]

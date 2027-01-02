@@ -608,6 +608,11 @@ export const serverTokens = pgTable(
     name: text("name").notNull(),
     tokenHash: text("token_hash").notNull(),
     scopes: jsonb("scopes").$type<string[]>().notNull(),
+    /**
+     * The tags a device key issued through this token may give its device
+     * (`device-keys:write`, ticket #243). Empty: no tag is allowed.
+     */
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
     /** Who made it, in words: `shell:<user>`. */
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

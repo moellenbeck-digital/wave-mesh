@@ -16,6 +16,9 @@ x-control-env: &control-env
   WAVE_DEV_AUTH: "1"
   DATABASE_URL: postgres://wave:wave@postgres:5432/wave
   WAVE_BASE_URL: http://localhost:${WAVE_CONTROL_PORT:-8080}
+  # Die Betreiber-API (`/api/v1/server`) ist ohne Liste zu (403 network_not_allowed).
+  # Leer heißt zu; wer sie braucht, setzt die Adressen, von denen aus er ruft.
+  SERVER_API_ALLOWED_CIDRS: ${SERVER_API_ALLOWED_CIDRS:-}
   # Die Adressen gelten für einen Client auf dem Host, nicht im Compose-Netz --
   # `wave up` läuft nicht im Container. STUN braucht eine IP, keinen Namen.
   WAVE_RELAYS: '[{"id":"dev","region":"local","url":"ws://127.0.0.1:${WAVE_RELAY_PORT:-3479}/relay","stun":{"ip":"127.0.0.1","port":${WAVE_STUN_PORT:-3478}}}]' 

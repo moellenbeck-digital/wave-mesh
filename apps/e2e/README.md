@@ -26,3 +26,33 @@ APP_URL=… APP_USER=… APP_PASSWORD=… APP_TICKET=35 bunx playwright test -c 
 ```
 
 Berichte und Artefakte landen in `testsystem-bericht/t<nr>/` und `testsystem-artefakte/t<nr>/` (nicht im Git).
+
+## Lokal gegen den Compose-Stack (z. B. t243, Betreiber-API)
+
+Fälle, die ein Server-Token brauchen (t201, t243), laufen auch gegen den lokalen Stack. Die Oberfläche kennt keine
+Server-Tokens; sie entstehen mit `wave-admin` im Control-Container.
+
+```bash
+# 1. Stack starten; die Betreiber-API ist ohne Adressliste zu. Aus Sicht des Containers kommt der Aufruf vom
+#    Docker-Gateway (172.x), nicht von 127.0.0.1 — die privaten Bereiche decken beides ab.
+export SERVER_API_ALLOWED_CIDRS=127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+bun run stack:up
+until curl -fsS http://localhost:8080/healthz >/dev/null; do sleep 2; done
+
+# 2. Konto des Eigentümers (Passwort mindestens 12 Zeichen, ohne TTY aus stdin)
+printf '%s\n' "$APP_PASSWORD" | docker compose exec -T control wave-admin set-password "$APP_USER"
+
+# 3. Server-Tokens (der Klartext erscheint einmal; die Zeile mit `waveserver-` ist das Token)
+tok() { docker compose exec -T control wave-admin server-token "$@" | grep -o 'waveserver-[A-Za-z0-9_-]*'; }
+export SERVER_API_TOKEN=$(tok e2e-243 --scopes waves:read,waves:write,device-keys:write --tags tag:t243)
+export SERVER_API_TOKEN_NO_TAGS=$(tok e2e-243-notags --scopes waves:read,device-keys:write)
+export SERVER_API_TOKEN_NO_SCOPE=$(tok e2e-243-noscope --scopes waves:read)
+
+# 4. Lauf
+APP_URL=http://localhost:8080 APP_USER=… APP_PASSWORD=… APP_TICKET=243 \
+  bunx playwright test -c playwright.testsystem.config.ts --grep @t243
+```
+
+`SERVER_API_TOKEN_NO_TAGS` und `SERVER_API_TOKEN_NO_SCOPE` sind optional; fehlen sie, überspringt t243 die zwei
+Teilprüfungen. Für t201 braucht das Token zusätzlich `connector-keys:write,service-tokens:write`. Aufräumen:
+`bun run stack:down`.
