@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { count, eq } from "drizzle-orm";
+import { getPolicy, setPolicy } from "../src/acl/store.ts";
 import { createApp } from "../src/app.ts";
 import { listAudit } from "../src/audit.ts";
 import { setPassword } from "../src/auth/password.ts";
@@ -7,6 +8,7 @@ import { createProviders } from "../src/auth/providers.ts";
 import { isSuspended } from "../src/billing/subscriptions.ts";
 import type { Database } from "../src/db/client.ts";
 import {
+  aclPolicies,
   serverTokens,
   serverWaves,
   users,
@@ -436,6 +438,113 @@ describe("creating a wave", () => {
     expect([a.status, b.status].sort()).toEqual([200, 201]);
     expect(a.body.waveId).toBe(b.body.waveId);
     expect(await db.select().from(waves)).toHaveLength(1);
+  });
+
+  describe("with a start policy (#244)", () => {
+    const POLICY = {
+      acls: [
+        { src: ["tag:efb-admin"], dst: ["svc:*"], ports: ["tcp:443"] },
+        { src: ["tag:efb-user"], dst: ["svc:assistent"], ports: ["tcp:443"] },
+      ],
+    };
+
+    test("is stored with the wave, audited under the token, and warns about what is not there yet", async () => {
+      const token = await tokenWith();
+      const res = await createWaveVia(token.token, { policy: POLICY });
+      expect(res.status).toBe(201);
+      const waveId = res.body.waveId as string;
+      expect(res.body.warnings).toEqual(expect.arrayContaining([expect.stringContaining("tag:efb-admin")]));
+
+      const stored = await getPolicy(db, waveId);
+      expect(stored?.document).toEqual(POLICY);
+      expect(stored?.version).toBe(1);
+
+      const entries = (await auditOf(waveId)).filter((e) => e.action === "acl.set");
+      expect(entries).toHaveLength(1);
+      expect(entries[0]?.actor).toBe("server-token:provisioner");
+      expect(entries[0]?.detail).toMatchObject({ policy: POLICY });
+    });
+
+    test("an unknown tag or service does not stop the wave", async () => {
+      const token = await tokenWith();
+      const res = await createWaveVia(token.token, {
+        policy: { acls: [{ src: ["tag:nobody"], dst: ["svc:nothing"], ports: ["tcp:443"] }] },
+      });
+      expect(res.status).toBe(201);
+      expect((res.body.warnings as string[]).length).toBeGreaterThan(0);
+      expect(await getPolicy(db, res.body.waveId as string)).not.toBeNull();
+    });
+
+    test("an invalid policy is 422 invalid_policy with errors and leaves nothing behind", async () => {
+      const token = await tokenWith();
+      for (const policy of [
+        "open",
+        { acls: "all" },
+        { acls: [{ src: ["svc:x"], dst: ["tag:a"], ports: ["tcp:1"] }] },
+        { acls: [{ src: ["group:nope"], dst: ["tag:a"], ports: ["tcp:1"] }] },
+      ]) {
+        const res = await createWaveVia(token.token, { policy, owner_email: "ghost@example.com" });
+        expect(res.status).toBe(422);
+        expect(res.body.code).toBe("invalid_policy");
+        expect((res.body.errors as string[]).length).toBeGreaterThan(0);
+      }
+      expect(await db.select().from(waves)).toHaveLength(0);
+      expect(await db.select().from(serverWaves)).toHaveLength(0);
+      expect(await db.select().from(aclPolicies)).toHaveLength(0);
+      expect(await db.select().from(users).where(eq(users.email, "ghost@example.com"))).toHaveLength(0);
+      const read = await call(token.token, "GET", "/api/v1/server/waves/by-external-id/sub_100");
+      expect(read.status).toBe(404);
+    });
+
+    test("a repeat leaves the policy as it is, changed later or not, given again or not", async () => {
+      const token = await tokenWith();
+      const first = await createWaveVia(token.token, { policy: POLICY });
+      const waveId = first.body.waveId as string;
+      const later = { acls: [{ src: ["tag:efb-admin"], dst: ["tag:efb-admin"], ports: ["tcp:22"] }] };
+      await setPolicy(db, waveId, later, null);
+
+      const again = await createWaveVia(token.token, { policy: POLICY });
+      const without = await createWaveVia(token.token);
+      const other = await createWaveVia(token.token, { policy: { acls: [] } });
+      expect([again.status, without.status, other.status]).toEqual([200, 200, 200]);
+      expect(again.body.warnings).toBeUndefined();
+
+      const stored = await getPolicy(db, waveId);
+      expect(stored?.document).toEqual(later);
+      expect(stored?.version).toBe(2);
+      expect((await auditOf(waveId)).filter((e) => e.action === "acl.set")).toHaveLength(1);
+    });
+
+    test("a repeat with an invalid policy is refused too, and changes nothing", async () => {
+      const token = await tokenWith();
+      const first = await createWaveVia(token.token, { policy: POLICY });
+      const res = await createWaveVia(token.token, { policy: "open" });
+      expect(res.status).toBe(422);
+      expect((await getPolicy(db, first.body.waveId as string))?.document).toEqual(POLICY);
+    });
+
+    test("without a policy the wave has none, and says no warnings", async () => {
+      for (const extra of [{}, { policy: null }]) {
+        await reset();
+        const token = await tokenWith();
+        const res = await createWaveVia(token.token, extra);
+        expect(res.status).toBe(201);
+        expect(res.body.warnings).toBeUndefined();
+        expect(await getPolicy(db, res.body.waveId as string)).toBeNull();
+        expect((await auditOf(res.body.waveId as string)).some((e) => e.action === "acl.set")).toBe(false);
+      }
+    });
+
+    test("two requests at once with a policy make one wave with one policy", async () => {
+      await accountAt("owner@example.com");
+      const token = await tokenWith();
+      const [a, b] = await Promise.all([
+        createWaveVia(token.token, { policy: POLICY }),
+        createWaveVia(token.token, { policy: POLICY }),
+      ]);
+      expect([a.status, b.status].sort()).toEqual([200, 201]);
+      expect(await db.select().from(aclPolicies)).toHaveLength(1);
+    });
   });
 });
 

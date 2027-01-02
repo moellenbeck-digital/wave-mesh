@@ -311,6 +311,14 @@ paths:
         placeholder account owns the wave and an invitation for the address is open. The same request again
         answers 200 with the same wave; the same `external_id` with other data is 409 `external_id_conflict`.
         A full container is 409 `container_full`.
+
+        The optional `policy` is the policy the wave starts with (same document and check as the ACL editor).
+        It is saved in the transaction that makes the wave, so the wave is never open, not even for a moment.
+        An invalid policy is 422 `invalid_policy` with `errors` and nothing is made (no wave, no placeholder
+        account, no `external_id`). Warnings (a tag no device wears yet, a service not reported yet) do not refuse:
+        at creation there are neither devices nor services; they come back as `warnings` on 201. The policy
+        belongs to creation only: the same `external_id` again, with or without `policy`, answers 200 and leaves
+        the policy the wave has by then as it is. Audit: `acl.set` under the server token.
       operationId: createServerWave
       security:
         - serverToken: []
@@ -326,17 +334,35 @@ paths:
                 name: { type: string, description: "Normalised like every wave name: lowercase, a-z0-9-, at most 24 characters" }
                 dns_suffix: { type: string, example: acme.example.com }
                 owner_email: { type: string, format: email }
+                policy:
+                  type: object
+                  description: "The start policy (ACL document, as in the ACL editor). Omitted or null: the wave starts without a policy, that is open."
+                  required: [acls]
+                  additionalProperties: true
+                  properties:
+                    acls:
+                      type: array
+                      items: { type: object, additionalProperties: true }
+                  example:
+                    acls:
+                      - { src: ["tag:efb-admin"], dst: ["svc:*"], ports: ["tcp:443"] }
+                      - { src: ["tag:efb-user"], dst: ["svc:assistent"], ports: ["tcp:443"] }
       responses:
         "200":
-          description: The wave of this external_id existed already, with the same data
+          description: The wave of this external_id existed already, with the same data; its policy is left as it is
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ServerWave" }
         "201":
-          description: Created
+          description: Created; `warnings` only when a `policy` was given
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ServerWave" }
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/ServerWave" }
+                  - type: object
+                    properties:
+                      warnings: { type: array, items: { type: string }, description: "Allowed but probably not meant (tag not worn yet, service unknown)" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -702,6 +728,7 @@ components:
         scope: { type: string, description: With missing_scope }
         role: { type: string, description: With protected_member }
         allowed: { type: array, items: { type: string }, description: With tag_not_allowed }
+        field: { type: string, description: "With invalid_policy on wave creation: `policy`" }
         errors: { type: array, items: { type: string }, description: With invalid_policy }
         warnings: { type: array, items: { type: string }, description: With invalid_policy }
         retryAfter: { type: integer, description: With rate_limited, seconds }

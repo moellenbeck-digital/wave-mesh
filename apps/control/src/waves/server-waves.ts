@@ -1,4 +1,6 @@
+import type { AclPolicy } from "@wave/proto";
 import { and, eq, lte, sql } from "drizzle-orm";
+import { setPolicy } from "../acl/store.ts";
 import { lockAddress } from "../auth/address-lock.ts";
 import { ownerFor } from "../billing/subscriptions.ts";
 import type { Database } from "../db/client.ts";
@@ -46,6 +48,13 @@ export interface ServerWaveRequest {
   dnsSuffix: string;
   /** Already normalised and checked. */
   ownerEmail: string;
+  /**
+   * The policy the wave starts with (#244), already judged by `checkPolicy`.
+   * Only a wave that is made takes it: a repeat of the request, with or
+   * without it, leaves the policy the wave has by then as it is, and it is no
+   * part of what tells a repeat from a different request.
+   */
+  policy?: AclPolicy;
 }
 
 export type ProvisionResult =
@@ -124,9 +133,10 @@ class SuffixTaken extends Error {}
  * a paid purchase: never refused for it (the log is told), but a container
  * that is full is a refusal, not a crash.
  *
- * One transaction with the row of `server_waves`: its unique index on the
- * external id settles two requests racing each other -- the loser rolls back
- * its wave and answers with the winner's.
+ * One transaction with the row of `server_waves` and the start policy, if one
+ * is asked for: its unique index on the external id settles two requests
+ * racing each other -- the loser rolls back its wave and answers with the
+ * winner's.
  */
 export async function provisionServerWave(
   db: Database,
@@ -158,6 +168,8 @@ export async function provisionServerWave(
         dnsSuffix: request.dnsSuffix,
         ownerEmail: request.ownerEmail,
       });
+      // In this transaction, so the wave is never there for a moment without it.
+      if (request.policy) await setPolicy(t, made.waveId, request.policy, null);
       const [owner] = await t
         .select({ verified: users.emailVerified })
         .from(users)
