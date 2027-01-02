@@ -4,11 +4,17 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
-## 🔮 In Entwicklung
+## ✅ Stable v0.28.0 (02.01.2027)
 
-### Neue Funktionen
+### Neue Funktionen (gegenüber v0.27.0)
 
+- **Betreiber-API: Einmal-Schlüssel für Geräte.** Ein externer Provisioner kann über `POST /api/v1/server/waves/{wave}/device-keys` einen Schlüssel für das erste Gerät eines Kunden ausstellen. Er gilt genau einmal, 1 bis 60 Minuten (Standard 10), trägt ein Pflicht-Tag und funktioniert auch, wenn der Owner sein Konto nie bestätigt hat. Welche Tags ein Server-Token vergeben darf, legt `wave-admin server-token … --tags tag:a,tag:b` fest; ohne `--tags` ist keines erlaubt.
+- **Betreiber-API: Start-Policy beim Anlegen eines Waves.** `POST /api/v1/server/waves` nimmt ein optionales Feld `policy` entgegen. Das Wave startet damit nie offen: Wave und Policy entstehen in einer Transaktion. Eine ungültige Policy ist 422 `invalid_policy`, dabei entsteht nichts; Warnungen (Tag oder Dienst noch unbekannt) stehen als `warnings` in der Antwort. Derselbe Aufruf noch einmal lässt die bestehende Policy unverändert.
 - **Betreiber-API: Blockgröße beim Anlegen eines Waves wählen.** `POST /api/v1/server/waves` nimmt ein optionales Feld `prefix_length` (ganze Zahl von 16 bis 26) entgegen. Ohne Angabe bleibt es beim `/16`; mit `22` bekommt das Wave ein `/22` und es passen deutlich mehr Waves in den Container. Die Antworten nennen die Größe als `prefixLength`. Ungültige Werte sind 422 `invalid_prefix_length`, ein Block, der größer ist als der ganze `WAVE_IPV4_CONTAINER`, 422 `prefix_length_exceeds_container`. Dieselbe `external_id` mit anderer Größe ist 409 `external_id_conflict`. Die Größe lässt sich nachträglich nicht ändern, und auch Dienste belegen Adressen im Block. Bestehende Waves gelten als `/16`.
+
+### Verbesserungen (gegenüber v0.28.0-develop.2)
+
+- **Windows: Verbinden geht deutlich schneller.** Adressen, Routen, MTU und DNS richtet wave jetzt direkt über Windows ein statt über PowerShell. Bis ein Wave bereit war, dauerte es bisher 17 bis 26 Sekunden, jetzt etwa anderthalb; die meiste Zeit davon braucht die Firewall. Auch das Trennen geht schneller.
 
 ---
 
