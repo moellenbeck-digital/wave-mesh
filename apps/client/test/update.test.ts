@@ -7,6 +7,7 @@ import { generateKeyPair, signRelease } from "@wave/crypto";
 import { englishText } from "@wave/ipc";
 import type { SignedRelease, UpdateChannel } from "@wave/proto";
 import type { UpdateOffer } from "../src/control-socket.ts";
+import { WINDOWS_DAEMON_TASK } from "../src/install.ts";
 import {
   loadProfiles,
   loadUpdateSettings,
@@ -23,6 +24,7 @@ import {
   Updater,
   updateBlocker,
   updateFiles,
+  windowsRestartCommand,
 } from "../src/update.ts";
 
 /** A blocker as the English sentence the journal gets. */
@@ -453,6 +455,21 @@ describe("the updater", () => {
     await instance.installNow();
     expect(exits).toEqual([0]);
     expect(logs.join("\n")).toMatch(/restarting anyway/);
+  });
+
+  test("on Windows the restart helper is created through WMI, outside the task's job", () => {
+    const argv = windowsRestartCommand(4242, "C:\\Program Files\\wave\\it's.exe");
+    expect(argv.slice(0, 1)).toEqual(["powershell.exe"]);
+    const outer = Buffer.from(argv.at(-1) ?? "", "base64").toString("utf16le");
+    // Not our child: a child's `schtasks /run` is dropped while the task still runs.
+    expect(outer).toContain("Invoke-CimMethod -ClassName Win32_Process -MethodName Create");
+    const encoded = outer.match(/-EncodedCommand (\S+)"/)?.[1] ?? "";
+    const inner = Buffer.from(encoded, "base64").toString("utf16le");
+    expect(inner).toContain("Wait-Process -Id $old");
+    expect(inner).toContain("$old = 4242");
+    expect(inner).toContain("$exe = 'C:\\Program Files\\wave\\it''s.exe'");
+    expect(inner).toContain(`Start-ScheduledTask -TaskName $task`);
+    expect(inner).toContain(`$task = '${WINDOWS_DAEMON_TASK}'`);
   });
 
   test("the old build back after a failed trial marks the new one broken itself", async () => {

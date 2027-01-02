@@ -293,6 +293,75 @@ async function extract(archive: string, into: string): Promise<void> {
   if (code !== 0) throw new Error(`could not unpack ${archive}: ${stderr.trim() || `tar exited ${code}`}`);
 }
 
+/** PowerShell reads `-EncodedCommand` as base64 of UTF-16LE, which needs no quoting anywhere. */
+const encodePowerShell = (script: string): string => Buffer.from(script, "utf16le").toString("base64");
+const psString = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+
+/**
+ * Starts the daemon's task again after this process has ended, on Windows.
+ *
+ * The helper must not be our child. What the daemon starts lives in the task's
+ * job object, and Task Scheduler counts the task as running while any of it
+ * does: a child's `schtasks /run` meets `MultipleInstancesPolicy IgnoreNew` and
+ * is dropped, if the child survives the end of the task at all. Until 2.1.2027
+ * the helper was such a child, and an update on Windows left the new build on
+ * disk and nothing running until the next boot.
+ *
+ * So a short PowerShell asks WMI to create the real helper: `Win32_Process`
+ * starts it under WmiPrvSE, outside our job, as SYSTEM like us. The daemon
+ * waits for that first step (about a second), then ends. The helper waits for
+ * our PID to go and starts the task until a `wave.exe daemon` from the same
+ * path runs -- retrying, because the task may count as running a moment
+ * longer. It does not ask the task's state: a lingering process of the old job
+ * would read as success.
+ */
+export function windowsRestartCommand(pid: number, execPath: string): string[] {
+  const inner = [
+    `$old = ${pid}`,
+    `$exe = ${psString(execPath)}`,
+    `$task = ${psString(WINDOWS_DAEMON_TASK)}`,
+    "Wait-Process -Id $old -Timeout 120 -ErrorAction SilentlyContinue",
+    "for ($i = 0; $i -lt 24; $i++) {",
+    "  Start-Sleep -Seconds 5",
+    `  $running = Get-CimInstance Win32_Process -Filter "Name = 'wave.exe'" -ErrorAction SilentlyContinue |`,
+    "    Where-Object { $_.ProcessId -ne $old -and $_.ExecutablePath -eq $exe -and $_.CommandLine -match '\\sdaemon(\\s|$)' }",
+    "  if ($running) { exit 0 }",
+    "  Start-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue",
+    "}",
+    "exit 1",
+  ].join("\n");
+  const helper = `-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encodePowerShell(inner)}`;
+  const outer = [
+    `$cmd = "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe ${helper}"`,
+    "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }",
+    "exit [int]$r.ReturnValue",
+  ].join("\n");
+  return [
+    "powershell.exe",
+    "-NoProfile",
+    "-NonInteractive",
+    "-WindowStyle",
+    "Hidden",
+    "-EncodedCommand",
+    encodePowerShell(outer),
+  ];
+}
+
+/** Bounded: WMI answers in a second, and a restart must not wait on it forever. */
+async function runWindowsHelper(argv: string[]): Promise<number> {
+  const proc = Bun.spawn(argv, { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const code = await Promise.race([
+    proc.exited,
+    new Promise<number>((resolve) => {
+      timer = setTimeout(() => resolve(-1), 30_000);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (code === -1) proc.kill();
+  return code;
+}
+
 export interface UpdaterOptions {
   statePath: string;
   log: (message: string) => void;
@@ -317,6 +386,8 @@ export interface UpdaterOptions {
   shutdownTimeoutMs?: number;
   random?: () => number;
   now?: () => Date;
+  /** Runs the Windows restart helper and resolves to its exit code; only the tests say otherwise. */
+  runRestartHelper?: (argv: string[]) => Promise<number>;
 }
 
 const HOUR = 60 * 60 * 1000;
@@ -608,10 +679,10 @@ export class Updater {
   /**
    * Ends this process so the service manager starts the new build. systemd
    * (Restart=always) and launchd (KeepAlive) restart on any exit. Task
-   * Scheduler does not restart a task that ended cleanly, and its restart
-   * after a failure waits at least a minute -- so on Windows a detached
-   * helper runs the task again a few seconds after we are gone, and the
-   * failure exit is the fallback if it does not.
+   * Scheduler restarts nothing here: `RestartOnFailure` is for a task that
+   * could not be started, not for one whose process ended with an error -- so
+   * on Windows a helper starts the task again once we are gone
+   * (`windowsRestartCommand`).
    */
   private async restart(): Promise<void> {
     // Bounded: the new build is on disk, and a shutdown that hangs -- a socket
@@ -637,17 +708,9 @@ export class Updater {
       this.options.log(`shutdown did not finish within ${Math.round(limit / 1000)} s; restarting anyway`);
     if (this.os === "win32") {
       try {
-        Bun.spawn(
-          [
-            "powershell.exe",
-            "-NoProfile",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            `Start-Sleep -Seconds 5; schtasks.exe /run /tn '${WINDOWS_DAEMON_TASK}'`,
-          ],
-          { stdout: "ignore", stderr: "ignore", stdin: "ignore" },
-        ).unref();
+        const run = this.options.runRestartHelper ?? runWindowsHelper;
+        const code = await run(windowsRestartCommand(process.pid, this.execPath));
+        if (code !== 0) this.options.log(`could not schedule the restart: the helper exited ${code}`);
       } catch (error) {
         this.options.log(`could not schedule the restart: ${describe(error)}`);
       }

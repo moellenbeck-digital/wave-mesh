@@ -1325,10 +1325,19 @@ Was daran festliegt:
   die abstürzt, bevor sie den Zustand liest, erreicht das nicht — das ist die
   bekannte Lücke.
 - **Neu gestartet wird durch Beenden.** systemd (`Restart=always`) und launchd
-  (`KeepAlive`) starten jeden Ausgang neu. Der Aufgabenplaner nicht: unter
-  Windows startet ein losgelöster `schtasks /run` den Task fünf Sekunden
-  später, und der Fehlerstatus ist der Rückfall über `RestartOnFailure` (eine
-  Minute). Ungeprüft, wie alles dort.
+  (`KeepAlive`) starten jeden Ausgang neu. Der Aufgabenplaner nicht, auch nicht
+  über `RestartOnFailure`: das greift nur, wenn der Task nicht starten konnte,
+  nicht bei einem Ausgang mit Fehlerstatus. Unter Windows startet deshalb ein
+  Helfer den Task neu (`windowsRestartCommand`), und dieser Helfer darf **kein
+  Kind des Daemons** sein. Kinder leben im Job-Objekt des Tasks, der gilt als
+  laufend, solange einer davon lebt, und `IgnoreNew` verwirft dann das
+  `schtasks /run`. Bis zum 2.1.2027 war der Helfer ein solches Kind, und jedes
+  Update ließ unter Windows die neue Fassung auf der Platte liegen, ohne dass
+  bis zum nächsten Boot etwas lief. Jetzt legt WMI (`Win32_Process.Create`) den
+  Helfer außerhalb des Jobs an. Er wartet, bis die alte PID weg ist, und ruft
+  `Start-ScheduledTask` auf, bis ein `wave.exe daemon` vom selben Pfad läuft
+  (höchstens zwei Minuten). Geprüft sind die Skripte und `Win32_Process.Create`
+  ohne Adminrechte; ein ganzes Update als SYSTEM noch nicht.
 - **Das Tray sagt ein Update an drei Stellen, alle aus `updateNotice()`:**
   Tooltip, Menü (mit „Install update now", außer wo diese Kopie sich nicht
   selbst aktualisiert) und die Unterzeile der Karte. Gewählt, weil alle drei
