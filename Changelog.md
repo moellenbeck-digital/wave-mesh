@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung
 
+### Neue Funktionen
+
+- **Betreiber-API: Start-Policy beim Anlegen eines Waves.** `POST /api/v1/server/waves` nimmt ein optionales Feld `policy` entgegen. Das Wave startet damit nie offen: Wave und Policy entstehen in einer Transaktion. Eine ungültige Policy ist 422 `invalid_policy`, dabei entsteht nichts; Warnungen (Tag oder Dienst noch unbekannt) stehen als `warnings` in der Antwort. Derselbe Aufruf noch einmal lässt die bestehende Policy unverändert.
+
 ---
 
 ## 🔬 Development v0.28.0-develop.1 (02.01.2027)

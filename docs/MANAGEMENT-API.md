@@ -221,6 +221,14 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 #        "deleteAfter":null,"owner":{"email":"owner@example.com","status":"member"},"createdAt":"…"}
 # Zweiter gleicher Aufruf → 200 mit derselben waveId.
 
+# Wave mit Start-Policy anlegen (ohne `policy` startet es offen: jedes Gerät erreicht jedes andere)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" $API/waves \
+  -d '{"external_id":"sub_124","name":"efb","dns_suffix":"efb.example.com","owner_email":"owner@example.com",
+       "policy":{"acls":[{"src":["tag:efb-admin"],"dst":["svc:*"],"ports":["tcp:443"]},
+                         {"src":["tag:efb-user"],"dst":["svc:assistent"],"ports":["tcp:443"]}]}}'
+# → 201 {…Wave wie oben…, "warnings":["no device wears tag:efb-admin (yet)", …]}
+# Ungültige Policy → 422 {"code":"invalid_policy","field":"policy","errors":[…]}; es entsteht nichts.
+
 # Zustand abfragen
 curl -H "Authorization: Bearer $TOKEN" $API/waves/by-external-id/sub_123          # (auch: GET $API/waves/<wave-id>)
 
@@ -256,6 +264,7 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" $API/waves/<wave-id>
 | `name` | Wave-Name. Wird wie überall normalisiert (Kleinbuchstaben, `a-z0-9-`, höchstens 24 Zeichen, beginnt mit Buchstaben). |
 | `dns_suffix` | Domain des Waves; muss eindeutig sein und darf nicht in der Domain des geteilten Piers liegen. |
 | `owner_email` | Adresse des Owners. |
+| `policy` | Optional. Die Start-Policy des Waves, dasselbe Dokument wie im ACL-Editor (`acls`, optional `groups`). Fehlt das Feld (oder ist es `null`), startet das Wave ohne Policy, also offen. |
 
 - **Owner.** Wie bei einem bezahlten Kauf: Gibt es ein Konto mit bestätigter Adresse, ist es der Owner
   (`owner.status` = `member`). Sonst besitzt ein Platzhalter-Konto zur Adresse das Wave, und es liegt eine **offene
@@ -264,6 +273,18 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" $API/waves/<wave-id>
 - **Idempotent.** Derselbe Aufruf noch einmal liefert **dasselbe Wave mit 200** (statt 201); es entsteht nichts
   Neues und kein weiterer Audit-Eintrag. Gleichzeitige Aufrufe ergeben ein Wave. Verglichen werden `name`,
   `dns_suffix` und `owner_email` in normalisierter Form.
+- **Start-Policy.** Die Policy wird mit derselben Prüfung beurteilt wie im ACL-Editor (`checkPolicy`). Ungültig:
+  422 `invalid_policy` mit `errors` (und `field: "policy"`); dabei entsteht nichts – kein Wave, kein
+  Platzhalter-Konto, keine Zeile für die `external_id`. Wave und Policy entstehen in **einer Transaktion**, das
+  Wave ist also nie, auch nicht kurz, offen. **Warnungen** (ein Tag, das noch kein Gerät trägt; ein Dienst, der noch
+  nicht gemeldet ist) blockieren nichts, denn beim Anlegen gibt es weder Geräte noch Dienste; sie stehen bei 201 als
+  `warnings` in der Antwort (nur wenn `policy` mitgegeben wurde). Die Policy ist Version 1; im Audit-Log steht ein
+  Eintrag `acl.set` mit dem ganzen Dokument und dem Server-Token als Akteur.
+- **Idempotenz mit Policy.** Die Policy gehört nur zum **Anlegen**. Kommt dieselbe `external_id` noch einmal, mit
+  oder ohne `policy`, auch mit einer anderen, antwortet die API 200 mit dem bestehenden Wave und lässt dessen Policy
+  **unverändert**; eine später im ACL-Editor geänderte Policy wird also nie überschrieben. `policy` zählt nicht zu den
+  Feldern, die einen Konflikt (409) auslösen. Eine ungültige Policy wird auch bei einer Wiederholung mit 422
+  abgelehnt. Die Policy nachträglich über die Betreiber-API zu ändern, ist nicht vorgesehen.
 - **Konflikt.** Dieselbe `external_id` mit abweichenden Daten: 409 `external_id_conflict`, `fields` nennt die
   Felder. Ein `dns_suffix`, den ein anderes Wave nutzt: 409 `dns_suffix_taken`.
 - **Kapazität.** Die Kapazitätsreserve (`WAVE_CAPACITY_RESERVE`) gilt wie bei einem bezahlten Kauf: Sie wird nicht
@@ -323,7 +344,7 @@ Header `Cache-Control: no-store`.
 ### Audit-Log
 
 Jede schreibende Aktion steht im Audit-Log des Waves mit Akteur `server-token:<name>`:
-`server.wave.create`, `server.connector-key.create`, `server.device-key.create` (mit Tag und Ablauf),
+`server.wave.create` (mit `policy` zusätzlich `acl.set`), `server.connector-key.create`, `server.device-key.create` (mit Tag und Ablauf),
 `server.service-token.create`, `server.wave.suspend`,
 `server.wave.resume`, `server.wave.delete`. Lesen und `unchanged` schreiben nichts; Klartexte stehen nie im Log.
 
@@ -338,7 +359,7 @@ JSON `{ "code": "…", "message": "…" }`.
 | 403 | `missing_scope` | Dem Token fehlt der Bereich (`scope` nennt ihn) |
 | 404 | `wave_not_found`, `not_found` | Kein von der API angelegtes Wave mit dieser Id; unbekannter Endpunkt |
 | 400 | `invalid_json`, `invalid_request`, `invalid_external_id`, `invalid_email`, `invalid_days`, `invalid_label`, `invalid_scopes`, `invalid_tags` | Ungültige Eingabe |
-| 422 | `invalid_name`, `invalid_dns_suffix`, `reserved_dns_suffix`, `invalid_tag`, `invalid_state`, `invalid_scopes`, `invalid_tags` | Wert nicht zulässig |
+| 422 | `invalid_policy` (mit `errors`), `invalid_name`, `invalid_dns_suffix`, `reserved_dns_suffix`, `invalid_tag`, `invalid_state`, `invalid_scopes`, `invalid_tags` | Wert nicht zulässig |
 | 409 | `external_id_conflict`, `dns_suffix_taken`, `container_full`, `capacity_reserve`, `wave_deleting`, `name_taken` | Zustand verhindert die Änderung |
 | 429 | `rate_limited` | Limit überschritten (`Retry-After`) |
 

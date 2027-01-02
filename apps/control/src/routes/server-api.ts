@@ -1,6 +1,7 @@
-import { TAG_PATTERN } from "@wave/proto";
+import { type AclPolicy, TAG_PATTERN } from "@wave/proto";
 import { eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+import { checkPolicy } from "../acl/validate.ts";
 import { type Actor, audit } from "../audit.ts";
 import type { Database } from "../db/client.ts";
 import { waves } from "../db/schema.ts";
@@ -244,9 +245,26 @@ export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: Server
       throw error;
     }
 
+    // Judged before anything is made, so a refusal leaves nothing behind. A
+    // wave that is just being made has no devices and no services, so a tag or
+    // a service that is not there yet is a warning, never a reason to refuse.
+    let policy: AclPolicy | undefined;
+    let warnings: string[] = [];
+    if (body.policy !== undefined && body.policy !== null) {
+      const check = checkPolicy(body.policy, { nodes: [], services: [] });
+      if (!check.policy) {
+        return fail(c, 422, "invalid_policy", "the policy is not valid", {
+          field: "policy",
+          errors: check.errors,
+        });
+      }
+      policy = check.policy;
+      warnings = check.warnings;
+    }
+
     const result = await provisionServerWave(
       db,
-      { externalId, name, dnsSuffix, ownerEmail },
+      { externalId, name, dnsSuffix, ownerEmail, ...(policy ? { policy } : {}) },
       { container: config.ipv4Container, capacityReserve: config.capacityReserve, baseUrl: config.baseUrl },
     );
     switch (result.kind) {
@@ -294,7 +312,15 @@ export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: Server
             ownerStatus: result.view.owner.status,
           },
         });
-        return c.json(present(result.view), 201);
+        if (policy) {
+          // The whole document, as `acl.set` of the wave's own editor writes it.
+          await audit(db, result.view.waveId, actorOf(token), {
+            action: "acl.set",
+            target: "version 1",
+            detail: { policy, via: "server.wave.create" },
+          });
+        }
+        return c.json(policy ? { ...present(result.view), warnings } : present(result.view), 201);
     }
   });
 
