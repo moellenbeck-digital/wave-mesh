@@ -95,7 +95,7 @@ const rawPublic = (key: KeyObject): string =>
 function newDevice(label: string): Device {
   const machine = generateKeyPairSync("ed25519");
   return {
-    hostname: `t201-${label}-${run}`,
+    hostname: `t243-${label}-${run}`,
     machineKey: rawPublic(machine.publicKey),
     discoKey: rawPublic(generateKeyPairSync("x25519").publicKey),
     privateKey: machine.privateKey,
