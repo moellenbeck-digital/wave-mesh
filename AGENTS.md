@@ -1785,6 +1785,14 @@ Nutzer-Doku: `docs/MANAGEMENT-API.md` (Abschnitt „Betreiber-API“) und `docs/
 - **Owner wie bei einem Kauf** (`ownerFor` aus `billing/subscriptions.ts`): bestätigtes Konto → Owner, sonst
   Platzhalter-Konto, dazu eine offene Einladung (Admin) für die Adresse. Kapazitätsreserve ohne Durchsetzung
   (`enforce: false`), ein volles `WAVE_IPV4_CONTAINER` ist 409 `container_full`, nie 500.
+- **Blockgröße (#245):** `prefix_length` (ganze Zahl 16 bis 26, Standard 16) geht über `provisionServerWave` an
+  `createWave`; Vergabe, Advisory-Lock und „ab /20 von oben“ sind unverändert. Die Obergrenze ist
+  `LONGEST_WAVE_PREFIX_LENGTH` (aus `RESOLVER_OFFSET`: die Resolver-Adresse muss im Block liegen). `server_waves.prefix_length`
+  (Migration 0035, bestehende Zeilen 16) gehört zur verglichenen Anfrage: andere Größe unter gleicher `external_id` ist
+  409 `external_id_conflict` mit `prefix_length` in `fields`, „ohne Angabe“ zählt als 16. Ungültig: 422
+  `invalid_prefix_length`; größer als der ganze Container (`BlockLargerThanContainerError`, bewusst **keine**
+  `ContainerFullError`): 422 `prefix_length_exceeds_container`. Beide mit `field: "prefix_length"`, ohne Spur in der
+  Datenbank. Antworten nennen `prefixLength`. Nicht nur Geräte, auch Dienste belegen Adressen im Block.
 - **Pause und Löschen laufen über `isSuspended`.** `server_waves.state` (`active|suspended|deleting`) wird dort
   mitgelesen; `suspended` und `deleting` leeren die Netzkarte. `DELETE` setzt `deleting` und `delete_after`
   (`SERVER_API_RETENTION_DAYS`, Standard 30); `sweepServerWaves` löscht nach der Frist über `deleteWave`, im selben

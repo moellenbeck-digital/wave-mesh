@@ -6,6 +6,10 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ## 🔮 In Entwicklung
 
+### Neue Funktionen
+
+- **Betreiber-API: Blockgröße beim Anlegen eines Waves wählen.** `POST /api/v1/server/waves` nimmt ein optionales Feld `prefix_length` (ganze Zahl von 16 bis 26) entgegen. Ohne Angabe bleibt es beim `/16`; mit `22` bekommt das Wave ein `/22` und es passen deutlich mehr Waves in den Container. Die Antworten nennen die Größe als `prefixLength`. Ungültige Werte sind 422 `invalid_prefix_length`, ein Block, der größer ist als der ganze `WAVE_IPV4_CONTAINER`, 422 `prefix_length_exceeds_container`. Dieselbe `external_id` mit anderer Größe ist 409 `external_id_conflict`. Die Größe lässt sich nachträglich nicht ändern, und auch Dienste belegen Adressen im Block. Bestehende Waves gelten als `/16`.
+
 ---
 
 ## 🔬 Development v0.28.0-develop.2 (02.01.2027)
