@@ -74,6 +74,10 @@ type Vars = { token: AuthenticatedServerToken };
 const EXTERNAL_ID = /^[A-Za-z0-9._:@-]{1,128}$/;
 const KEY_DEFAULT_DAYS = 90;
 const DEFAULT_CONNECTOR_TAG = "tag:connector";
+/** Device keys (#243): as short-lived as the ones of the wave API (#182), and the same hostnames. */
+const DEVICE_KEY_DEFAULT_MINUTES = 10;
+const DEVICE_KEY_MAX_MINUTES = 60;
+const HOSTNAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: ServerApiDeps) {
   const app = new Hono<{ Variables: Vars }>();
@@ -366,6 +370,124 @@ export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: Server
         authKey: key.token,
         tag,
         reusable: true,
+        expiresAt: key.expiresAt.toISOString(),
+        waveId: view.waveId,
+      },
+      201,
+      { "cache-control": "no-store" },
+    );
+  });
+
+  // --- device keys -----------------------------------------------------------
+  // A single-use key for the first device of a customer (ticket #243): the
+  // provisioner has just made the wave, and the device joins by magic link with
+  // no browser login. `members/{email}/auth-keys` cannot do that (it refuses
+  // owners, admins and unconfirmed accounts) and a connector key is reusable
+  // and lives for days. The device becomes the owner's, so without a tag the
+  // policy would hand it the owner's role: the tag is mandatory, and the token
+  // says which ones it may give (`wave-admin server-token --tags`).
+  app.post("/api/v1/server/waves/:wave/device-keys", async (c) => {
+    const refusal = lacksScope(c, "device-keys:write");
+    if (refusal) return refusal;
+    const token = c.get("token");
+    const view = await waveOf(c);
+    if (view instanceof Response) return view;
+    if (view.state === "deleting") return deleting(c, view);
+    const body = await jsonBody(c, false);
+    if (body instanceof Response) return body;
+
+    // Always single-use; a reusable key is a standing way in (connector keys).
+    if (body.reusable !== undefined) {
+      return fail(c, 400, "reusable_not_allowed", "device keys are always single-use");
+    }
+
+    if (body.tag === undefined) {
+      return fail(c, 400, "invalid_request", "tag is required", { field: "tag" });
+    }
+    if (typeof body.tag !== "string" || !TAG_PATTERN.test(body.tag)) {
+      return fail(c, 422, "invalid_tag", "not a tag (tags look like tag:kiosk)", { field: "tag" });
+    }
+    const tag = body.tag;
+
+    let minutes = DEVICE_KEY_DEFAULT_MINUTES;
+    if (body.minutes !== undefined) {
+      const given = body.minutes;
+      if (
+        typeof given !== "number" ||
+        !Number.isInteger(given) ||
+        given < 1 ||
+        given > DEVICE_KEY_MAX_MINUTES
+      ) {
+        return fail(
+          c,
+          400,
+          "invalid_minutes",
+          `minutes is a whole number from 1 to ${DEVICE_KEY_MAX_MINUTES}`,
+          { max: DEVICE_KEY_MAX_MINUTES },
+        );
+      }
+      minutes = given;
+    }
+
+    let hostname: string | undefined;
+    if (body.hostname !== undefined) {
+      const given = typeof body.hostname === "string" ? body.hostname.trim().toLowerCase() : "";
+      if (!HOSTNAME.test(given)) {
+        return fail(
+          c,
+          400,
+          "invalid_hostname",
+          "a hostname is 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen",
+          { field: "hostname" },
+        );
+      }
+      hostname = given;
+    }
+
+    // Last, so that a request that is wrong anyway says so first. A token
+    // without `--tags` may give no tag at all.
+    if (!token.tags.includes(tag)) {
+      return fail(c, 403, "tag_not_allowed", `this token may not give devices the tag ${tag}`, {
+        tag,
+        allowed: token.tags,
+      });
+    }
+
+    const [wave] = await db
+      .select({ owner: waves.ownerUserId })
+      .from(waves)
+      .where(eq(waves.id, view.waveId))
+      .limit(1);
+    if (!wave) return fail(c, 404, "wave_not_found", "this operator API has no such wave");
+    // The owner's account, confirmed or not: the magic link is the proof.
+    const key = await createAuthKey(db, {
+      waveId: view.waveId,
+      userId: wave.owner,
+      label: serverActorLabel(token.name),
+      reusable: false,
+      minutes,
+      hostname,
+      tags: [tag],
+      issuedBy: serverActorLabel(token.name),
+    });
+    await audit(db, view.waveId, actorOf(token), {
+      action: "server.device-key.create",
+      target: view.externalId,
+      detail: {
+        authKey: key.id,
+        tag,
+        expiresAt: key.expiresAt.toISOString(),
+        ...(hostname ? { hostname } : {}),
+      },
+    });
+    // The plaintext exists only in this answer; the database keeps its hash.
+    return c.json(
+      {
+        id: key.id,
+        authKey: key.token,
+        tag,
+        reusable: false,
+        ...(hostname ? { hostname } : {}),
         expiresAt: key.expiresAt.toISOString(),
         waveId: view.waveId,
       },

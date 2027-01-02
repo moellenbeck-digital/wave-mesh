@@ -32,15 +32,16 @@ afterAll(() => close());
 
 beforeEach(() => reset());
 
-const make = (name = "provisioner", scopes: string[] = ["waves:read"], days?: number) =>
-  createServerToken(db, { name, scopes, days, createdBy: "shell:test" });
+const make = (name = "provisioner", scopes: string[] = ["waves:read"], days?: number, tags?: string[]) =>
+  createServerToken(db, { name, scopes, days, tags, createdBy: "shell:test" });
 
 describe("scopes", () => {
-  test("the four scopes of the ticket, nothing else", () => {
+  test("the five scopes, nothing else", () => {
     expect([...SERVER_TOKEN_SCOPES]).toEqual([
       "waves:read",
       "waves:write",
       "connector-keys:write",
+      "device-keys:write",
       "service-tokens:write",
     ]);
   });
@@ -100,6 +101,37 @@ describe("a token made on the shell", () => {
   test("a scope that does not exist is refused", async () => {
     await expect(make("p", ["waves:read", "members:write"])).rejects.toMatchObject({ reason: "scopes" });
     await expect(make("p", [])).rejects.toMatchObject({ reason: "scopes" });
+  });
+
+  test("tags are kept sorted and unique, come back on authentication and in the list (#243)", async () => {
+    const created = await make("p", ["device-keys:write"], undefined, [
+      " tag:kiosk",
+      "tag:edge",
+      "tag:kiosk",
+    ]);
+    expect(created.tags).toEqual(["tag:edge", "tag:kiosk"]);
+    expect(await authenticateServerToken(db, created.token)).toMatchObject({
+      tags: ["tag:edge", "tag:kiosk"],
+    });
+    expect((await listServerTokens(db))[0]?.tags).toEqual(["tag:edge", "tag:kiosk"]);
+  });
+
+  test("without --tags a token allows no tag", async () => {
+    const created = await make("p", ["device-keys:write"]);
+    expect(created.tags).toEqual([]);
+    expect(await authenticateServerToken(db, created.token)).toMatchObject({ tags: [] });
+    const [row] = await db.select().from(serverTokens);
+    expect(row?.tags).toEqual([]);
+  });
+
+  test("a tag that is none, or tags without device-keys:write, are refused", async () => {
+    await expect(make("a", ["device-keys:write"], undefined, ["kiosk"])).rejects.toMatchObject({
+      reason: "tags",
+    });
+    await expect(make("b", ["waves:read"], undefined, ["tag:kiosk"])).rejects.toMatchObject({
+      reason: "tags",
+    });
+    expect(await listServerTokens(db)).toHaveLength(0);
   });
 
   test("revoking by id or by name works once; the list shows the state", async () => {

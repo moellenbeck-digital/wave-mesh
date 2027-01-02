@@ -239,6 +239,13 @@
       "when": 1796745600000,
       "tag": "0033_pq-handshake",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796832000000,
+      "tag": "0034_server-token-tags",
+      "breakpoints": true
     }
   ]
 }
