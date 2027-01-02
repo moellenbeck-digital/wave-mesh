@@ -4,6 +4,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## ✅ Stable v0.29.0 (02.01.2027)
+
+### Fehlerbehebungen (gegenüber v0.28.0)
+
+- **Windows: Nach einem Update startet der Dienst wieder.** Bisher beendete sich wave zum Aktualisieren und lief danach bis zum nächsten Neustart des Computers nicht mehr, obwohl die neue Version schon installiert war. Jetzt startet wave nach einem Update selbst wieder. Auf Geräten mit v0.28.0 oder älter führt noch die alte Version diesen Schritt aus. Dort musst du wave nach dem Update auf v0.29.0 ein letztes Mal von Hand starten oder den Computer neu starten.
+
+---
+
 ## 🔬 Development v0.29.0-develop.1 (02.01.2027)
 
 Keine Änderungen für Anwender gegenüber v0.28.0 (nur Testfixes unter Windows).
