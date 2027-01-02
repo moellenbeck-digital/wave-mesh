@@ -5,10 +5,16 @@ import { lockAddress } from "../auth/address-lock.ts";
 import { ownerFor } from "../billing/subscriptions.ts";
 import type { Database } from "../db/client.ts";
 import { serverWaves, users, waves } from "../db/schema.ts";
-import { ContainerFullError } from "../net/addressing.ts";
+import { BlockLargerThanContainerError, ContainerFullError } from "../net/addressing.ts";
 import { createInvite } from "./invites.ts";
 import { type PierDnsContext, pierLeaving, unpublishLeavingPier } from "./pier-dns.ts";
-import { CapacityReserveError, createWave, type DeletedWave, deleteWave } from "./provision.ts";
+import {
+  CapacityReserveError,
+  createWave,
+  type DeletedWave,
+  deleteWave,
+  IPV4_PREFIX_LENGTH,
+} from "./provision.ts";
 
 /**
  * The waves the operator API makes (ticket #201), one per `external_id`.
@@ -29,6 +35,8 @@ export interface ServerWaveView {
   externalId: string;
   name: string;
   dnsSuffix: string;
+  /** The block size the wave was made with (#245); it does not change later. */
+  prefixLength: number;
   state: ServerWaveState;
   /** When the wave goes for good; only while `state` is `deleting`. */
   deleteAfter: Date | null;
@@ -49,6 +57,12 @@ export interface ServerWaveRequest {
   /** Already normalised and checked. */
   ownerEmail: string;
   /**
+   * The size of the address block, already checked (16 to 26, #245). Without
+   * it the wave gets the /16 every wave had before; a request that leaves it
+   * out counts as asking for 16 when it is told from a different request.
+   */
+  prefixLength?: number;
+  /**
    * The policy the wave starts with (#244), already judged by `checkPolicy`.
    * Only a wave that is made takes it: a repeat of the request, with or
    * without it, leaves the policy the wave has by then as it is, and it is no
@@ -64,7 +78,9 @@ export type ProvisionResult =
   | { kind: "suffix-taken" }
   /** The id belongs to a wave that is being deleted; it comes free when the sweep has removed it. */
   | { kind: "deleting"; view: ServerWaveView }
-  | { kind: "container-full" | "capacity-reserve"; message: string };
+  | { kind: "container-full" | "capacity-reserve"; message: string }
+  /** The block asked for is larger than the whole container: no other wave would change that. */
+  | { kind: "block-larger-than-container"; message: string };
 
 const loadView = async (db: Database, where: ReturnType<typeof eq>): Promise<ServerWaveView | null> => {
   const [row] = await db
@@ -77,6 +93,7 @@ const loadView = async (db: Database, where: ReturnType<typeof eq>): Promise<Ser
       createdAt: serverWaves.createdAt,
       name: waves.name,
       dnsSuffix: waves.dnsSuffix,
+      prefixLength: serverWaves.prefixLength,
       ownerVerified: users.emailVerified,
     })
     .from(serverWaves)
@@ -90,6 +107,7 @@ const loadView = async (db: Database, where: ReturnType<typeof eq>): Promise<Ser
     externalId: row.externalId,
     name: row.name,
     dnsSuffix: row.dnsSuffix,
+    prefixLength: row.prefixLength,
     state: row.state,
     deleteAfter: row.deleteAfter,
     owner: { email: row.ownerEmail, status: row.ownerVerified ? "member" : "invited" },
@@ -110,6 +128,7 @@ async function storedRequest(db: Database, externalId: string): Promise<ServerWa
       name: serverWaves.name,
       dnsSuffix: serverWaves.dnsSuffix,
       ownerEmail: serverWaves.ownerEmail,
+      prefixLength: serverWaves.prefixLength,
     })
     .from(serverWaves)
     .where(eq(serverWaves.externalId, externalId))
@@ -118,7 +137,11 @@ async function storedRequest(db: Database, externalId: string): Promise<ServerWa
 }
 
 const differences = (stored: ServerWaveRequest, asked: ServerWaveRequest): string[] =>
-  (["name", "dnsSuffix", "ownerEmail"] as const).filter((field) => stored[field] !== asked[field]);
+  (["name", "dnsSuffix", "ownerEmail", "prefixLength"] as const).filter((field) =>
+    field === "prefixLength"
+      ? (stored.prefixLength ?? IPV4_PREFIX_LENGTH) !== (asked.prefixLength ?? IPV4_PREFIX_LENGTH)
+      : stored[field] !== asked[field],
+  );
 
 /** The suffix is taken by another wave: told apart from every other failure inside the transaction. */
 class SuffixTaken extends Error {}
@@ -133,6 +156,10 @@ class SuffixTaken extends Error {}
  * a paid purchase: never refused for it (the log is told), but a container
  * that is full is a refusal, not a crash.
  *
+ * The block is the size asked for (#245), the /16 of every wave before it
+ * otherwise; the allocator and its lock are `createWave`'s, whatever the size.
+ * A block larger than the container is a refusal of its own, not a full one.
+ *
  * One transaction with the row of `server_waves` and the start policy, if one
  * is asked for: its unique index on the external id settles two requests
  * racing each other -- the loser rolls back its wave and answers with the
@@ -146,6 +173,7 @@ export async function provisionServerWave(
   const known = await answerFor(db, request);
   if (known) return known;
 
+  const prefixLength = request.prefixLength ?? IPV4_PREFIX_LENGTH;
   let waveId: string;
   try {
     waveId = await db.transaction(async (tx) => {
@@ -156,6 +184,7 @@ export async function provisionServerWave(
         userId,
         name: request.name,
         dnsSuffix: request.dnsSuffix,
+        prefixLength,
         ...(options.container ? { container: options.container } : {}),
         reserve: { blocks: options.capacityReserve ?? 0, enforce: false },
       });
@@ -167,6 +196,7 @@ export async function provisionServerWave(
         name: request.name,
         dnsSuffix: request.dnsSuffix,
         ownerEmail: request.ownerEmail,
+        prefixLength,
       });
       // In this transaction, so the wave is never there for a moment without it.
       if (request.policy) await setPolicy(t, made.waveId, request.policy, null);
@@ -194,6 +224,9 @@ export async function provisionServerWave(
     // (same id, same data): then theirs is the answer, not a conflict.
     if (error instanceof SuffixTaken) return (await answerFor(db, request)) ?? { kind: "suffix-taken" };
     if (error instanceof CapacityReserveError) return { kind: "capacity-reserve", message: error.message };
+    if (error instanceof BlockLargerThanContainerError) {
+      return { kind: "block-larger-than-container", message: error.message };
+    }
     if (error instanceof ContainerFullError) return { kind: "container-full", message: error.message };
     // Somebody else's request for this id committed first: theirs is the answer.
     const winner = await answerFor(db, request);

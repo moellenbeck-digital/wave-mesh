@@ -648,6 +648,11 @@ export const serverWaves = pgTable(
     name: text("name").notNull(),
     dnsSuffix: text("dns_suffix").notNull(),
     ownerEmail: text("owner_email").notNull(),
+    /**
+     * The block size the operator asked for (#245), as the wave was made with
+     * it; it does not change later. The block itself is `waves.ipv4_prefix`.
+     */
+    prefixLength: integer("prefix_length").notNull().default(16),
     state: text("state", { enum: ["active", "suspended", "deleting"] })
       .notNull()
       .default("active"),

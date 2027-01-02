@@ -217,9 +217,15 @@ Im Folgenden `$API=https://control.example.net/api/v1/server` und `$TOKEN=wavese
 # Wave anlegen (idempotent über external_id)
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" $API/waves \
   -d '{"external_id":"sub_123","name":"acme","dns_suffix":"acme.example.com","owner_email":"owner@example.com"}'
-# → 201 {"waveId":"w_…","externalId":"sub_123","name":"acme","domain":"acme.example.com","state":"active",
-#        "deleteAfter":null,"owner":{"email":"owner@example.com","status":"member"},"createdAt":"…"}
+# → 201 {"waveId":"w_…","externalId":"sub_123","name":"acme","domain":"acme.example.com","prefixLength":16,
+#        "state":"active","deleteAfter":null,"owner":{"email":"owner@example.com","status":"member"},"createdAt":"…"}
 # Zweiter gleicher Aufruf → 200 mit derselben waveId.
+
+# Wave mit kleinerem Adressblock anlegen (/22 statt /16: 1021 statt 65533 Adressen, dafür viel mehr Waves im Container)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" $API/waves \
+  -d '{"external_id":"sub_125","name":"kiosk","dns_suffix":"kiosk.example.com","owner_email":"owner@example.com","prefix_length":22}'
+# → 201 {…Wave wie oben…, "prefixLength":22}
+# Ungültig (15, 27, "abc", 22.5) → 422 {"code":"invalid_prefix_length","field":"prefix_length"}; es entsteht nichts.
 
 # Wave mit Start-Policy anlegen (ohne `policy` startet es offen: jedes Gerät erreicht jedes andere)
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" $API/waves \
@@ -264,6 +270,7 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" $API/waves/<wave-id>
 | `name` | Wave-Name. Wird wie überall normalisiert (Kleinbuchstaben, `a-z0-9-`, höchstens 24 Zeichen, beginnt mit Buchstaben). |
 | `dns_suffix` | Domain des Waves; muss eindeutig sein und darf nicht in der Domain des geteilten Piers liegen. |
 | `owner_email` | Adresse des Owners. |
+| `prefix_length` | Optional. Die Größe des Adressblocks (IPv4) als **ganze Zahl von 16 bis 26**; Standard und ohne Angabe 16. Siehe „Blockgröße“ unten. |
 | `policy` | Optional. Die Start-Policy des Waves, dasselbe Dokument wie im ACL-Editor (`acls`, optional `groups`). Fehlt das Feld (oder ist es `null`), startet das Wave ohne Policy, also offen. |
 
 - **Owner.** Wie bei einem bezahlten Kauf: Gibt es ein Konto mit bestätigter Adresse, ist es der Owner
@@ -272,7 +279,7 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" $API/waves/<wave-id>
   Adresse anmeldet, findet das Wave. Es gibt kein Passwort und keinen Link in der Antwort.
 - **Idempotent.** Derselbe Aufruf noch einmal liefert **dasselbe Wave mit 200** (statt 201); es entsteht nichts
   Neues und kein weiterer Audit-Eintrag. Gleichzeitige Aufrufe ergeben ein Wave. Verglichen werden `name`,
-  `dns_suffix` und `owner_email` in normalisierter Form.
+  `dns_suffix`, `owner_email` in normalisierter Form und `prefix_length`.
 - **Start-Policy.** Die Policy wird mit derselben Prüfung beurteilt wie im ACL-Editor (`checkPolicy`). Ungültig:
   422 `invalid_policy` mit `errors` (und `field: "policy"`); dabei entsteht nichts – kein Wave, kein
   Platzhalter-Konto, keine Zeile für die `external_id`. Wave und Policy entstehen in **einer Transaktion**, das
@@ -285,8 +292,28 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" $API/waves/<wave-id>
   **unverändert**; eine später im ACL-Editor geänderte Policy wird also nie überschrieben. `policy` zählt nicht zu den
   Feldern, die einen Konflikt (409) auslösen. Eine ungültige Policy wird auch bei einer Wiederholung mit 422
   abgelehnt. Die Policy nachträglich über die Betreiber-API zu ändern, ist nicht vorgesehen.
+- **Blockgröße (`prefix_length`).** Jedes Wave bekommt einen eigenen IPv4-Block aus `WAVE_IPV4_CONTAINER`. Bisher
+  war das immer ein `/16` (65 533 nutzbare Adressen); damit passen in ein `/12` nur 16 Waves. Mit `prefix_length`
+  wählt der Betreiber den Block kleiner: `22` gibt ein `/22` (1 021 Adressen), `24` ein `/24` (253), `26` ein `/26`
+  (61). Nutzbar ist jeweils die Blockgröße minus drei: Netz-, Broadcast- und Resolver-Adresse (Offset 53, sie muss
+  im Block liegen, darum ist `26` die Obergrenze) gehören keinem Gerät. **Die Größe lässt sich später nicht
+  ändern**, auch nicht über die Betreiber-API; ein Wave, das wächst, braucht von Anfang an genug Platz. Und **nicht
+  nur Geräte belegen Adressen: auch jeder Dienst bekommt eine eigene Adresse aus dem Block des Waves.** Die Zahl
+  darf also nicht nur nach der Gerätezahl gewählt werden. Die Antwort (Anlegen, Abruf, Zustandswechsel) nennt die
+  Größe als `prefixLength`; Waves, die vor dieser Option angelegt wurden, stehen auf 16. Die Vergabe ist dieselbe
+  wie bei jedem Wave (eine Sperre gegen gleichzeitiges Vergeben, keine Überschneidung mit vorhandenen Blöcken): Blöcke
+  ab `/20` werden von oben im Container vergeben, die `/16` von unten.
+  Fehler: ungültiger Wert (kleiner als 16, größer als 26, keine ganze Zahl, ein String) → 422
+  `invalid_prefix_length` mit `field: "prefix_length"`; ein Block, der größer ist als der ganze
+  `WAVE_IPV4_CONTAINER` (z. B. `16` bei einem Container `/20`) → 422 `prefix_length_exceeds_container`, ebenfalls mit
+  `field: "prefix_length"` – hier hilft ein längeres `prefix_length` oder ein größerer Container, nicht ein
+  zweiter Server. Beides legt nichts an (kein Wave, kein Platzhalter-Konto). Ein Container, in dem der Block
+  gerade keinen freien Platz mehr hat, bleibt 409 `container_full`.
+- **Idempotenz mit Blockgröße.** `prefix_length` gehört zu den verglichenen Feldern: Dieselbe `external_id` mit
+  **anderer** Größe ist 409 `external_id_conflict` mit `fields` samt `"prefix_length"`. Gleiche Größe ist 200 mit
+  demselben Wave. Ohne Angabe gilt 16: bei einem bestehenden `/16` ist das 200, bei einem anderen Block 409.
 - **Konflikt.** Dieselbe `external_id` mit abweichenden Daten: 409 `external_id_conflict`, `fields` nennt die
-  Felder. Ein `dns_suffix`, den ein anderes Wave nutzt: 409 `dns_suffix_taken`.
+  Felder (`name`, `dns_suffix`, `owner_email`, `prefix_length`). Ein `dns_suffix`, den ein anderes Wave nutzt: 409 `dns_suffix_taken`.
 - **Kapazität.** Die Kapazitätsreserve (`WAVE_CAPACITY_RESERVE`) gilt wie bei einem bezahlten Kauf: Sie wird nicht
   gegen den Aufrufer durchgesetzt, das Log warnt. Ist der Container voll: 409 `container_full` (bzw.
   `capacity_reserve`, falls die Reserve verweigert) – nie 500. Ein zweiter Server oder ein größerer
@@ -359,7 +386,7 @@ JSON `{ "code": "…", "message": "…" }`.
 | 403 | `missing_scope` | Dem Token fehlt der Bereich (`scope` nennt ihn) |
 | 404 | `wave_not_found`, `not_found` | Kein von der API angelegtes Wave mit dieser Id; unbekannter Endpunkt |
 | 400 | `invalid_json`, `invalid_request`, `invalid_external_id`, `invalid_email`, `invalid_days`, `invalid_label`, `invalid_scopes`, `invalid_tags` | Ungültige Eingabe |
-| 422 | `invalid_policy` (mit `errors`), `invalid_name`, `invalid_dns_suffix`, `reserved_dns_suffix`, `invalid_tag`, `invalid_state`, `invalid_scopes`, `invalid_tags` | Wert nicht zulässig |
+| 422 | `invalid_policy` (mit `errors`), `invalid_prefix_length`, `prefix_length_exceeds_container` (beide mit `field: "prefix_length"`), `invalid_name`, `invalid_dns_suffix`, `reserved_dns_suffix`, `invalid_tag`, `invalid_state`, `invalid_scopes`, `invalid_tags` | Wert nicht zulässig |
 | 409 | `external_id_conflict`, `dns_suffix_taken`, `container_full`, `capacity_reserve`, `wave_deleting`, `name_taken` | Zustand verhindert die Änderung |
 | 429 | `rate_limited` | Limit überschritten (`Retry-After`) |
 

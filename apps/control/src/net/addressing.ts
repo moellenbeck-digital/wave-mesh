@@ -179,7 +179,7 @@ export function allocatePrefix(container: string, prefixLength: number, taken: I
   const outer = parseIpv4Cidr(container);
   const blockSize = 2 ** (32 - prefixLength);
   if (blockSize > outer.size) {
-    throw new Error(`a /${prefixLength} does not fit inside ${container}`);
+    throw new BlockLargerThanContainerError(`a /${prefixLength} does not fit inside ${container}`);
   }
 
   const ranges = occupiedRanges(outer, taken);
@@ -328,3 +328,22 @@ export class ContainerFullError extends Error {
     this.name = "ContainerFullError";
   }
 }
+
+/**
+ * The block asked for is larger than the whole container, so it could never be
+ * numbered however empty the container is. Not a `ContainerFullError`: nothing
+ * is taken, the request is what cannot be met, and another block size would do.
+ */
+export class BlockLargerThanContainerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BlockLargerThanContainerError";
+  }
+}
+
+/**
+ * The longest block an operator may ask for (ticket #245): the resolver's
+ * address (`RESOLVER_OFFSET`) and the broadcast address have to lie inside it.
+ * A /26 is the last block that has room for both.
+ */
+export const LONGEST_WAVE_PREFIX_LENGTH = 32 - Math.ceil(Math.log2(RESOLVER_OFFSET + 2));

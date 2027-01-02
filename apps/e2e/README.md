@@ -53,6 +53,12 @@ APP_URL=http://localhost:8080 APP_USER=… APP_PASSWORD=… APP_TICKET=243 \
   bunx playwright test -c playwright.testsystem.config.ts --grep @t243
 ```
 
+Für t245 (Blockgröße, `prefix_length`) genügt ein Token mit `waves:read,waves:write,device-keys:write` und dem Tag
+`tag:t245` (`tok e2e-245 --scopes waves:read,waves:write,device-keys:write --tags tag:t245`); der Lauf ist
+`--grep @t245`. Mit `T245_CONTAINER_PREFIX=<Länge von WAVE_IPV4_CONTAINER>` (z. B. `20` bei einem Stack mit
+`WAVE_IPV4_CONTAINER=10.64.0.0/20`) prüft er zusätzlich den Fehlercode `prefix_length_exceeds_container`; ohne die
+Variable überspringt er diesen einen Fall.
+
 `SERVER_API_TOKEN_NO_TAGS` und `SERVER_API_TOKEN_NO_SCOPE` sind optional; fehlen sie, überspringt t243 die zwei
 Teilprüfungen. Für t201 braucht das Token zusätzlich `connector-keys:write,service-tokens:write`. Aufräumen:
 `bun run stack:down`.

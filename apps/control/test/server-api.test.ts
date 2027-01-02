@@ -18,9 +18,10 @@ import {
   waveServiceTokens,
   waves,
 } from "../src/db/schema.ts";
+import { parseIpv4Cidr } from "../src/net/addressing.ts";
 import { claimAuthKey, listAuthKeys } from "../src/waves/auth-keys.ts";
 import { wavesOf } from "../src/waves/members.ts";
-import { ensureWaveForUser } from "../src/waves/provision.ts";
+import { createWave, ensureWaveForUser } from "../src/waves/provision.ts";
 import { createServerToken, revokeServerToken } from "../src/waves/server-tokens.ts";
 import { createServiceToken, TokenRateLimit } from "../src/waves/service-tokens.ts";
 import { CookieJar, createTestDb, testConfig, testSigningKey } from "./helpers.ts";
@@ -438,6 +439,196 @@ describe("creating a wave", () => {
     expect([a.status, b.status].sort()).toEqual([200, 201]);
     expect(a.body.waveId).toBe(b.body.waveId);
     expect(await db.select().from(waves)).toHaveLength(1);
+  });
+
+  describe("with a block size (#245)", () => {
+    const prefixOf = async (waveId: string): Promise<string> =>
+      (await db.select({ prefix: waves.ipv4Prefix }).from(waves).where(eq(waves.id, waveId)))[0]
+        ?.prefix as string;
+
+    test("without prefix_length the wave gets a /16 and the answer says 16", async () => {
+      const token = await tokenWith();
+      const res = await createWaveVia(token.token);
+      expect(res.status).toBe(201);
+      expect(res.body.prefixLength).toBe(16);
+      expect(await prefixOf(res.body.waveId as string)).toMatch(/\/16$/);
+      expect((await db.select().from(serverWaves))[0]?.prefixLength).toBe(16);
+    });
+
+    test("null is as good as left out", async () => {
+      const token = await tokenWith();
+      const res = await createWaveVia(token.token, { prefix_length: null });
+      expect(res.status).toBe(201);
+      expect(res.body.prefixLength).toBe(16);
+    });
+
+    test("prefix_length 22 gives a /22, in the answer to the creation and to every lookup", async () => {
+      const token = await tokenWith();
+      const res = await createWaveVia(token.token, { prefix_length: 22 });
+      expect(res.status).toBe(201);
+      expect(res.body.prefixLength).toBe(22);
+      const waveId = res.body.waveId as string;
+      expect(await prefixOf(waveId)).toMatch(/\/22$/);
+      expect((await db.select().from(serverWaves))[0]?.prefixLength).toBe(22);
+
+      const byId = await call(token.token, "GET", `/api/v1/server/waves/${waveId}`);
+      const byExternal = await call(token.token, "GET", "/api/v1/server/waves/by-external-id/sub_100");
+      expect(byId.body.prefixLength).toBe(22);
+      expect(byExternal.body.prefixLength).toBe(22);
+      // A change of state answers with the same size.
+      const paused = await call(token.token, "PUT", `/api/v1/server/waves/${waveId}/state`, {
+        state: "suspended",
+      });
+      expect(paused.body.prefixLength).toBe(22);
+
+      const created = (await auditOf(waveId)).find((e) => e.action === "server.wave.create");
+      expect(created?.detail).toMatchObject({ prefixLength: 22 });
+    });
+
+    test("every size from 16 to 26 is made with that size", async () => {
+      const token = await tokenWith();
+      for (let length = 16; length <= 26; length++) {
+        const res = await createWaveVia(token.token, {
+          external_id: `sub_${length}`,
+          dns_suffix: `w${length}.example.com`,
+          owner_email: `o${length}@example.com`,
+          prefix_length: length,
+        });
+        expect(res.status).toBe(201);
+        expect(await prefixOf(res.body.waveId as string)).toMatch(new RegExp(`/${length}$`));
+      }
+    });
+
+    test("15, 27, 'abc' and other than whole numbers are a 4xx naming prefix_length, and make no wave", async () => {
+      const token = await tokenWith();
+      for (const bad of [15, 27, 0, -1, 32, 1000, "abc", "22", 22.5, true, [22], { n: 22 }]) {
+        const res = await createWaveVia(token.token, { prefix_length: bad });
+        expect([res.status, bad]).toEqual([422, bad]);
+        expect(res.body.code).toBe("invalid_prefix_length");
+        expect(res.body.field).toBe("prefix_length");
+      }
+      expect(await db.select().from(waves)).toHaveLength(0);
+      expect(await db.select().from(serverWaves)).toHaveLength(0);
+      expect(await db.select().from(users)).toHaveLength(0);
+    });
+
+    test("a block larger than the container is prefix_length_exceeds_container, not container_full, not a 500", async () => {
+      await startApp({ WAVE_IPV4_CONTAINER: "10.64.0.0/20", WAVE_CAPACITY_RESERVE: "0" });
+      const token = await tokenWith();
+      const res = await createWaveVia(token.token, { prefix_length: 16 });
+      expect(res.status).toBe(422);
+      expect(res.body.code).toBe("prefix_length_exceeds_container");
+      expect(res.body.field).toBe("prefix_length");
+      // Nothing stays behind, not even the placeholder for the owner's address.
+      expect(await db.select().from(waves)).toHaveLength(0);
+      expect(await db.select().from(serverWaves)).toHaveLength(0);
+      expect(await db.select().from(users)).toHaveLength(0);
+
+      // The same server makes a block that fits, and the default /16 is refused the same way.
+      expect((await createWaveVia(token.token, { prefix_length: 22 })).status).toBe(201);
+      const byDefault = await createWaveVia(token.token, {
+        external_id: "sub_200",
+        dns_suffix: "two.example.com",
+        owner_email: "second@example.com",
+      });
+      expect(byDefault.status).toBe(422);
+      expect(byDefault.body.code).toBe("prefix_length_exceeds_container");
+    });
+
+    test("a full container of the chosen size is still 409 container_full", async () => {
+      await startApp({ WAVE_IPV4_CONTAINER: "10.64.0.0/22", WAVE_CAPACITY_RESERVE: "0" });
+      const token = await tokenWith();
+      expect((await createWaveVia(token.token, { prefix_length: 22 })).status).toBe(201);
+      const res = await createWaveVia(token.token, {
+        external_id: "sub_200",
+        dns_suffix: "two.example.com",
+        owner_email: "second@example.com",
+        prefix_length: 22,
+      });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe("container_full");
+    });
+
+    test("the same external_id: the same size is 200 with the same wave, another is 409 naming prefix_length", async () => {
+      const token = await tokenWith();
+      const first = await createWaveVia(token.token, { prefix_length: 22 });
+      const again = await createWaveVia(token.token, { prefix_length: 22 });
+      expect(first.status).toBe(201);
+      expect(again.status).toBe(200);
+      expect(again.body.waveId).toBe(first.body.waveId);
+      expect(again.body.prefixLength).toBe(22);
+
+      for (const other of [24, 16, undefined, null]) {
+        const res = await createWaveVia(token.token, { prefix_length: other });
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe("external_id_conflict");
+        expect(res.body.fields).toEqual(["prefix_length"]);
+      }
+      expect(await db.select().from(waves)).toHaveLength(1);
+      expect(await prefixOf(first.body.waveId as string)).toMatch(/\/22$/);
+    });
+
+    test("an existing /16 answers 200 to a repeat with 16 or without the field, and 409 to another size", async () => {
+      const token = await tokenWith();
+      const first = await createWaveVia(token.token);
+      const without = await createWaveVia(token.token);
+      const explicit = await createWaveVia(token.token, { prefix_length: 16 });
+      expect([without.status, explicit.status]).toEqual([200, 200]);
+      expect(without.body.waveId).toBe(first.body.waveId);
+      expect(explicit.body.waveId).toBe(first.body.waveId);
+
+      const other = await createWaveVia(token.token, { prefix_length: 22 });
+      expect(other.status).toBe(409);
+      expect(other.body.fields).toEqual(["prefix_length"]);
+      // Together with another field, both are named.
+      const both = await createWaveVia(token.token, { prefix_length: 22, name: "other" });
+      expect(both.body.fields).toEqual(["name", "prefix_length"]);
+    });
+
+    test("a wave that is being deleted stays deleting for a repeat, whatever size it asks", async () => {
+      const token = await tokenWith();
+      const first = await createWaveVia(token.token, { prefix_length: 22 });
+      await call(token.token, "DELETE", `/api/v1/server/waves/${first.body.waveId as string}`);
+      const same = await createWaveVia(token.token, { prefix_length: 22 });
+      expect(same.status).toBe(409);
+      expect(same.body.code).toBe("wave_deleting");
+    });
+
+    test("many /22 waves, made at once, overlap neither each other nor the /16 and /24 blocks there", async () => {
+      const token = await tokenWith();
+      const big = await createWaveVia(token.token, { external_id: "big", dns_suffix: "big.example.com" });
+      const owner = await accountAt("small@example.com");
+      const small = await createWave(db, {
+        userId: owner,
+        name: "small",
+        dnsSuffix: "small.example.com",
+        prefixLength: 24,
+      });
+      expect(big.status).toBe(201);
+      expect("waveId" in small).toBe(true);
+
+      const results = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          createWaveVia(token.token, {
+            external_id: `sub_${i}`,
+            dns_suffix: `w${i}.example.com`,
+            owner_email: `o${i}@example.com`,
+            prefix_length: 22,
+          }),
+        ),
+      );
+      expect(results.map((r) => r.status)).toEqual(Array(8).fill(201));
+
+      const prefixes = (await db.select({ prefix: waves.ipv4Prefix }).from(waves)).map((r) => r.prefix);
+      expect(prefixes).toHaveLength(10);
+      expect(new Set(prefixes).size).toBe(10);
+      const blocks = prefixes.map((cidr) => parseIpv4Cidr(cidr)).sort((a, b) => a.base - b.base);
+      for (let i = 1; i < blocks.length; i++) {
+        const before = blocks[i - 1] as { base: number; size: number };
+        expect(before.base + before.size).toBeLessThanOrEqual((blocks[i] as { base: number }).base);
+      }
+      expect(prefixes.filter((p) => p.endsWith("/22"))).toHaveLength(8);
+    });
   });
 
   describe("with a start policy (#244)", () => {

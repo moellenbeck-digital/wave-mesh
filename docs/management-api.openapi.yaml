@@ -312,6 +312,13 @@ paths:
         answers 200 with the same wave; the same `external_id` with other data is 409 `external_id_conflict`.
         A full container is 409 `container_full`.
 
+        The optional `prefix_length` (a whole number from 16 to 26, default 16) is the size of the wave's IPv4
+        block. It cannot be changed later, and devices are not the only ones to take addresses: every service
+        does too. Anything else is 422 `invalid_prefix_length` with `field: prefix_length`; a block larger than the
+        server's whole container (`WAVE_IPV4_CONTAINER`) is 422 `prefix_length_exceeds_container`. Nothing is made
+        in either case. It is compared like the other fields: the same `external_id` with another size is 409
+        `external_id_conflict` with `prefix_length` in `fields`, and a request without it counts as 16.
+
         The optional `policy` is the policy the wave starts with (same document and check as the ACL editor).
         It is saved in the transaction that makes the wave, so the wave is never open, not even for a moment.
         An invalid policy is 422 `invalid_policy` with `errors` and nothing is made (no wave, no placeholder
@@ -334,6 +341,13 @@ paths:
                 name: { type: string, description: "Normalised like every wave name: lowercase, a-z0-9-, at most 24 characters" }
                 dns_suffix: { type: string, example: acme.example.com }
                 owner_email: { type: string, format: email }
+                prefix_length:
+                  type: integer
+                  minimum: 16
+                  maximum: 26
+                  default: 16
+                  nullable: true
+                  description: "Size of the wave's IPv4 block. 26 is the longest that still holds the resolver address (offset 53). Fixed at creation; services take addresses from the block too."
                 policy:
                   type: object
                   description: "The start policy (ACL document, as in the ACL editor). Omitted or null: the wave starts without a policy, that is open."
@@ -715,6 +729,8 @@ components:
             - invalid_scopes
             - invalid_tags
             - invalid_name
+            - invalid_prefix_length
+            - prefix_length_exceeds_container
             - invalid_dns_suffix
             - reserved_dns_suffix
             - invalid_state
@@ -728,20 +744,21 @@ components:
         scope: { type: string, description: With missing_scope }
         role: { type: string, description: With protected_member }
         allowed: { type: array, items: { type: string }, description: With tag_not_allowed }
-        field: { type: string, description: "With invalid_policy on wave creation: `policy`" }
+        field: { type: string, description: "With invalid_policy on wave creation: `policy`; with invalid_prefix_length and prefix_length_exceeds_container: `prefix_length`" }
         errors: { type: array, items: { type: string }, description: With invalid_policy }
         warnings: { type: array, items: { type: string }, description: With invalid_policy }
         retryAfter: { type: integer, description: With rate_limited, seconds }
-        fields: { type: array, items: { type: string }, description: "With external_id_conflict: the fields that differ" }
+        fields: { type: array, items: { type: string }, description: "With external_id_conflict: the fields that differ (name, dns_suffix, owner_email, prefix_length)" }
         deleteAfter: { type: string, format: date-time, nullable: true, description: With wave_deleting }
     ServerWave:
       type: object
-      required: [waveId, externalId, name, domain, state, deleteAfter, owner, createdAt]
+      required: [waveId, externalId, name, domain, prefixLength, state, deleteAfter, owner, createdAt]
       properties:
         waveId: { type: string }
         externalId: { type: string }
         name: { type: string }
         domain: { type: string, description: The wave's DNS suffix }
+        prefixLength: { type: integer, minimum: 16, maximum: 26, description: "Size of the wave's IPv4 block; 16 for waves made before the option existed. Does not change." }
         state: { type: string, enum: [active, suspended, deleting] }
         deleteAfter: { type: string, format: date-time, nullable: true, description: When the wave goes for good; only while deleting }
         owner:

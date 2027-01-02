@@ -3,7 +3,13 @@ import { eq } from "drizzle-orm";
 import type { Database } from "../src/db/client.ts";
 import { nodes, users, waves } from "../src/db/schema.ts";
 import { newId } from "../src/ids.ts";
-import { allocatePrefix } from "../src/net/addressing.ts";
+import {
+  allocatePrefix,
+  BlockLargerThanContainerError,
+  ContainerFullError,
+  LONGEST_WAVE_PREFIX_LENGTH,
+  resolverAddressFor,
+} from "../src/net/addressing.ts";
 import { ensureWaveForUser } from "../src/waves/provision.ts";
 import { createTestDb } from "./helpers.ts";
 
@@ -58,6 +64,32 @@ describe("allocatePrefix", () => {
 
   test("refuses a block larger than the container", () => {
     expect(() => allocatePrefix("10.64.0.0/16", 10, [])).toThrow(/does not fit/);
+  });
+
+  test("a block larger than the container is an error of its own, not a full container", () => {
+    const error = (() => {
+      try {
+        allocatePrefix("10.64.0.0/20", 16, []);
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(error).toBeInstanceOf(BlockLargerThanContainerError);
+    expect(error).not.toBeInstanceOf(ContainerFullError);
+  });
+
+  test("a /22 is numbered from the top of the container and keeps clear of /16 and /24 blocks", () => {
+    expect(allocatePrefix(CONTAINER, 22, [])).toBe("10.127.252.0/22");
+    expect(allocatePrefix(CONTAINER, 22, ["10.127.252.0/24"])).toBe("10.127.248.0/22");
+    expect(allocatePrefix(CONTAINER, 22, ["10.127.252.0/22", "10.64.0.0/16"])).toBe("10.127.248.0/22");
+  });
+});
+
+describe("the longest block an operator may ask for", () => {
+  test("is the last one with room for the resolver's address", () => {
+    expect(LONGEST_WAVE_PREFIX_LENGTH).toBe(26);
+    expect(() => resolverAddressFor("10.64.0.0/26")).not.toThrow();
+    expect(() => resolverAddressFor("10.64.0.0/27")).toThrow(/too small/);
   });
 });
 
