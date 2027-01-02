@@ -4,6 +4,12 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔬 Development v0.29.0-develop.1 (02.01.2027)
+
+Keine Änderungen für Anwender gegenüber v0.28.0 (nur Testfixes unter Windows).
+
+---
+
 ## ✅ Stable v0.28.0 (02.01.2027)
 
 ### Neue Funktionen (gegenüber v0.27.0)
