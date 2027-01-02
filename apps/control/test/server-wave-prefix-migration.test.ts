@@ -16,7 +16,7 @@ import { createWave } from "../src/waves/provision.ts";
  * The database here is migrated up to 0034 first, gets its rows the way that
  * version wrote them, and only then takes 0035.
  */
-const FOLDER = new URL("../drizzle", import.meta.url).pathname;
+const FOLDER = join(import.meta.dir, "../drizzle");
 const LAST_OLD = "0034_server-token-tags";
 
 let scratch: string;

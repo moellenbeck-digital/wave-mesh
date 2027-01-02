@@ -73,7 +73,7 @@ beforeAll(async () => {
   await server.createDatabase("wave");
   pool = new Pool({ connectionString: `postgres://wave:wave@127.0.0.1:${port}/wave`, max: 12 });
   const real = drizzle(pool, { schema });
-  await migrate(real, { migrationsFolder: new URL("../drizzle", import.meta.url).pathname });
+  await migrate(real, { migrationsFolder: join(import.meta.dir, "../drizzle") });
   db = real as unknown as Database;
 }, 120_000);
 

@@ -24,7 +24,7 @@ import { schema, waves } from "../src/db/schema.ts";
  * migration and finds nothing.
  */
 
-const REAL = new URL("../drizzle", import.meta.url).pathname;
+const REAL = join(import.meta.dir, "../drizzle");
 /** Later migrations belong to other releases: this file is about 0022, and the second part about 0024. */
 const migrationNumber = (tag: string) => Number.parseInt(tag.slice(0, 4), 10);
 

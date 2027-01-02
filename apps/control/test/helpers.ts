@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { generateKeyPair } from "@wave/crypto";
 import { drizzle } from "drizzle-orm/pglite";
@@ -35,7 +36,7 @@ export type TestDb = {
 export async function createTestDb(): Promise<TestDb> {
   const client = new PGlite();
   const db = drizzle(client, { schema });
-  await migrate(db, { migrationsFolder: new URL("../drizzle", import.meta.url).pathname });
+  await migrate(db, { migrationsFolder: join(import.meta.dir, "../drizzle") });
 
   let truncate: string | undefined;
   return {
