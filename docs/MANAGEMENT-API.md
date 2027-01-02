@@ -193,7 +193,7 @@ gelöschtes Wave erhalten.
 Nur auf der Shell (`wave-admin`); die Weboberfläche kennt sie nicht, weil sie zu keinem Wave gehören.
 
 ```bash
-wave-admin server-token  provisioner --scopes waves:read,waves:write,connector-keys:write,service-tokens:write [--days 90]
+wave-admin server-token  provisioner --scopes waves:read,waves:write,connector-keys:write,device-keys:write,service-tokens:write [--days 90] [--tags tag:kiosk,tag:edge]
 wave-admin server-tokens
 wave-admin revoke-server-token <id|name>
 ```
@@ -201,7 +201,8 @@ wave-admin revoke-server-token <id|name>
 | Eigenschaft | Bedeutung |
 |---|---|
 | Name | Kleinbuchstaben, Ziffern, `.`, `-`, `_`. Im Audit-Log heißt der Akteur `server-token:<name>`. Unter den gültigen Server-Tokens eindeutig; ein widerrufener Name wird wieder frei. |
-| Bereiche | `waves:read` (Wave abfragen), `waves:write` (anlegen, pausieren/fortsetzen, löschen), `connector-keys:write`, `service-tokens:write`. **Auch Lesen ist ein Bereich.** |
+| Bereiche | `waves:read` (Wave abfragen), `waves:write` (anlegen, pausieren/fortsetzen, löschen), `connector-keys:write`, `device-keys:write` (Einmal-Schlüssel für Geräte), `service-tokens:write`. **Auch Lesen ist ein Bereich.** |
+| Tags | `--tags tag:a,tag:b`: die Tags, die dieses Token einem Gerät über `device-keys` geben darf; nur zusammen mit dem Bereich `device-keys:write`. Ohne `--tags` ist kein Tag erlaubt. `server-tokens` zeigt sie hinter den Bereichen. |
 | Laufzeit | 90 Tage, höchstens 365. Danach 401 `token_expired`. |
 | Speicherung | Nur der SHA-256; der Klartext erscheint genau einmal. Das Token beginnt mit `waveserver-`. |
 | Rate-Limit | `WAVE_API_RATE_LIMIT` Aufrufe pro Minute **je Server-Token** (Standard 120), danach 429 `rate_limited` mit `Retry-After`. |
@@ -226,6 +227,11 @@ curl -H "Authorization: Bearer $TOKEN" $API/waves/by-external-id/sub_123        
 # Wiederverwendbarer Connector-Schlüssel (Standard-Tag tag:connector)
 curl -X POST -H "Authorization: Bearer $TOKEN" $API/waves/<wave-id>/connector-keys
 # → 201 {"id":"ak_…","authKey":"wavekey-…","tag":"tag:connector","reusable":true,"expiresAt":"…","waveId":"w_…"}
+
+# Einmal-Schlüssel für das erste Gerät (Pflicht-Tag, 10 Minuten gültig)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  $API/waves/<wave-id>/device-keys -d '{"tag":"tag:kiosk","minutes":10,"hostname":"laden-1"}'
+# → 201 {"id":"ak_…","authKey":"wavekey-…","tag":"tag:kiosk","reusable":false,"hostname":"laden-1","expiresAt":"…","waveId":"w_…"}
 
 # Service-Token für W1 (Bereiche wie dort, optional Tags)
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -294,10 +300,31 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" $API/waves/<wave-id>
   `server-token:<name>`. Ein zweites Token gleichen Namens: 409 `name_taken` – ein erneuter Aufruf nach einem
   Fehler ist also **nicht** idempotent (das Token lässt sich nicht erneut auslesen).
 
+### Geräteschlüssel (`device-keys`)
+
+`POST …/device-keys` (Bereich `device-keys:write`) stellt einen **Einmal-Schlüssel** aus, mit dem das erste Gerät
+eines Kunden ohne Browser-Anmeldung beitritt (Magic Link). Das geht auch, wenn der Owner sein Konto nie bestätigt
+hat. `members/{email}/auth-keys` lehnt Owner, Admins und unbestätigte Konten ab, ein Connector-Schlüssel ist
+wiederverwendbar und mindestens einen Tag gültig; dieser hier ist weder das eine noch das andere.
+
+| Feld | Bedeutung |
+|---|---|
+| `tag` | **Pflicht**, `tag:<name>`. Das Gerät gehört dem Owner und bekäme ohne Tag in der Policy dessen Rolle. Fehlt es: 400 `invalid_request`; kein Tag: 422 `invalid_tag`. |
+| `minutes` | Optional, ganze Zahl von 1 bis 60, Standard 10. Sonst 400 `invalid_minutes`. |
+| `hostname` | Optional, so heißt das Gerät beim Beitritt (1–63 Kleinbuchstaben, Ziffern, `-`). Sonst 400 `invalid_hostname`. |
+| `reusable` | Darf nicht mitgeschickt werden, der Schlüssel gilt immer genau einmal: 400 `reusable_not_allowed`. |
+
+Welche Tags ein Token vergeben darf, steht am Token (`wave-admin server-token … --tags`). Jedes andere Tag, auch
+bei einem Token ohne `--tags`: 403 `tag_not_allowed` (mit `tag` und `allowed` im Body). Ohne den Bereich: 403
+`missing_scope`; Wave in Löschung: 409 `wave_deleting`. Ein zweites Gerät mit demselben Schlüssel und ein
+abgelaufener Schlüssel werden beim Beitritt abgelehnt. Der Klartext (`wavekey-…`) steht **nur in dieser Antwort**;
+Header `Cache-Control: no-store`.
+
 ### Audit-Log
 
 Jede schreibende Aktion steht im Audit-Log des Waves mit Akteur `server-token:<name>`:
-`server.wave.create`, `server.connector-key.create`, `server.service-token.create`, `server.wave.suspend`,
+`server.wave.create`, `server.connector-key.create`, `server.device-key.create` (mit Tag und Ablauf),
+`server.service-token.create`, `server.wave.suspend`,
 `server.wave.resume`, `server.wave.delete`. Lesen und `unchanged` schreiben nichts; Klartexte stehen nie im Log.
 
 ### Fehler der Betreiber-API

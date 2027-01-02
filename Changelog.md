@@ -4,6 +4,14 @@ Selbst hostbares Mesh-VPN auf WireGuard-Basis.
 
 ---
 
+## 🔮 In Entwicklung
+
+### Neue Funktionen
+
+- **Betreiber-API: Einmal-Schlüssel für Geräte.** Ein externer Provisioner kann über `POST /api/v1/server/waves/{wave}/device-keys` einen Schlüssel für das erste Gerät eines Kunden ausstellen. Er gilt genau einmal, 1 bis 60 Minuten (Standard 10), trägt ein Pflicht-Tag und funktioniert auch, wenn der Owner sein Konto nie bestätigt hat. Welche Tags ein Server-Token vergeben darf, legt `wave-admin server-token … --tags tag:a,tag:b` fest; ohne `--tags` ist keines erlaubt.
+
+---
+
 ## ✅ Stable v0.27.0 (30.12.2026)
 
 ### Verbesserungen (gegenüber v0.26.1)
