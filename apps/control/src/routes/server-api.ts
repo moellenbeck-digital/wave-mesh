@@ -6,11 +6,16 @@ import { type Actor, audit } from "../audit.ts";
 import type { Database } from "../db/client.ts";
 import { waves } from "../db/schema.ts";
 import type { Config } from "../env.ts";
-import { isWithin } from "../net/addressing.ts";
+import { isWithin, LONGEST_WAVE_PREFIX_LENGTH } from "../net/addressing.ts";
 import { clientAddress } from "../net/peer.ts";
 import { createAuthKey } from "../waves/auth-keys.ts";
 import { looksLikeEmail, normaliseEmail } from "../waves/invites.ts";
-import { InvalidInputError, normaliseDnsSuffix, normaliseWaveName } from "../waves/provision.ts";
+import {
+  InvalidInputError,
+  IPV4_PREFIX_LENGTH,
+  normaliseDnsSuffix,
+  normaliseWaveName,
+} from "../waves/provision.ts";
 import {
   type AuthenticatedServerToken,
   authenticateServerToken,
@@ -73,6 +78,8 @@ type Vars = { token: AuthenticatedServerToken };
 
 /** What an id of the provisioner may look like: it ends up in a path and in the audit log. */
 const EXTERNAL_ID = /^[A-Za-z0-9._:@-]{1,128}$/;
+/** The block sizes an operator may ask for (#245): no wave is larger than the /16 of a purchase. */
+const PREFIX_LENGTH_RANGE = { min: IPV4_PREFIX_LENGTH, max: LONGEST_WAVE_PREFIX_LENGTH } as const;
 const KEY_DEFAULT_DAYS = 90;
 const DEFAULT_CONNECTOR_TAG = "tag:connector";
 /** Device keys (#243): as short-lived as the ones of the wave API (#182), and the same hostnames. */
@@ -168,6 +175,7 @@ export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: Server
     externalId: view.externalId,
     name: view.name,
     domain: view.dnsSuffix,
+    prefixLength: view.prefixLength,
     state: view.state,
     deleteAfter: view.deleteAfter?.toISOString() ?? null,
     owner: view.owner,
@@ -245,6 +253,28 @@ export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: Server
       throw error;
     }
 
+    // Only a whole number of the allowed range: a string, a float, a boolean
+    // are refused like a number out of range. `null` is as good as left out.
+    let prefixLength: number | undefined;
+    if (body.prefix_length !== undefined && body.prefix_length !== null) {
+      const asked = body.prefix_length;
+      if (
+        typeof asked !== "number" ||
+        !Number.isInteger(asked) ||
+        asked < PREFIX_LENGTH_RANGE.min ||
+        asked > PREFIX_LENGTH_RANGE.max
+      ) {
+        return fail(
+          c,
+          422,
+          "invalid_prefix_length",
+          `prefix_length is a whole number from ${PREFIX_LENGTH_RANGE.min} to ${PREFIX_LENGTH_RANGE.max}`,
+          { field: "prefix_length" },
+        );
+      }
+      prefixLength = asked;
+    }
+
     // Judged before anything is made, so a refusal leaves nothing behind. A
     // wave that is just being made has no devices and no services, so a tag or
     // a service that is not there yet is a warning, never a reason to refuse.
@@ -264,7 +294,14 @@ export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: Server
 
     const result = await provisionServerWave(
       db,
-      { externalId, name, dnsSuffix, ownerEmail, ...(policy ? { policy } : {}) },
+      {
+        externalId,
+        name,
+        dnsSuffix,
+        ownerEmail,
+        ...(prefixLength !== undefined ? { prefixLength } : {}),
+        ...(policy ? { policy } : {}),
+      },
       { container: config.ipv4Container, capacityReserve: config.capacityReserve, baseUrl: config.baseUrl },
     );
     switch (result.kind) {
@@ -276,7 +313,13 @@ export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: Server
           "this external_id belongs to a wave made with other data",
           {
             fields: result.fields.map((field) =>
-              field === "dnsSuffix" ? "dns_suffix" : field === "ownerEmail" ? "owner_email" : field,
+              field === "dnsSuffix"
+                ? "dns_suffix"
+                : field === "ownerEmail"
+                  ? "owner_email"
+                  : field === "prefixLength"
+                    ? "prefix_length"
+                    : field,
             ),
           },
         );
@@ -286,6 +329,15 @@ export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: Server
         });
       case "deleting":
         return deleting(c, result.view);
+      case "block-larger-than-container":
+        // The operator's request cannot be met by this server, however empty it is.
+        return fail(
+          c,
+          422,
+          "prefix_length_exceeds_container",
+          `a /${prefixLength ?? IPV4_PREFIX_LENGTH} block is larger than this server's address container; ask for a longer prefix_length`,
+          { field: "prefix_length" },
+        );
       case "container-full":
       case "capacity-reserve":
         // Loud: a wave was asked for and this server has no address block for it.
@@ -308,6 +360,7 @@ export function serverApiRoutes({ db, config, hub, rateLimit, clientOf }: Server
             externalId,
             name,
             dnsSuffix,
+            prefixLength: result.view.prefixLength,
             owner: ownerEmail,
             ownerStatus: result.view.owner.status,
           },
