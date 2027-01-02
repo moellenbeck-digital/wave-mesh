@@ -394,24 +394,35 @@ Layout-Funktionen getestet, nicht gefahren.
 
 Sechs Dinge sind dort anders, und jedes hat einen Grund:
 
-- **PowerShell statt `netsh`.** `netsh` druckt für Menschen und ist
-  **lokalisiert** — auf einem deutschen Windows heißt die Spalte „IP-Adresse",
-  und jeder gegen die englische Ausgabe geschriebene Parser findet still nichts.
-  Die NetTCPIP-Cmdlets geben Objekte zurück, deren Eigenschaftsnamen in jeder
-  Sprache dieselben sind, und `ConvertTo-Json` macht sie lesbar, ohne
-  Spaltenpositionen zu raten. `ConvertTo-Json` liefert allerdings bei *einem*
-  Ergebnis kein Array, sondern das nackte Objekt — `parseJsonList()` faltet
-  beide Formen und die leere dazu. **Änderungen gehen gebündelt in ein Skript**
-  (`batchScripts()`), nie ein Prozess je Route oder Name: jeder Start von
-  `powershell.exe` samt Modulen kostet über eine Sekunde, und ein Wave mit neun
-  Geräten brauchte so 61 s zum Hochkommen (gemessen am 15.12.2026). Geteilt
-  wird nur, wo die Befehlszeile (32.767 Zeichen) sonst nicht reicht.
+- **Windows-API statt PowerShell, und nie `netsh`** (`winnet.ts`). `netsh`
+  druckt für Menschen und ist **lokalisiert** — auf einem deutschen Windows
+  heißt die Spalte „IP-Adresse“. PowerShell war die Antwort darauf, aber jeder
+  Start von `powershell.exe` mit NetTCPIP kostet rund 2 s, bevor er etwas tut.
+  Nacheinander waren das 61 s für einen Wave mit neun Geräten (15.12.2026) und
+  nach dem Bündeln immer noch 17–26 s (02.01.2027). Adressen, Routen und MTU
+  gehen deshalb über `bun:ffi` an die IP-Helper-API (iphlpapi.dll; dieselben
+  Aufrufe wie bei wireguard-windows), der DNS-Suffix an `SetInterfaceDnsSettings`
+  und die NRPT-Regeln direkt in den Registry-Schlüssel, aus dem der DNS-Client
+  sie liest (`…\Dnscache\Parameters\DnsPolicyConfig`; Werte wie bei
+  `Add-DnsClientNrptRule`). Ein Durchlauf dauert damit Millisekunden. Die
+  Struktur-Offsets sind am 02.01.2027 gegen einen echten `wave0` geprüft
+  worden (x64, nur lesend). `SetInterfaceDnsSettings` nimmt die GUID **als
+  Wert**: Unter x64 ist das ein Zeiger, unter arm64 sind es zwei Register.
+  Deshalb unterscheidet sich die Deklaration je Architektur. **Ein Alias löst
+  sich noch auf, wenn der Adapter schon weg ist** — `ConvertInterfaceAliasToLuid`
+  liefert weiter eine LUID. Erst `setMtu()` merkt es und meldet es als Fehler.
+  Nur die **Firewall** läuft noch über PowerShell, und zwar über COM
+  (`HNetCfg.FwPolicy2`), nicht über die NetSecurity-Cmdlets: Die lesen für jede
+  Frage alle Regeln der Maschine (`Get-NetFirewallRule -Group` 2,1 s bei 529
+  Regeln, COM 145 ms), und ohne das Modul startet der Prozess in unter einer
+  Sekunde.
 - **Die Routen des Kernels heißen `Local`, unsere `NetMgmt`.** Windows leitet
   aus jeder Adresse On-Link-, Host- und Multicast-Routen ab; sie zu löschen
   bricht den Adapter. Das ist dieselbe Unterscheidung wie die S/I/i/m-Flags
-  unter macOS, nur als Feld. Der Wert kommt je nach Serialisierung als Name
-  oder als Zahl (3), also werden beide akzeptiert.
-- **Alles in den `ActiveStore`.** Eine persistente Route überlebte den Neustart
+  unter macOS, nur als Feld: `Protocol` der Routentabelle, 2 (Local) oder 3
+  (NetMgmt).
+- **Alles in den `ActiveStore`.** Was die IP-Helper-API anlegt, gehört dem
+  Adapter und geht mit ihm. Eine persistente Route überlebte den Neustart
   und zeigte auf einen Adapter, den es noch nicht gibt — der Wave wäre bis zum
   Hochkommen des Tunnels ein schwarzes Loch.
 - **Split-DNS ist die NRPT, Search ist das Connection-Specific Suffix.** Eine
@@ -421,8 +432,8 @@ Sechs Dinge sind dort anders, und jedes hat einen Grund:
   über den Tunnel hinaus. `Set-DnsClientGlobalSetting` wäre systemweit und ist
   deshalb tabu. Wichtig: **eine NRPT-Regel kennt keinen Port**, der Resolver
   muss also auf 53 lauschen — was geht, weil jeder Wave unter Windows wie unter
-  Linux eine eigene Tunneladresse hat. Fehlen die Cmdlets, wird die
-  DNS-Konfiguration verweigert, nicht improvisiert.
+  Linux eine eigene Tunneladresse hat. Fehlt `SetInterfaceDnsSettings` (vor
+  Windows 10 2004), wird nur geroutet und `searched: false` gemeldet.
 - **Der wintun-Adapter gehört dem Prozess, wie ein utun unter macOS.** Es gibt
   kein Kommando, das ihn löscht; `remove()` signalisiert eine PID aus
   `%PROGRAMFILES%\wave\run\<iface>.pid` — **nicht unter ProgramData**: dort

@@ -438,32 +438,47 @@ describe("Windows: firewall rules, inside out", () => {
 
   test("only blocks, because a block beats every allow", () => {
     const script = windowsFirewallScript("wave0", [nas]);
-    expect(script).not.toContain("-Action Allow");
+    // Action 0 is block; nothing in the script sets 1 (allow).
+    expect(script).toContain("$rule.Action = 0;");
+    expect(script).not.toContain("Action = 1");
     // Clears its own group first, so applying twice is applying once.
-    expect(script.split("\n")[0]).toContain("Get-NetFirewallRule -Group 'wave-acl-wave0'");
-    // Everyone the policy names nothing for.
+    const lines = script.split("\n");
+    const clear = lines.findIndex((line) => line.includes("$fw.Rules.Remove($name)"));
+    expect(lines).toContain("$group = 'wave-acl-wave0'");
+    expect(clear).toBeLessThan(lines.findIndex((line) => line.startsWith("Add-WaveBlock")));
+    // Everyone the policy names nothing for (256: any protocol).
     expect(script).toContain(
-      "-RemoteAddress @('0.0.0.0-10.64.0.0','10.64.0.2-255.255.255.255') -Protocol Any",
+      "Add-WaveBlock 'wave-acl-wave0 1' '0.0.0.0-10.64.0.0,10.64.0.2-255.255.255.255' 256 ''",
     );
-    // The granted source, on every TCP port outside 445 and 5000-5001.
-    expect(script).toContain(
-      "-RemoteAddress @('10.64.0.1') -Protocol TCP -LocalPort @('1-444','446-4999','5002-65535')",
-    );
-    // `tcp:445` opens no UDP: UDP is only open on the `any` range.
-    expect(script).toContain(
-      "-RemoteAddress @('10.64.0.1') -Protocol UDP -LocalPort @('1-4999','5002-65535')",
-    );
+    // The granted source, on every TCP (6) port outside 445 and 5000-5001.
+    expect(script).toContain("'10.64.0.1' 6 '1-444,446-4999,5002-65535'");
+    // `tcp:445` opens no UDP: UDP (17) is only open on the `any` range.
+    expect(script).toContain("'10.64.0.1' 17 '1-4999,5002-65535'");
+  });
+
+  test("goes through COM, never the cmdlets that read every rule of the machine", () => {
+    const script = windowsFirewallScript("wave0", [nas]);
+    expect(script).toContain("New-Object -ComObject HNetCfg.FwPolicy2");
+    expect(script).not.toMatch(/NetFirewallRule/);
+    // A failure anywhere ends the script with an error, as -ErrorAction Stop did.
+    expect(script.split("\n")[0]).toBe("$ErrorActionPreference = 'Stop'");
+  });
+
+  test("scopes every rule to the interface, quoted", () => {
+    expect(windowsFirewallScript("wave'0", [nas])).toContain("$rule.Interfaces = [object[]]@('wave''0')");
   });
 
   test("a source granted nothing on a protocol is blocked on all of it", () => {
     const script = windowsFirewallScript("wave0", [
       { src: ["10.64.0.1/32"], dst: ["10.64.0.3/32"], ports: [{ proto: "tcp", from: 22, to: 22 }] },
     ]);
-    expect(script).toContain("-RemoteAddress @('10.64.0.1') -Protocol UDP -ErrorAction Stop");
+    expect(script).toContain("'10.64.0.1' 17 ''");
   });
 
   test("no policy only takes the group away", () => {
-    expect(windowsFirewallScript("wave0", null).split("\n")).toHaveLength(1);
+    const script = windowsFirewallScript("wave0", null);
+    expect(script).toContain("$fw.Rules.Remove($name)");
+    expect(script).not.toContain("Add-WaveBlock");
   });
 
   test("says so when the firewall is off, instead of reporting rules that do not bite", async () => {

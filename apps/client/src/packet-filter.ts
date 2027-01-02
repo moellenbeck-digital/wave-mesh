@@ -383,7 +383,7 @@ function fromBig(value: bigint, v6: boolean): string {
 
 /**
  * Every address of one family except the given hosts, as `from-to` ranges --
- * the form `-RemoteAddress` takes. Hosts only: the policy's sources are
+ * the form a firewall rule's remote addresses take. Hosts only: the policy's sources are
  * devices, one /32 and one /128 each.
  */
 export function complementAddresses(hosts: string[], v6: boolean): string[] {
@@ -401,30 +401,61 @@ export function complementAddresses(hosts: string[], v6: boolean): string[] {
   return ranges;
 }
 
-const psList = (items: string[]): string => `@(${items.map((item) => `'${item}'`).join(",")})`;
+/**
+ * PowerShell single-quoted string; doubling is how a quote escapes itself.
+ *
+ * All five of them: PowerShell's tokenizer ends such a string at the
+ * typographic quotes (U+2018 to U+201B) as readily as at the plain one, so a
+ * value that only had `'` doubled could still close the string and go on as
+ * script.
+ */
+export const psQuote = (value: string): string => `'${value.replace(/['‘-‛]/g, (quote) => quote + quote)}'`;
+
+/** NET_FW_IP_PROTOCOL: any, TCP, UDP. */
+const FW_PROTOCOL = { Any: 256, TCP: 6, UDP: 17 } as const;
 
 /**
  * The whole script: remove what the group held, then write it again. With
  * `rules` null only the removal -- no policy, nothing blocked.
+ *
+ * Through the firewall's COM interface (HNetCfg.FwPolicy2), not the
+ * NetSecurity cmdlets: those read every rule of the machine for each question,
+ * and `Get-NetFirewallRule -Group` alone took over two seconds where COM
+ * answers in about 150 ms (measured 02.01.2027, 529 rules) -- and a process
+ * without the NetSecurity module starts in under one. COM knows a rule by its
+ * display name, so the group's rules are removed name by name until none is
+ * left: two rules may share one.
  */
 export function windowsFirewallScript(iface: string, rules: FilterRule[] | null): string {
-  const group = firewallGroup(iface);
-  const quoted = `'${iface.replace(/'/g, "''")}'`;
   const lines = [
-    `Get-NetFirewallRule -Group '${group}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop`,
+    // Any failure ends the script with exit code 1, as -ErrorAction Stop did.
+    "$ErrorActionPreference = 'Stop'",
+    "$fw = New-Object -ComObject HNetCfg.FwPolicy2",
+    `$group = ${psQuote(firewallGroup(iface))}`,
+    "for ($pass = 0; $pass -lt 64; $pass++) { " +
+      "$names = @($fw.Rules | Where-Object { $_.Grouping -eq $group } | ForEach-Object { $_.Name }); " +
+      "if ($names.Count -eq 0) { break }; foreach ($name in $names) { $fw.Rules.Remove($name) } }",
   ];
   if (rules === null) return lines.join("\n");
 
+  lines.push(
+    "function Add-WaveBlock($name, $remote, $protocol, $ports) { " +
+      "$rule = New-Object -ComObject HNetCfg.FWRule; $rule.Name = $name; $rule.Grouping = $group; " +
+      // Inbound (1), block (0). The protocol before the ports: COM takes no
+      // ports on a rule for any protocol.
+      "$rule.Direction = 1; $rule.Action = 0; $rule.Protocol = $protocol; " +
+      "if ($ports) { $rule.LocalPorts = $ports }; $rule.RemoteAddresses = $remote; " +
+      `$rule.Interfaces = [object[]]@(${psQuote(iface)}); $rule.Enabled = $true; $fw.Rules.Add($rule) }`,
+  );
   let count = 0;
-  const block = (remote: string[], protocol: string, ports?: Span[]) => {
+  const block = (remote: string[], protocol: keyof typeof FW_PROTOCOL, ports?: Span[]) => {
     count++;
     const local = ports
-      ? ` -LocalPort ${psList(ports.map((p) => (p.from === p.to ? `${p.from}` : `${p.from}-${p.to}`)))}`
+      ? ports.map((p) => (p.from === p.to ? `${p.from}` : `${p.from}-${p.to}`)).join(",")
       : "";
     lines.push(
-      `New-NetFirewallRule -DisplayName '${group} ${count}' -Group '${group}' -Direction Inbound -Action Block ` +
-        `-InterfaceAlias ${quoted} -RemoteAddress ${psList(remote)} -Protocol ${protocol}${local} ` +
-        "-ErrorAction Stop | Out-Null",
+      `Add-WaveBlock ${psQuote(`${firewallGroup(iface)} ${count}`)} ${psQuote(remote.join(","))} ` +
+        `${FW_PROTOCOL[protocol]} ${psQuote(local)}`,
     );
   };
 
@@ -448,7 +479,7 @@ export function windowsFirewallScript(iface: string, rules: FilterRule[] | null)
         const closed = complementPorts(open);
         if (closed.length === 0) continue;
         const host = src.split("/")[0] ?? src;
-        block([host], proto.toUpperCase(), open.length === 0 ? undefined : closed);
+        block([host], proto === "tcp" ? "TCP" : "UDP", open.length === 0 ? undefined : closed);
       }
     }
   }

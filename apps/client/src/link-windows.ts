@@ -1,13 +1,16 @@
 /**
  * The Windows backend.
  *
- * Everything here goes through PowerShell rather than `netsh`, and that is the
- * one decision worth explaining: netsh prints for humans and is *localised*, so
- * on a German installation `netsh interface ipv4 show addresses` answers with
- * "IP-Adresse" and every parser written against the English output silently
- * finds nothing. The NetTCPIP cmdlets return objects whose property names are
- * the same in every language, and `ConvertTo-Json` makes them parseable without
- * guessing at column positions.
+ * Addresses, routes, the MTU and DNS go straight to Windows' own functions
+ * (winnet.ts): the IP Helper API and the registry key of the NRPT. They used
+ * to go through PowerShell -- never `netsh`, which prints for humans and is
+ * localised -- but every `powershell.exe` with the NetTCPIP module costs about
+ * two seconds before it does anything, and a bring-up asked seven of them in a
+ * row. The functions answer in milliseconds and in no language at all.
+ *
+ * Only the firewall still goes through PowerShell, and through its COM
+ * interface rather than the cmdlets (packet-filter.ts): one process of about a
+ * second, on the way up and on the way down.
  *
  * Two further differences from Linux and macOS:
  *
@@ -33,12 +36,14 @@ import {
   diffAddresses,
   type FilterResult,
   firstLine,
-  isIpv6,
   type LinkBackend,
   normalizeRoute,
   spawnRunner,
 } from "./link.ts";
 import { windowsFirewallScript } from "./packet-filter.ts";
+import { type AddressRow, ROUTE_PROTOCOL_NETMGMT, type WinNet, windowsNet } from "./winnet.ts";
+
+export { psQuote } from "./packet-filter.ts";
 
 /** Where `wave install` puts the binary, and what else only administrators may write. */
 export const windowsInstallDir = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -56,48 +61,6 @@ export const runDir = (env: NodeJS.ProcessEnv = process.env): string => join(win
 export const pidFilePath = (iface: string, env: NodeJS.ProcessEnv = process.env): string =>
   join(runDir(env), `${iface}.pid`);
 
-/**
- * PowerShell single-quoted string; doubling is how a quote escapes itself.
- *
- * All five of them: PowerShell's tokenizer ends such a string at the
- * typographic quotes (U+2018 to U+201B) as readily as at the plain one, so a
- * value that only had `'` doubled could still close the string and go on as
- * script.
- */
-export const psQuote = (value: string): string =>
-  `'${value.replace(/['\u2018-\u201B]/g, (quote) => quote + quote)}'`;
-
-/**
- * `ConvertTo-Json` emits a bare object for one result and an array for several,
- * and nothing at all for none -- so all three have to be folded into a list
- * before anything reads it.
- */
-export function parseJsonList(output: string): Record<string, unknown>[] {
-  const text = output.trim();
-  if (!text) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return [];
-  }
-  if (parsed === null) return [];
-  return (Array.isArray(parsed) ? parsed : [parsed]) as Record<string, unknown>[];
-}
-
-/** `Get-NetIPAddress` reports address and prefix separately; we want CIDRs. */
-export function parseAddresses(output: string): string[] {
-  const found: string[] = [];
-  for (const entry of parseJsonList(output)) {
-    const address = entry.IPAddress;
-    const prefix = entry.PrefixLength;
-    if (typeof address !== "string" || typeof prefix !== "number") continue;
-    // The kernel appends the zone to a link-local address, as it does elsewhere.
-    found.push(`${address.split("%")[0]}/${prefix}`);
-  }
-  return found;
-}
-
 /** Windows' own, not ours: APIPA (169.254.0.0/16) and IPv6 link-local (fe80::/10). */
 export function isLinkLocal(address: string): boolean {
   const bare = (address.split("/")[0] ?? address).split("%")[0] ?? address;
@@ -105,102 +68,34 @@ export function isLinkLocal(address: string): boolean {
   return /^fe[89ab][0-9a-f]:/i.test(bare);
 }
 
-// What the CIM enums serialise to (ConvertTo-Json writes the number). Prefix:
-// WellKnown 2, Dhcp 3, RouterAdvertisement 4. Suffix: WellKnown 2, Dhcp 3,
-// Link 4, Random 5. Manual (1) is what New-NetIPAddress produces.
-const FOREIGN_PREFIX_ORIGIN = new Set<unknown>(["WellKnown", "Dhcp", "RouterAdvertisement", 2, 3, 4]);
-const FOREIGN_SUFFIX_ORIGIN = new Set<unknown>(["WellKnown", "Dhcp", "Link", "Random", 2, 3, 4, 5]);
+// Prefix: WellKnown 2, Dhcp 3, RouterAdvertisement 4. Suffix: WellKnown 2,
+// Dhcp 3, LinkLayerAddress 4, Random 5. Manual (1) is what we create.
+const FOREIGN_PREFIX_ORIGIN = new Set([2, 3, 4]);
+const FOREIGN_SUFFIX_ORIGIN = new Set([2, 3, 4, 5]);
 
 /**
  * The addresses on this interface that we may remove: the ones we could have
  * put there. Windows hands the adapter a link-local address of its own, and
- * `Remove-NetIPAddress` cannot find it in the active store -- the error ends
- * the whole bring-up. Anything the system assigned (link-local, DHCP, router
- * advertisement, random suffix) is left alone, wave manages only its own.
+ * removing it breaks the adapter. Anything the system assigned (link-local,
+ * DHCP, router advertisement, random suffix) is left alone, wave manages only
+ * its own.
  */
-export function parseManagedAddresses(output: string): string[] {
-  const found: string[] = [];
-  for (const entry of parseJsonList(output)) {
-    const address = entry.IPAddress;
-    const prefix = entry.PrefixLength;
-    if (typeof address !== "string" || typeof prefix !== "number") continue;
-    if (isLinkLocal(address)) continue;
-    if (FOREIGN_PREFIX_ORIGIN.has(entry.PrefixOrigin) || FOREIGN_SUFFIX_ORIGIN.has(entry.SuffixOrigin))
-      continue;
-    found.push(`${address.split("%")[0]}/${prefix}`);
-  }
-  return found;
-}
-
-/**
- * The routes on this interface that we could have put there.
- *
- * Windows derives routes from every address -- the on-link prefix, the host
- * route to ourselves, multicast -- and deleting those breaks the adapter. It
- * marks them `Local`, while a route added with `New-NetRoute` is `NetMgmt`.
- * That flag is this platform's answer to the S/I/i/m flags on macOS.
- */
-export function parseRoutes(output: string): string[] {
-  const routes: string[] = [];
-  for (const entry of parseJsonList(output)) {
-    const destination = entry.DestinationPrefix;
-    if (typeof destination !== "string") continue;
-    if (entry.Protocol !== "NetMgmt" && entry.Protocol !== 3) continue;
-    routes.push(destination);
-  }
-  return routes;
-}
-
-/**
- * Every destination on this interface, whoever put it there.
- *
- * The protocol filter above answers one question -- "may we delete this?" --
- * and that is the wrong one to ask before adding. A prefix that already points
- * into the tunnel needs no second route, and asking for one is not merely
- * redundant: `New-NetRoute` refuses an instance that already exists (Windows
- * system error 87), and the refusal ends the whole bring-up. Windows derives a
- * host route from every address the adapter holds and marks it `Local`, so a
- * prefix we hold ourselves is enough to run into it.
- */
-export function parseRouteDestinations(output: string): string[] {
-  const routes: string[] = [];
-  for (const entry of parseJsonList(output)) {
-    const destination = entry.DestinationPrefix;
-    if (typeof destination === "string") routes.push(destination);
-  }
-  return routes;
-}
-
-/**
- * Windows takes a command line of 32,767 characters and no more. Kept well
- * below that: the path of powershell.exe, its switches and quoting count too.
- */
-const MAX_SCRIPT_LENGTH = 24_000;
-
-/**
- * Joins statements into as few scripts as fit a command line each.
- *
- * Starting powershell.exe and loading its network modules costs over a second,
- * the statement itself next to nothing. One process per route and per name had
- * a wave of nine devices take a minute to come up (measured 15.12.2026).
- */
-export function batchScripts(statements: string[], limit = MAX_SCRIPT_LENGTH): string[] {
-  const scripts: string[] = [];
-  let current = "";
-  for (const statement of statements) {
-    if (current && current.length + 1 + statement.length > limit) {
-      scripts.push(current);
-      current = "";
-    }
-    current = current ? `${current}\n${statement}` : statement;
-  }
-  if (current) scripts.push(current);
-  return scripts;
+export function managedAddresses(rows: AddressRow[]): string[] {
+  return rows
+    .filter(
+      (row) =>
+        !isLinkLocal(row.address) &&
+        !FOREIGN_PREFIX_ORIGIN.has(row.prefixOrigin) &&
+        !FOREIGN_SUFFIX_ORIGIN.has(row.suffixOrigin),
+    )
+    .map((row) => `${row.address}/${row.prefixLength}`);
 }
 
 export interface WindowsLinkOptions {
-  /** Injectable so the tests never shell out. */
+  /** Injectable so the tests never shell out. Runs the firewall's script only. */
   powershell?: CommandRunner;
+  /** Windows' network functions; a test passes a fake. Loaded on first use otherwise. */
+  net?: WinNet;
   kill?: (pid: number) => void;
   pidFile?: (iface: string) => string;
   removeFile?: (path: string) => Promise<void>;
@@ -209,6 +104,7 @@ export interface WindowsLinkOptions {
 
 export class WindowsLink implements LinkBackend {
   private readonly powershell: CommandRunner;
+  private net?: Promise<WinNet>;
   private readonly kill: (pid: number) => void;
   private readonly pidFile: (iface: string) => string;
   private readonly removeFile: (path: string) => Promise<void>;
@@ -218,6 +114,7 @@ export class WindowsLink implements LinkBackend {
     this.powershell =
       options.powershell ??
       ((args) => spawnRunner("powershell.exe")(["-NoProfile", "-NonInteractive", "-Command", ...args]));
+    if (options.net) this.net = Promise.resolve(options.net);
     this.kill = options.kill ?? ((pid) => process.kill(pid, "SIGTERM"));
     this.pidFile = options.pidFile ?? ((iface) => pidFilePath(iface));
     this.removeFile = options.removeFile ?? ((path) => rm(path, { force: true }));
@@ -225,19 +122,10 @@ export class WindowsLink implements LinkBackend {
       options.readPid ?? ((path) => (existsSync(path) ? readFileSync(path, "utf8").trim() : null));
   }
 
-  private async ps(script: string): Promise<string> {
-    const result = await this.powershell([script]);
-    if (result.code !== 0) throw new Error(`powershell failed: ${result.stderr.trim() || script}`);
-    return result.stdout;
-  }
-
-  /**
-   * Runs changes in order, in as few processes as possible. `-ErrorAction Stop`
-   * in a statement ends its script there and fails it, so nothing after a
-   * failed change runs -- as if each had been a call of its own.
-   */
-  private async change(statements: string[]): Promise<void> {
-    for (const script of batchScripts(statements)) await this.ps(script);
+  /** Loaded once, when first needed: bun:ffi is not something to open at import. */
+  private native(): Promise<WinNet> {
+    this.net ??= windowsNet();
+    return this.net;
   }
 
   /**
@@ -252,102 +140,66 @@ export class WindowsLink implements LinkBackend {
   }
 
   async setUp(iface: string, mtu: number): Promise<void> {
-    // wintun brings the adapter up as it creates it; only the MTU is ours. The
-    // store is the active one throughout: a setting that outlived the tunnel
-    // would apply to an adapter that no longer exists.
-    await this.ps(
-      `Set-NetIPInterface -InterfaceAlias ${psQuote(iface)} -NlMtuBytes ${mtu} ` +
-        "-PolicyStore ActiveStore -ErrorAction Stop",
-    );
+    // wintun brings the adapter up as it creates it; only the MTU is ours.
+    const net = await this.native();
+    net.setMtu(net.luid(iface), mtu);
   }
 
   async syncAddresses(iface: string, desired: string[]) {
-    const current = parseManagedAddresses(
-      await this.ps(
-        `Get-NetIPAddress -InterfaceAlias ${psQuote(iface)} -ErrorAction SilentlyContinue | ` +
-          "Select-Object IPAddress,PrefixLength,PrefixOrigin,SuffixOrigin | ConvertTo-Json -Compress",
-      ),
-    );
-    const { add, remove } = diffAddresses(current, desired);
-    const changes: string[] = [];
-
-    for (const address of add) {
-      const [bare, prefix] = address.split("/");
-      // Asked again inside the script, as for routes: the listing above is a
-      // moment old, and an address that is already there is the state we want.
-      changes.push(
-        `if (-not (Get-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare ?? address)} ` +
-          "-PolicyStore ActiveStore -ErrorAction SilentlyContinue)) { " +
-          `New-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare ?? address)} ` +
-          `-PrefixLength ${prefix ?? (isIpv6(address) ? 128 : 32)} -PolicyStore ActiveStore -ErrorAction Stop }`,
-      );
-    }
+    const net = await this.native();
+    const luid = net.luid(iface);
+    const { add, remove } = diffAddresses(managedAddresses(net.addresses(luid)), desired);
+    // An address that is already there is the state we want, and one that has
+    // gone since the listing is removed: neither is an error (winnet.ts).
+    for (const address of add) net.addAddress(luid, address);
     for (const address of remove) {
       if (isLinkLocal(address)) continue;
-      const bare = address.split("/")[0] ?? address;
-      // An address that has vanished since the listing is already removed.
-      changes.push(
-        `if (Get-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare)} ` +
-          "-PolicyStore ActiveStore -ErrorAction SilentlyContinue) { " +
-          `Remove-NetIPAddress -InterfaceAlias ${psQuote(iface)} -IPAddress ${psQuote(bare)} ` +
-          "-Confirm:$false -PolicyStore ActiveStore -ErrorAction Stop }",
-      );
+      net.removeAddress(luid, address.split("/")[0] ?? address);
     }
-    await this.change(changes);
     return { added: add, removed: remove };
   }
 
   async syncRoutes(iface: string, desired: string[]) {
-    const listed = await this.ps(
-      `Get-NetRoute -InterfaceAlias ${psQuote(iface)} -PolicyStore ActiveStore ` +
-        "-ErrorAction SilentlyContinue | Select-Object DestinationPrefix,Protocol | ConvertTo-Json -Compress",
-    );
-    // Two questions, so two lists: everything on the interface says what still
-    // has to be added, and only what we could have added ourselves says what
-    // may be removed.
-    const ours = parseRoutes(listed);
-    const present = new Set(
-      parseRouteDestinations(listed).map((route) => canonicalAddress(normalizeRoute(route))),
-    );
+    const net = await this.native();
+    const luid = net.luid(iface);
+    const rows = net.routes(luid);
+    // Two questions, so two lists. Everything on the interface says what still
+    // has to be added: a prefix that already points into the tunnel needs no
+    // second route -- Windows derives a host route from every address the
+    // adapter holds and marks it Local, so a prefix we hold ourselves is enough
+    // to run into one. Only what we could have added ourselves (NetMgmt) says
+    // what may be removed: deleting the derived on-link, host and multicast
+    // routes would break the adapter.
+    const ours = rows.filter((row) => row.protocol === ROUTE_PROTOCOL_NETMGMT).map((row) => row.destination);
+    const present = new Set(rows.map((row) => canonicalAddress(normalizeRoute(row.destination))));
     const wantedCanonical = new Set(desired.map((route) => canonicalAddress(normalizeRoute(route))));
 
     const added: string[] = [];
     const removed: string[] = [];
-    const changes: string[] = [];
-
     for (const route of desired) {
       const key = canonicalAddress(normalizeRoute(route));
       if (present.has(key)) continue;
-      // An on-link route: the tunnel has no gateway, so the next hop is the
-      // unspecified address of its family. Whether it is needed at all is asked
-      // again inside the script rather than trusted from the listing above --
-      // the two run a moment apart, and a route that appeared in between would
-      // end the bring-up over a state we wanted anyway.
-      changes.push(
-        `if (-not (Get-NetRoute -InterfaceAlias ${psQuote(iface)} -DestinationPrefix ${psQuote(route)} ` +
-          "-PolicyStore ActiveStore -ErrorAction SilentlyContinue)) { " +
-          `New-NetRoute -InterfaceAlias ${psQuote(iface)} -DestinationPrefix ${psQuote(route)} ` +
-          `-NextHop ${psQuote(isIpv6(route) ? "::" : "0.0.0.0")} -PolicyStore ActiveStore -ErrorAction Stop }`,
-      );
-      // Two peers can name the same prefix, and so can a peer and a service;
-      // the second attempt would be exactly the error the guard above avoids.
+      // An on-link route: the tunnel has no gateway. Two peers can name the
+      // same prefix, and so can a peer and a service: it is added once.
+      net.addRoute(luid, route);
       present.add(key);
       added.push(route);
     }
     for (const route of ours) {
       if (wantedCanonical.has(canonicalAddress(normalizeRoute(route)))) continue;
-      changes.push(
-        `Remove-NetRoute -InterfaceAlias ${psQuote(iface)} -DestinationPrefix ${psQuote(route)} ` +
-          "-Confirm:$false -PolicyStore ActiveStore -ErrorAction Stop",
-      );
+      net.removeRoute(luid, route);
       removed.push(route);
     }
-    await this.change(changes);
     return { added, removed };
   }
 
   /** So that revertDns finds exactly the rules this interface put there. */
   private static comment = (iface: string): string => `wave:${iface}`;
+
+  /** Every NRPT rule this interface put there, found by the comment it wrote. */
+  private static removeRules(net: WinNet, comment: string): void {
+    for (const rule of net.nrptRules()) if (rule.comment === comment) net.removeNrptRule(rule.key);
+  }
 
   /**
    * An NRPT rule routes one namespace to one server and touches nothing else,
@@ -370,43 +222,29 @@ export class WindowsLink implements LinkBackend {
     if (dns.suffixes.length === 0 && names.length === 0) {
       return { routed: true, searched: dns.search !== undefined };
     }
-    // Same stance as resolvectl on Linux: without the cmdlets there is no way
-    // to route a single suffix, and taking over the whole resolver instead is
-    // not a trade we make. The script ends there before it has changed anything.
+    const net = await this.native();
     const comment = WindowsLink.comment(iface);
-    const changes = [
-      "if (Get-Command Add-DnsClientNrptRule -ErrorAction SilentlyContinue) { 'yes' } else { exit 0 }",
-      WindowsLink.removeRulesScript(comment),
-    ];
-    const namespaces = [...dns.suffixes.map((suffix) => `.${suffix}`), ...names];
-    for (const namespace of namespaces) {
-      changes.push(
-        `Add-DnsClientNrptRule -Namespace ${psQuote(namespace)} ` +
-          `-NameServers ${psQuote(dns.resolver)} -Comment ${psQuote(comment)} -ErrorAction Stop`,
-      );
+    WindowsLink.removeRules(net, comment);
+    for (const namespace of [...dns.suffixes.map((suffix) => `.${suffix}`), ...names]) {
+      net.addNrptRule({ namespace, server: dns.resolver, comment });
     }
 
+    const luid = net.luid(iface);
+    let searched = false;
     if (dns.search === undefined) {
       // An older client may have set the zone as this adapter's suffix, and a
       // suffix is searched -- and so catches bare names -- until it is cleared.
-      // Best effort: `exit 0` keeps its failure from becoming the script's.
-      changes.push(
-        `Set-DnsClient -InterfaceAlias ${psQuote(iface)} -ConnectionSpecificSuffix '' ` +
-          "-ErrorAction SilentlyContinue; exit 0",
-      );
+      // Best effort: the routing is in, and that is what was asked.
+      try {
+        net.setDnsSuffix(luid, "");
+      } catch {}
     } else {
-      changes.push(
-        `Set-DnsClient -InterfaceAlias ${psQuote(iface)} ` +
-          `-ConnectionSpecificSuffix ${psQuote(dns.search)} -ErrorAction Stop`,
-      );
+      searched = net.setDnsSuffix(luid, dns.search);
     }
-
-    const [first = "", ...rest] = batchScripts(changes);
-    const begun = await this.powershell([first]);
-    if (!begun.stdout.includes("yes")) return { routed: false, searched: false };
-    if (begun.code !== 0) throw new Error(`powershell failed: ${begun.stderr.trim() || first}`);
-    for (const script of rest) await this.ps(script);
-    return { routed: true, searched: dns.search !== undefined };
+    // Names asked before the rules were in may be cached with the answer of
+    // the system's own resolver.
+    net.flushDns();
+    return { routed: true, searched };
   }
 
   /**
@@ -421,10 +259,12 @@ export class WindowsLink implements LinkBackend {
   async syncFilter(iface: string, rules: FilterRule[] | null): Promise<FilterResult> {
     // Rules in a firewall that is off hold nothing, so it is asked in the
     // same call -- and said, instead of reporting rules that do not bite.
+    // NET_FW_PROFILE2: domain 1, private 2, public 4.
     const check =
       rules === null
         ? ""
-        : "\n$off = @(Get-NetFirewallProfile | Where-Object { -not $_.Enabled } | ForEach-Object { $_.Name })" +
+        : "\n$off = @(foreach ($profile in @(@(1, 'Domain'), @(2, 'Private'), @(4, 'Public'))) " +
+          "{ if (-not $fw.FirewallEnabled($profile[0])) { $profile[1] } })" +
           '\nif ($off.Count -gt 0) { Write-Output ("firewall-off:" + ($off -join ",")) }';
     const result = await this.powershell([`${windowsFirewallScript(iface, rules)}${check}`]);
     if (result.code !== 0) {
@@ -438,19 +278,21 @@ export class WindowsLink implements LinkBackend {
     return { enforced: true };
   }
 
-  /** Every NRPT rule this interface put there, found by the comment it wrote. */
-  private static removeRulesScript = (comment: string): string =>
-    `Get-DnsClientNrptRule | Where-Object { $_.Comment -eq ${psQuote(comment)} } | ` +
-    "ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }";
-
   async revertDns(iface: string): Promise<void> {
     // Never fails, like the other backends: this runs on the way down, where a
-    // missing rule is the state we wanted anyway.
-    await this.powershell([WindowsLink.removeRulesScript(WindowsLink.comment(iface))]);
-    await this.powershell([
-      `Set-DnsClient -InterfaceAlias ${psQuote(iface)} -ConnectionSpecificSuffix '' ` +
-        "-ErrorAction SilentlyContinue",
-    ]);
+    // missing rule -- or a missing adapter -- is the state we wanted anyway.
+    try {
+      const net = await this.native();
+      try {
+        WindowsLink.removeRules(net, WindowsLink.comment(iface));
+      } catch {}
+      try {
+        net.setDnsSuffix(net.luid(iface), "");
+      } catch {}
+      try {
+        net.flushDns();
+      } catch {}
+    } catch {}
   }
 
   /**
